@@ -1,0 +1,224 @@
+# Builds the native program on each system, and releases it when a version is tagged.
+#
+#   Every push and pull request: build, test and try the program on each system.
+#   A tag such as v0.1.0:        also publish the programs to GitHub Releases.
+#
+# Signing on Mac and Windows is written below but commented out, until the
+# certificates are registered. See docs/design.md, "Signing".
+
+name: Build
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+
+  # native-image cannot build for another system, so each is built on its own runner
+  native:
+    name: Native ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Oldest Ubuntu runner, as the program needs this version of glibc or newer
+          - name: linux-x64
+            runner: ubuntu-22.04
+            program: officebootstrap
+          - name: windows-x64
+            runner: windows-2025
+            program: officebootstrap.exe
+          - name: macos-arm64
+            runner: macos-15
+            program: officebootstrap
+          - name: macos-x64
+            runner: macos-15-intel
+            program: officebootstrap
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # Community Edition, matching .sdkmanrc for local builds
+      - uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: '25'
+          distribution: 'graalvm-community'
+          cache: 'maven'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Version from the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: echo "REVISION_ARG=-Drevision=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+
+      - name: Build and test
+        shell: bash
+        run: mvn -B -Pnative $REVISION_ARG package
+
+      - name: Try the program
+        shell: bash
+        run: ./target/${{ matrix.program }} --version
+
+      # ---------------------------------------------------------------
+      # Windows signing, commented out until the certificate is registered.
+      #
+      # Uses Microsoft's Artifact Signing, formerly Trusted Signing, as a
+      # certificate's key must be held in hardware or a cloud service.
+      # Inputs checked against the action on 1 December 2026.
+      #
+      # Secrets: AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET,
+      #          AZURE_SIGNING_ENDPOINT, AZURE_SIGNING_ACCOUNT,
+      #          AZURE_CERTIFICATE_PROFILE
+      # ---------------------------------------------------------------
+      # - name: Sign for Windows
+      #   if: matrix.name == 'windows-x64'
+      #   uses: azure/artifact-signing-action@v1
+      #   with:
+      #     azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+      #     azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+      #     azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+      #     endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+      #     signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+      #     certificate-profile-name: ${{ secrets.AZURE_CERTIFICATE_PROFILE }}
+      #     files-folder: ${{ github.workspace }}/target
+      #     files-folder-filter: exe
+      #     file-digest: SHA256
+      #     timestamp-rfc3161: http://timestamp.acs.microsoft.com
+      #     timestamp-digest: SHA256
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: officebootstrap-${{ matrix.name }}
+          path: target/${{ matrix.program }}
+          if-no-files-found: error
+
+  # One program for both Apple silicon and Intel Macs, so there is one download
+  macos-universal:
+    name: Native macos-universal
+    needs: native
+    runs-on: macos-15
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: officebootstrap-macos-*
+          path: built
+
+      - name: Join into one program
+        run: |
+          lipo -create -output officebootstrap \
+            built/officebootstrap-macos-arm64/officebootstrap \
+            built/officebootstrap-macos-x64/officebootstrap
+          chmod +x officebootstrap
+          lipo -info officebootstrap
+          ./officebootstrap --version
+
+      # ---------------------------------------------------------------
+      # Mac signing and notarising, commented out until the Apple
+      # Developer ID is registered.
+      #
+      # Secrets: MACOS_CERTIFICATE_P12 (base64 of the .p12),
+      #          MACOS_CERTIFICATE_PASSWORD, MACOS_SIGNING_IDENTITY
+      #          (such as "Developer ID Application: OfficeFloor (TEAMID)"),
+      #          APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD
+      #
+      # A bare program cannot have Apple's answer stapled to it, so the Mac
+      # checks with Apple online when it is first opened. Wrapping it in an
+      # .app, which can be stapled, is the next step. See docs/design.md.
+      # ---------------------------------------------------------------
+      # - name: Sign for Mac
+      #   env:
+      #     MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+      #     MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+      #     MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+      #   run: |
+      #     KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+      #     KEYCHAIN_PASSWORD="$(uuidgen)"
+      #     echo "$MACOS_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+      #     security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+      #     security set-keychain-settings -lut 21600 "$KEYCHAIN"
+      #     security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+      #     security import "$RUNNER_TEMP/certificate.p12" -P "$MACOS_CERTIFICATE_PASSWORD" \
+      #       -A -t cert -f pkcs12 -k "$KEYCHAIN"
+      #     security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+      #     security list-keychains -d user -s "$KEYCHAIN"
+      #     rm "$RUNNER_TEMP/certificate.p12"
+      #     codesign --force --options runtime --timestamp \
+      #       --sign "$MACOS_SIGNING_IDENTITY" officebootstrap
+      #     codesign --verify --strict --verbose=2 officebootstrap
+      #
+      # - name: Notarise for Mac
+      #   env:
+      #     APPLE_ID: ${{ secrets.APPLE_ID }}
+      #     APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      #     APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+      #   run: |
+      #     ditto -c -k officebootstrap "$RUNNER_TEMP/notarise.zip"
+      #     xcrun notarytool submit "$RUNNER_TEMP/notarise.zip" \
+      #       --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+      #       --password "$APPLE_APP_PASSWORD" --wait
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: officebootstrap-macos-universal
+          path: officebootstrap
+          if-no-files-found: error
+
+  # Publishes the programs when a version is tagged
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [ native, macos-universal ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: officebootstrap-*
+          path: built
+
+      # Names carry no version, so .../releases/latest/download/<name> always gives the newest.
+      # People see OfficeAssistant, never OfficeBootstrap.
+      - name: Package
+        run: |
+          mkdir dist package
+
+          # Linux: in a .tar.gz, which keeps the program runnable
+          cp built/officebootstrap-linux-x64/officebootstrap package/officeassistant
+          chmod +x package/officeassistant
+          tar -czf dist/OfficeAssistant-linux-x64.tar.gz -C package officeassistant
+
+          # Windows: the program itself
+          cp built/officebootstrap-windows-x64/officebootstrap.exe dist/OfficeAssistant-windows-x64.exe
+
+          # Mac: one program for both chips, zipped to keep it runnable
+          mkdir package/macos
+          cp built/officebootstrap-macos-universal/officebootstrap package/macos/OfficeAssistant
+          chmod +x package/macos/OfficeAssistant
+          (cd package/macos && zip -q ../../dist/OfficeAssistant-macos.zip OfficeAssistant)
+
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          ls -la dist
+          cat dist/SHA256SUMS.txt
+
+      # Created as a draft, then published only once every file is attached,
+      # so nobody ever gets half a release
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          PRERELEASE=""
+          if [[ "$VERSION" == *-* ]]; then PRERELEASE="--prerelease"; fi
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "OfficeAssistant $VERSION" \
+            --generate-notes \
+            --draft $PRERELEASE
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false

@@ -1,0 +1,7 @@
+{
+	"resources": [
+		{
+			"glob": "net/officefloor/bootstrap/version.properties"
+		}
+	]
+}
