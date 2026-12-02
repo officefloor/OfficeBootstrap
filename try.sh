@@ -4,6 +4,7 @@
 #
 #   ./try.sh               Build the native program, then run it
 #   ./try.sh --jvm         Run on the JVM instead, which skips the slower native build
+#                          and the tests, so the setup page opens in seconds
 #   ./try.sh --local       Follow local/configuration.json: the OfficeAssistant image built
 #                          locally, without pulling, with this computer's Maven repository
 #                          mounted, so components built locally, such as OfficeFloor and
@@ -58,7 +59,8 @@ if [[ "$NATIVE" == true ]]; then
 	echo
 	exec ./target/officebootstrap "${LOCAL[@]}" "$@"
 else
-	mvn -B -q package
+	echo "Building OfficeBootstrap. The setup page opens as soon as it starts. This takes a few seconds."
+	mvn -B -q package -DskipTests
 	echo
 	exec java -cp target/classes net.officefloor.bootstrap.OfficeBootstrap "${LOCAL[@]}" "$@"
 fi

@@ -161,9 +161,13 @@ public record Configuration(int version, String minimumBootstrap, String user, S
 	 * @param attach         Command attaching the xpra client.
 	 * @param ready          Address answering once the xpra server is ready, or
 	 *                       empty.
+	 * @param readyCommand   Command succeeding once the xpra server answers, or
+	 *                       empty to only check the address. A port published by
+	 *                       Docker answers before the xpra server does, so this
+	 *                       checks the server itself.
 	 * @param timeoutSeconds Longest to wait until ready.
 	 */
-	public record Display(List<String> attach, String ready, int timeoutSeconds) {
+	public record Display(List<String> attach, String ready, List<String> readyCommand, int timeoutSeconds) {
 	}
 
 	/**
@@ -260,7 +264,7 @@ public record Configuration(int version, String minimumBootstrap, String user, S
 				node.optionalString("network"), tools, containers,
 				(display == null) ? null
 						: new Display(display.strings("attach"), display.optionalString("ready"),
-								display.optionalInteger("timeoutSeconds", 30)),
+								display.optionalStrings("readyCommand"), display.optionalInteger("timeoutSeconds", 30)),
 				new Handover(handover.string("open")));
 	}
 

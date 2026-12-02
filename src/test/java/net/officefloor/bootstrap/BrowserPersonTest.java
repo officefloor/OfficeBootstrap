@@ -60,6 +60,15 @@ public class BrowserPersonTest {
 		return this.client.send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode();
 	}
 
+	private int again(String origin) throws Exception {
+		HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(this.person.getUrl() + "again"))
+				.POST(HttpRequest.BodyPublishers.noBody());
+		if (origin != null) {
+			request.header("Origin", origin);
+		}
+		return this.client.send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode();
+	}
+
 	private String origin() {
 		return this.person.getUrl().substring(0, this.person.getUrl().indexOf('/', "http://".length()));
 	}
@@ -151,6 +160,32 @@ public class BrowserPersonTest {
 		assertEquals(Map.of("problem", "Something went wrong.", "message", "Message for the AI"),
 				this.state().get("failed"));
 		assertTrue(this.person.isInBrowser());
+	}
+
+	@Test
+	public void waitsForPageToOpen() throws Exception {
+		CompletableFuture<Boolean> opened = CompletableFuture.supplyAsync(this.person::awaitOpened);
+		Thread.sleep(100);
+		assertFalse(opened.isDone(), "Waiting for the page");
+		this.state();
+		assertTrue(opened.get(5, TimeUnit.SECONDS));
+	}
+
+	@Test
+	public void offersSetUpAgain() throws Exception {
+		this.person.offerSetUpAgain(true);
+		assertEquals(Boolean.TRUE, this.state().get("canSetUpAgain"));
+		assertEquals(204, this.again(this.origin()));
+		assertTrue(this.person.takeSetUpAgainRequest());
+		assertFalse(this.person.takeSetUpAgainRequest());
+		assertEquals(Boolean.FALSE, this.state().get("canSetUpAgain"), "Withdrawn once asked");
+	}
+
+	@Test
+	public void refusesSetUpAgainFromOtherSites() throws Exception {
+		this.person.offerSetUpAgain(true);
+		assertEquals(403, this.again("https://evil.example"));
+		assertFalse(this.person.takeSetUpAgainRequest());
 	}
 
 }

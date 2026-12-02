@@ -32,6 +32,11 @@ import com.sun.net.httpserver.HttpServer;
 public class BrowserPerson implements Person, AutoCloseable {
 
 	/**
+	 * Longest to wait for the page to be loaded and asking for the state.
+	 */
+	private static final Duration OPEN_TIMEOUT = Duration.ofSeconds(10);
+
+	/**
 	 * How often the page asks for the state, in milliseconds. A page not asking
 	 * for a while has been closed or has moved on.
 	 */
@@ -103,9 +108,24 @@ public class BrowserPerson implements Person, AutoCloseable {
 	private Map<String, Object> failed = null;
 
 	/**
+	 * Whether the person may ask to set up again.
+	 */
+	private boolean canSetUpAgain = false;
+
+	/**
+	 * Whether the person asked to set up again.
+	 */
+	private boolean setUpAgainRequested = false;
+
+	/**
 	 * When the page last asked for the state.
 	 */
 	private Instant lastAsked = Instant.now();
+
+	/**
+	 * Whether the page has asked for the state.
+	 */
+	private boolean opened = false;
 
 	/**
 	 * Starts the page's server.
@@ -134,6 +154,30 @@ public class BrowserPerson implements Person, AutoCloseable {
 		return this.url;
 	}
 
+	/**
+	 * Waits until the page is loaded and asking for the state.
+	 *
+	 * @return <code>true</code> if the page asked, or <code>false</code> if it
+	 *         did not in time.
+	 */
+	public boolean awaitOpened() {
+		Instant giveUp = Instant.now().plus(OPEN_TIMEOUT);
+		synchronized (this) {
+			while (!this.opened) {
+				if (Instant.now().isAfter(giveUp)) {
+					return false;
+				}
+				try {
+					this.wait(200);
+				} catch (InterruptedException ex) {
+					Thread.currentThread().interrupt();
+					return false;
+				}
+			}
+			return true;
+		}
+	}
+
 	private void handle(HttpExchange exchange) throws IOException {
 		try (exchange) {
 			String path = exchange.getRequestURI().getPath();
@@ -151,18 +195,29 @@ public class BrowserPerson implements Person, AutoCloseable {
 			} else if ("GET".equals(method) && name.equals("state")) {
 				send(exchange, 200, "application/json", this.state().getBytes(StandardCharsets.UTF_8));
 			} else if ("POST".equals(method) && name.equals("answer")) {
-				String from = exchange.getRequestHeaders().getFirst("Origin");
-				if ((from != null) && !from.equals(this.origin)) {
+				if (!this.isFromPage(exchange)) {
 					send(exchange, 403, "text/plain", "Not allowed".getBytes(StandardCharsets.UTF_8));
 					return;
 				}
 				byte[] body = exchange.getRequestBody().readNBytes(64 * 1024);
 				this.receive(new String(body, StandardCharsets.UTF_8));
 				send(exchange, 204, null, null);
+			} else if ("POST".equals(method) && name.equals("again")) {
+				if (!this.isFromPage(exchange)) {
+					send(exchange, 403, "text/plain", "Not allowed".getBytes(StandardCharsets.UTF_8));
+					return;
+				}
+				this.requestSetUpAgain();
+				send(exchange, 204, null, null);
 			} else {
 				send(exchange, 404, "text/plain", "Not found".getBytes(StandardCharsets.UTF_8));
 			}
 		}
+	}
+
+	private boolean isFromPage(HttpExchange exchange) {
+		String from = exchange.getRequestHeaders().getFirst("Origin");
+		return (from == null) || from.equals(this.origin);
 	}
 
 	private static byte[] resource(String name) throws IOException {
@@ -193,13 +248,30 @@ public class BrowserPerson implements Person, AutoCloseable {
 
 	private synchronized String state() {
 		this.lastAsked = Instant.now();
+		if (!this.opened) {
+			this.opened = true;
+			this.notifyAll();
+		}
 		Map<String, Object> state = new LinkedHashMap<>();
 		state.put("heading", this.heading);
 		state.put("lines", List.copyOf(this.lines));
 		state.put("question", this.question);
 		state.put("ready", this.ready);
 		state.put("failed", this.failed);
+		state.put("canSetUpAgain", this.canSetUpAgain);
 		return Json.write(state);
+	}
+
+	private synchronized void requestSetUpAgain() {
+		this.setUpAgainRequested = true;
+		this.canSetUpAgain = false;
+		this.lines.add("Setting up again. Finishing this step first.");
+		if (this.answer != null) {
+			CompletableFuture<Object> waiting = this.answer;
+			this.question = null;
+			this.answer = null;
+			waiting.complete(null);
+		}
 	}
 
 	@SuppressWarnings("unchecked")
@@ -278,16 +350,30 @@ public class BrowserPerson implements Person, AutoCloseable {
 	@Override
 	public synchronized void ready(String url) {
 		this.heading = "OfficeAssistant is ready";
+		this.canSetUpAgain = false;
 		this.ready = url;
 	}
 
 	@Override
 	public synchronized void failed(String problem, String message) {
 		this.heading = "OfficeAssistant needs your help";
+		this.canSetUpAgain = false;
 		Map<String, Object> failure = new LinkedHashMap<>();
 		failure.put("problem", problem);
 		failure.put("message", message.stripTrailing());
 		this.failed = failure;
+	}
+
+	@Override
+	public synchronized void offerSetUpAgain(boolean offered) {
+		this.canSetUpAgain = offered;
+	}
+
+	@Override
+	public synchronized boolean takeSetUpAgainRequest() {
+		boolean requested = this.setUpAgainRequested;
+		this.setUpAgainRequested = false;
+		return requested;
 	}
 
 	@Override

@@ -2,7 +2,7 @@
 
 The program a person downloads to start OfficeAssistant.
 It follows a configuration it downloads from `https://bootstrap.officefloor.net/configuration.json`.
-It obtains Docker, installs xpra on Mac and Windows, starts Docker and the containers, starts the xpra client, and shows OfficeAssistant's browser window on the person's screen.
+It obtains Docker, installs xpra on Mac and Windows, starts Docker and the containers, starts the xpra client for a short testing window, and opens OfficeAssistant in the person's browser.
 It is never an MCP server itself, and it holds no AI, build tool or business rule.
 
 Public repository: https://github.com/officefloor/OfficeBootstrap. Licence: Apache 2.0.
@@ -33,7 +33,7 @@ Publishing it needs no release of the program.
 | `network` | The Docker network joining the containers, so they reach each other by name |
 | `tools` | Groups where one tool is needed, such as the container engine and xpra. Each option says how to detect, install and start it, for each system and architecture |
 | `containers` | The images to run, in order. Each names its pinned image, ports, volumes, and the address answering when ready. `required` false lets an image not yet published be skipped |
-| `display` | The xpra command showing the browser, and the port that answers once the xpra server is ready |
+| `display` | The xpra command showing the browser, and the address and xpra command that answer once the xpra server is ready |
 | `handover` | The address opened in the person's browser |
 
 Image tags are pinned, so every person gets the same versions. Moving to a new version is a change to the configuration.
@@ -79,7 +79,7 @@ The rules of OfficeCloud apply here too: see `~/OfficeCloud/CLAUDE.md`. In parti
 * GraalVM Community Edition 25, pinned in `.sdkmanrc`. Run `sdk env` first.
 * Java 25 is the compile level, as the program is only ever built by GraalVM 25. This differs from OfficeFloor's Java 17 on purpose.
 * `mvn package` builds and tests on the JVM. `mvn -Pnative package` also builds the native program, `target/officebootstrap`.
-* `./try.sh` builds natively with the pinned GraalVM and runs the program, for trying it by hand on Linux. `./try.sh --jvm` runs on the JVM instead. `--local` follows `local/configuration.json`, which starts the image built by `~/OfficeAssistant/build-image.sh` without pulling, and mounts `~/.m2/repository`. `--config <file>` follows any configuration. `--setup` shows every choice again, marking what is installed.
+* `./try.sh` builds natively with the pinned GraalVM and runs the program, for trying it by hand on Linux. `./try.sh --jvm` runs on the JVM instead, skipping the tests so the setup page opens in seconds. `--local` follows `local/configuration.json`, which starts the image built by `~/OfficeAssistant/build-image.sh` without pulling, and mounts `~/.m2/repository`. `--config <file>` follows any configuration. `--setup` shows every choice again, marking what is installed.
 * `local/configuration.json` must differ from `site/configuration.json` only in its `container`. `ConfigurationTest` checks this.
 * How OfficeAssistant's container is started, in the configuration's `containers`, must match OfficeAssistant's `README.md` and `run-image.sh`: both folders, ports 7878 and 14500 on `127.0.0.1` only, and the `:local` image for local development.
 * Trying the program for real changes the person's settings. Give it another home with `-Duser.home=<folder>`, and stand ins on the `PATH`, so a real setup is left alone.
@@ -89,7 +89,7 @@ The rules of OfficeCloud apply here too: see `~/OfficeCloud/CLAUDE.md`. In parti
 
 ## Status
 
-Follows the configuration: Docker, installed and started if needed, then xpra, installed if needed, then the Docker network, then the OfficeAssistant container from its pinned image with both folders mounted, then the xpra client showing the browser, then OfficeAssistant's page.
+Follows the configuration: Docker, installed and started if needed, then xpra, installed if needed, then the Docker network, then the OfficeAssistant container from its pinned image with both folders mounted, then the xpra client showing a short testing window, then OfficeAssistant's page in the person's browser.
 The AI container joins as another entry in `containers` when the first `OfficeAI_` image is published.
 Remembers tool choices in `~/.officeassistant/`.
 On failure, shows a message for the person's AI.

@@ -224,7 +224,7 @@
 									"pkexec",
 									"sh",
 									"-c",
-									"mkdir -p /usr/share/keyrings && cp {download} /usr/share/keyrings/xpra.asc && echo \"deb [signed-by=/usr/share/keyrings/xpra.asc] https://xpra.org/dists $(. /etc/os-release; echo $VERSION_CODENAME) main\" > /etc/apt/sources.list.d/xpra.list && apt-get update && apt-get install -y xpra"
+									"mkdir -p /usr/share/keyrings && cp {download} /usr/share/keyrings/xpra.asc && echo \"deb [signed-by=/usr/share/keyrings/xpra.asc] https://xpra.org/dists $(. /etc/os-release; echo $VERSION_CODENAME) main\" > /etc/apt/sources.list.d/xpra.list && apt-get update && apt-get install -y xpra-client xpra-client-gtk3 xpra-codecs"
 								]
 							}
 						],
@@ -302,6 +302,7 @@
 						"The Mac package is not signed by Apple, so the person may need to allow it in System Settings.",
 						"On Windows, the installer may need administrator rights.",
 						"On Linux, this installs with apt-get, so on Debian or Ubuntu. On another Linux, install xpra from xpra.org yourself.",
+						"On Linux, an xpra server already running uses port 14500. Stop it with: sudo systemctl disable --now xpra.socket",
 						"On Linux, xpra needs a graphical session to show the window."
 					]
 				}
@@ -342,6 +343,14 @@
 			"tcp://127.0.0.1:14500"
 		],
 		"ready": "tcp://127.0.0.1:14500",
+		"readyCommand": [
+			"{engine}",
+			"exec",
+			"officeassistant",
+			"python3",
+			"-c",
+			"import socket; socket.create_connection(('127.0.0.1', 14500), 1).close()"
+		],
 		"timeoutSeconds": 60
 	},
 	"handover": {

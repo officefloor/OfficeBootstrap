@@ -27,6 +27,16 @@ public class ScriptedPerson implements Person {
 	final List<String> heard = new ArrayList<>();
 
 	/**
+	 * Requests to set up again, in order. Each is taken by the program.
+	 */
+	int setUpAgainRequests = 0;
+
+	/**
+	 * Whether the person may ask to set up again.
+	 */
+	boolean canSetUpAgain = false;
+
+	/**
 	 * Whether the person is in their browser.
 	 */
 	boolean inBrowser = false;
@@ -73,12 +83,27 @@ public class ScriptedPerson implements Person {
 
 	@Override
 	public void ready(String url) {
+		this.canSetUpAgain = false;
 		this.ready = url;
 	}
 
 	@Override
 	public boolean isInBrowser() {
 		return this.inBrowser;
+	}
+
+	@Override
+	public void offerSetUpAgain(boolean offered) {
+		this.canSetUpAgain = offered;
+	}
+
+	@Override
+	public boolean takeSetUpAgainRequest() {
+		if (this.setUpAgainRequests > 0) {
+			this.setUpAgainRequests--;
+			return true;
+		}
+		return false;
 	}
 
 	@Override

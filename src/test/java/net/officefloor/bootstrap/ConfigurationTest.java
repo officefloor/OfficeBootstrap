@@ -61,6 +61,8 @@ public class ConfigurationTest {
 		assertEquals("xpra", configuration.tools().get(1).options().get(0).id());
 		assertTrue(configuration.display().attach().contains("attach"));
 		assertTrue(configuration.display().ready().startsWith("tcp://"), "Wait for the xpra server");
+		assertTrue(configuration.display().readyCommand().contains("exec"),
+				"Check the xpra server inside the container, not only the port Docker publishes");
 	}
 
 	@Test

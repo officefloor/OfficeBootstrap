@@ -69,6 +69,7 @@ public class OfficeBootstrapTest {
 		this.computer.succeed("docker container rm");
 		this.computer.succeed("docker run");
 		this.computer.succeed("xpra --version");
+		this.computer.succeed("docker exec");
 		this.computer.succeed("xpra attach");
 		this.computer.succeed("xdg-open");
 	}
@@ -119,6 +120,15 @@ public class OfficeBootstrapTest {
 	public void wrongArguments() {
 		assertEquals(OfficeBootstrap.WRONG_ARGUMENTS, this.run("--unknown"));
 		assertEquals(OfficeBootstrap.WRONG_ARGUMENTS, this.run("--config"));
+	}
+
+	@Test
+	public void setsUpAgainWhenAsked() {
+		this.person.setUpAgainRequests = 1;
+		this.person.choices.add(0); // Docker, shown again when setting up again
+		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
+		assertHeard("HEADING: Setting up OfficeAssistant again");
+		assertFalse(this.person.canSetUpAgain, "Setting up again is only offered while checking");
 	}
 
 	@Test

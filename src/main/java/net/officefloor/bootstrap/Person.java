@@ -70,6 +70,25 @@ public interface Person {
 	}
 
 	/**
+	 * Offers whether the person may ask to set up again now, such as while the
+	 * checks run.
+	 *
+	 * @param offered Whether the person may ask to set up again now.
+	 */
+	default void offerSetUpAgain(boolean offered) {
+		// Nothing to show by default
+	}
+
+	/**
+	 * Takes whether the person asked to set up again, clearing the request.
+	 *
+	 * @return <code>true</code> if the person asked to set up again.
+	 */
+	default boolean takeSetUpAgainRequest() {
+		return false;
+	}
+
+	/**
 	 * Whether the person is in their browser, not a terminal. The setup page
 	 * then moves on to OfficeAssistant when it is ready.
 	 *

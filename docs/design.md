@@ -14,12 +14,12 @@ This document covers only OfficeBootstrap.
 In order, OfficeBootstrap:
 
 1. **Obtains Docker.** It uses Docker already on the computer, starts it when it is installed but not running, or installs it with the person's approval.
-2. **Obtains xpra.** On Mac and Windows, and on Linux where it is missing, it installs xpra, which shows a browser running inside a container on the host's display.
+2. **Obtains xpra.** On Mac and Windows, and on Linux where it is missing, it installs xpra, which shows a short testing window from inside a container on the host's display.
 3. **Creates the two folders.** `~/.officefloor/user` holds settings, sign ins and the browser profile. `~/.officefloor/dev` holds one folder for each application.
 4. **Creates the Docker network,** so the containers reach each other by name.
 5. **Starts the containers.** OfficeAssistant first, then the chosen AI provider, from the pinned image versions in the configuration.
-6. **Starts the xpra client,** which shows OfficeAssistant's browser window on the person's screen.
-7. **Hands over.** It opens OfficeAssistant's page, and the setup page moves on to OfficeAssistant.
+6. **Starts the xpra client,** which shows a short testing window on the person's screen.
+7. **Hands over.** The setup page moves on to OfficeAssistant in the person's own browser.
 
 OfficeBootstrap is never an MCP server itself. All tools grow in OfficeBuild, which is contained in OfficeAssistant's image, and the image updates easily.
 
@@ -86,8 +86,8 @@ A page in their own browser, served by the program on `127.0.0.1`, at a random p
 3. **Starting OfficeAssistant.**
 4. **OfficeAssistant is ready,** then the page moves on to OfficeAssistant itself.
 
-The xpra window opens on the person's screen and shows OfficeAssistant's own Chromium browser.
-The page in the person's browser also moves to OfficeAssistant, so either way reaches it.
+The xpra window opens for 5 seconds, confirming the display works.
+The setup page then moves to OfficeAssistant in the person's own browser.
 
 When a step fails, the page shows the message for the person's AI with a Copy button, and stays available while the page is open.
 
@@ -110,7 +110,7 @@ Published at `https://bootstrap.officefloor.net/configuration.json`, from `site/
 | `network` | The Docker network joining the containers, such as `officeassistant` |
 | `tools` | Groups where one tool is needed, such as the container engine and xpra. The first already installed is used, otherwise one is installed. A group can be optional |
 | `containers` | The images to run, in order. Each names its title, container name, pinned image, whether to pull, whether it is required, its run arguments, the address answering when ready, and its timeout |
-| `display` | The xpra client command showing the browser, the address answering once the xpra server is ready, and its timeout |
+| `display` | The xpra client command showing the testing window and later the AI's browsers, the address and xpra command answering once the xpra server is ready, and the timeout |
 | `handover` | The address opened in the person's browser |
 
 **Steps are data, never scripts.** Installing and starting use only the steps the program knows:
@@ -133,6 +133,8 @@ A system key can be `linux`, `mac` or `windows`, or name the architecture, such 
 * `configuration.json`: the last configuration read, used when the internet is not available.
 
 **Setting up again,** with `--setup`: every choice is shown again, marking what is already on this computer. Whatever is chosen but missing is installed, with the person's approval, and the choices are kept.
+While the checks run, the setup page offers a Set up again button, so the person can change what is installed without restarting the program.
+It takes effect after the current step finishes.
 
 **Restarting only when needed.** Each container is labelled with a fingerprint of how it was started. Running again leaves it running if the image and the fingerprint match, and starts it again otherwise, such as after the configuration mounts a new folder.
 
@@ -149,7 +151,7 @@ Only two ports are published, both on the person's `127.0.0.1`:
 | Port | Holds |
 | --- | --- |
 | `7878` | OfficeAssistant's web interface |
-| `14500` | The xpra server, which shows Chromium on the person's screen |
+| `14500` | The xpra server, which shows the testing window and later the AI's browsers |
 
 The AI container is on the Docker network only. It implements the agent interface in OfficeAssistant's `docs/ai-interface.md`, and reaches OfficeBuild's MCP server, contained in OfficeAssistant's image, by name.
 
@@ -159,20 +161,30 @@ Nothing else of the person's computer is mounted.
 The AI entry joins `containers` when the first `OfficeAI_` image is published.
 A container with `required` false is skipped, with a plain message, when its image is not available yet.
 
-### How xpra shows the browser
+### How xpra shows the testing window
 
-Chromium runs inside OfficeAssistant's container, pointed at `http://127.0.0.1:7878`.
-The image starts an xpra server with Chromium as its child, listening on port 14500.
+OfficeAssistant runs in the person's own browser at `http://localhost:7878`.
+The image starts an xpra server for the testing window, listening on port 14500.
 
-OfficeBootstrap waits until the container answers, then waits until port 14500 answers, then starts:
+OfficeBootstrap waits until the container answers, then runs this until it succeeds:
+
+```
+docker exec officeassistant python3 -c "import socket; socket.create_connection(('127.0.0.1', 14500), 1).close()"
+```
+
+It checks the port inside the container, because Docker answers on the published port before the server inside the container is listening.
+Checking the port does not connect as an xpra client, so it does not start the testing window.
+Then it starts:
 
 ```
 xpra attach tcp://127.0.0.1:14500
 ```
 
-The xpra client runs on the person's computer and shows Chromium as a window.
+The xpra client runs on the person's computer and shows the testing window.
+The image closes the testing window after 5 seconds, so it confirms the display without getting in the way.
 On Mac and Windows, xpra is installed by OfficeBootstrap.
 On Linux, xpra is installed from xpra.org's own packages, so the client matches the server in the image.
+Only the client packages are installed, so the computer's own xpra server does not take port 14500.
 
 The browser profile is in the user folder, so sign ins survive a new image.
 
@@ -185,7 +197,7 @@ Everything builds and runs locally with nothing published.
 * `./try.sh --local` builds the program and follows `local/configuration.json`.
 
 The local image is built by `~/OfficeAssistant/build-image.sh`.
-On this computer's own Linux, the xpra client also shows the browser, and `http://localhost:7878` reaches the page.
+On this computer's own Linux, the xpra client shows the testing window, and `http://localhost:7878` reaches the page in the host browser.
 
 ## Releases
 

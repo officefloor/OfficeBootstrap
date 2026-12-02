@@ -57,6 +57,11 @@ public class OfficeBootstrap {
 	private static final Duration DETECT_TIMEOUT = Duration.ofSeconds(30);
 
 	/**
+	 * Longest to wait for a command checking whether the display answers.
+	 */
+	private static final Duration DISPLAY_READY_TIMEOUT = Duration.ofSeconds(10);
+
+	/**
 	 * Longest to wait for something installed to start, such as Docker Desktop.
 	 */
 	private static final Duration START_TIMEOUT = Duration.ofMinutes(3);
@@ -141,6 +146,7 @@ public class OfficeBootstrap {
 					Files.createDirectories(running.getParent());
 					Files.writeString(running, browser.getUrl(), StandardCharsets.UTF_8);
 					System.out.println("OfficeAssistant's setup is open in your browser, at " + browser.getUrl());
+					browser.awaitOpened();
 				} else {
 					browser.close();
 					browser = null;
@@ -191,6 +197,14 @@ public class OfficeBootstrap {
 		private NotApproved(String message) {
 			super(message);
 		}
+	}
+
+	/**
+	 * The person asked to set up again.
+	 */
+	private static class SetUpAgain extends Exception {
+
+		private static final long serialVersionUID = 1L;
 	}
 
 	/**
@@ -280,16 +294,26 @@ public class OfficeBootstrap {
 		// Say who we are, by the name the person knows
 		this.person.tell("OfficeAssistant " + Version.get());
 		try {
-			this.setUp(location);
-			return SUCCESS;
-		} catch (NotApproved ex) {
-			this.person.heading("OfficeAssistant was not set up");
-			this.person.tell(ex.getMessage());
-			this.person.tell("Nothing more was changed. Run OfficeAssistant again whenever you are ready.");
-			return NOT_APPROVED;
-		} catch (StepFailure failure) {
-			this.report(failure);
-			return FAILED;
+			while (true) {
+				try {
+					this.setUp(location);
+					return SUCCESS;
+				} catch (SetUpAgain ex) {
+					this.isSetUpAgain = true;
+				} catch (NotApproved ex) {
+					if (this.person.takeSetUpAgainRequest()) {
+						this.isSetUpAgain = true;
+						continue;
+					}
+					this.person.heading("OfficeAssistant was not set up");
+					this.person.tell(ex.getMessage());
+					this.person.tell("Nothing more was changed. Run OfficeAssistant again whenever you are ready.");
+					return NOT_APPROVED;
+				} catch (StepFailure failure) {
+					this.report(failure);
+					return FAILED;
+				}
+			}
 		} finally {
 			this.person.finish();
 		}
@@ -311,16 +335,29 @@ public class OfficeBootstrap {
 	}
 
 	/**
+	 * Restarts the setup when the person asked to set up again.
+	 *
+	 * @throws SetUpAgain If the person asked to set up again.
+	 */
+	private void checkSetUpAgain() throws SetUpAgain {
+		if (this.person.takeSetUpAgainRequest()) {
+			throw new SetUpAgain();
+		}
+	}
+
+	/**
 	 * Sets up OfficeAssistant, in the configuration's stages.
 	 *
 	 * @param location Where the configuration is.
 	 * @throws StepFailure If a step fails.
 	 * @throws NotApproved If the person chose not to go on.
+	 * @throws SetUpAgain  If the person asked to set up again.
 	 */
-	private void setUp(String location) throws StepFailure, NotApproved {
+	private void setUp(String location) throws StepFailure, NotApproved, SetUpAgain {
 
 		// Read the configuration
 		this.person.heading("Checking what is installed");
+		this.person.offerSetUpAgain(true);
 		ConfigurationSource.Loaded loaded = ConfigurationSource.load(location, this.environment.fetcher(),
 				this.environment.home());
 		if (loaded.isCached()) {
@@ -355,23 +392,28 @@ public class OfficeBootstrap {
 
 		// The tools, such as Docker and xpra
 		for (ToolGroup group : configuration.tools()) {
+			this.checkSetUpAgain();
 			Installed tool = this.provideTool(group, settings, placeholders);
 			if (tool != null) {
 				this.provide(tool, placeholders);
 			}
 		}
+		this.checkSetUpAgain();
 
 		// A network of its own, so the containers reach each other by name
 		String network = this.expand(placeholders, configuration.network());
 		if (!network.isBlank()) {
 			this.createNetwork(network, placeholders);
 		}
+		this.checkSetUpAgain();
 
 		// Start the containers, OfficeAssistant first
 		this.person.heading("Starting OfficeAssistant");
 		for (Configuration.Container container : configuration.containers()) {
+			this.checkSetUpAgain();
 			this.startContainer(container, network, placeholders);
 		}
+		this.checkSetUpAgain();
 
 		// Show the browser window, then hand over
 		boolean isDisplayShown = this.showDisplay(configuration.display(), placeholders);
@@ -772,22 +814,16 @@ public class OfficeBootstrap {
 			return false;
 		}
 		String ready = this.expand(placeholders, display.ready());
-		if (!ready.isBlank()) {
+		List<String> readyCommand = this.expand(placeholders, display.readyCommand());
+		if (!ready.isBlank() || !readyCommand.isEmpty()) {
 			Instant giveUp = Instant.now().plusSeconds(display.timeoutSeconds());
-			while (!this.environment.readiness().isAnswering(ready)) {
+			while (!this.isDisplayReady(ready, readyCommand)) {
 				if (Instant.now().isAfter(giveUp)) {
 					this.person.tell("The OfficeAssistant window is not ready yet. Open http://localhost:7878 in your browser.");
 					return false;
 				}
 				pause();
 			}
-		}
-		// The container has just started xpra, so give it a moment before attaching
-		try {
-			Thread.sleep(2000);
-		} catch (InterruptedException ex) {
-			Thread.currentThread().interrupt();
-			throw new StepFailure("Show OfficeAssistant", "Stopped while waiting for the window");
 		}
 		List<String> attach = this.expand(placeholders, display.attach());
 		CommandRunner.Result result = this.environment.commands()
@@ -797,6 +833,23 @@ public class OfficeBootstrap {
 			return true;
 		}
 		return false;
+	}
+
+	/**
+	 * Determines whether the display answers. The command is used when given, as
+	 * a port published by Docker answers before the xpra server does.
+	 *
+	 * @param ready        Address answering once ready.
+	 * @param readyCommand Command succeeding once ready, or empty.
+	 * @return <code>true</code> if the display answers.
+	 */
+	private boolean isDisplayReady(String ready, List<String> readyCommand) {
+		if (!readyCommand.isEmpty()) {
+			CommandRunner.Result result = this.environment.commands()
+					.run(new Command(readyCommand, null, DISPLAY_READY_TIMEOUT, Mode.CAPTURE));
+			return result.isSuccess();
+		}
+		return this.environment.readiness().isAnswering(ready);
 	}
 
 	/**

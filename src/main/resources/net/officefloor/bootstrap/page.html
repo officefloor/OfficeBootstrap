@@ -70,6 +70,11 @@
 	<section class="card">
 		<ul class="progress" id="progress" aria-live="polite"></ul>
 	</section>
+
+	<section class="card" id="again" hidden>
+		<p class="muted">Need to change what is installed?</p>
+		<div class="buttons"><button id="set-up-again">Set up again</button></div>
+	</section>
 </main>
 <script>
 	let answeredId = null;
@@ -100,6 +105,9 @@
 			item.textContent = state.lines[progress.children.length];
 			progress.appendChild(item);
 		}
+
+		// Setting up again, while the checks run
+		show('again', state.canSetUpAgain);
 
 		// A question, until answered
 		const question = state.question;
@@ -138,6 +146,11 @@
 			setTimeout(() => { window.location.href = state.ready; }, 1500);
 		}
 	}
+
+	document.getElementById('set-up-again').addEventListener('click', async () => {
+		show('again', false);
+		await fetch('again', { method: 'POST' });
+	});
 
 	document.getElementById('copy').addEventListener('click', async () => {
 		const text = document.getElementById('message').textContent;
