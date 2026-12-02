@@ -1,0 +1,61 @@
+# Publishes site/ to https://bootstrap.officefloor.net, including the configuration
+# the program follows, so what is installed changes without a new release.
+#
+# Runs on pushes to main that change site/, and by hand.
+# The configuration is checked by the program's own tests before it is published.
+
+name: Site
+
+on:
+  push:
+    branches: [ main ]
+    paths: [ 'site/**', '.github/workflows/site.yml' ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One publish at a time, never cancelling one under way
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+
+  check:
+    name: Check the configuration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      # ConfigurationTest reads site/configuration.json, and OfficeBootstrapTest follows it
+      - name: Test the program against it
+        run: mvn -B test
+
+  publish:
+    name: Publish
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/configure-pages@v6
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+      - id: deployment
+        uses: actions/deploy-pages@v5

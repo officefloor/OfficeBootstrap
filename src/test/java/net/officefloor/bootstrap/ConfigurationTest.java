@@ -1,0 +1,174 @@
+package net.officefloor.bootstrap;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+
+import net.officefloor.bootstrap.Configuration.ConfigurationException;
+
+/**
+ * Tests the {@link Configuration}, including the one published and the one for
+ * trying locally.
+ */
+public class ConfigurationTest {
+
+	/**
+	 * Configuration published at <code>bootstrap.officefloor.net</code>.
+	 */
+	public static final Path PUBLISHED = Path.of("site/configuration.json");
+
+	/**
+	 * Configuration for trying locally.
+	 */
+	public static final Path LOCAL = Path.of("local/configuration.json");
+
+	private static Configuration read(Path file) throws Exception {
+		return Configuration.read(Files.readString(file));
+	}
+
+	@Test
+	public void published() throws Exception {
+		Configuration configuration = read(PUBLISHED);
+		assertTrue(configuration.isFollowableBy(Version.get()), "This program must follow what is published");
+		assertEquals("{home}/.officefloor/user", configuration.user());
+		assertEquals("{home}/.officefloor/dev", configuration.dev());
+
+		// One image, pinned, so everyone gets the same version
+		assertEquals(1, configuration.containers().size());
+		Configuration.Container officeAssistant = configuration.containers().get(0);
+		assertTrue(officeAssistant.enabled());
+		assertTrue(officeAssistant.required());
+		assertEquals("ghcr.io/officefloor/officeassistant:0.1.0", officeAssistant.image());
+		assertTrue(officeAssistant.pull(), "People get the image the configuration names");
+		assertTrue(officeAssistant.runArguments().contains("127.0.0.1:7878:7878"),
+				"Only this computer may reach OfficeAssistant");
+		assertTrue(officeAssistant.runArguments().contains("127.0.0.1:14500:14500"),
+				"Only this computer may reach the browser's display");
+
+		// Docker first, and xpra to show the browser
+		Configuration.Component docker = configuration.tools().get(0).options().get(0);
+		assertEquals("docker", docker.id());
+		assertTrue(docker.free());
+		assertFalse(docker.installed().isEmpty(), "Docker can be started when it is not running");
+		assertTrue(docker.installSteps("linux", "x64") != null, "Docker can be installed");
+		assertEquals("xpra", configuration.tools().get(1).options().get(0).id());
+		assertTrue(configuration.display().attach().contains("attach"));
+		assertTrue(configuration.display().ready().startsWith("tcp://"), "Wait for the xpra server");
+	}
+
+	@Test
+	public void localDiffersOnlyInTheContainer() throws Exception {
+		Configuration published = read(PUBLISHED);
+		Configuration local = read(LOCAL);
+		assertEquals(published.version(), local.version());
+		assertEquals(published.minimumBootstrap(), local.minimumBootstrap());
+		assertEquals(published.user(), local.user());
+		assertEquals(published.dev(), local.dev());
+		assertEquals(published.network(), local.network());
+		assertEquals(published.tools(), local.tools());
+		assertEquals(published.display(), local.display());
+		assertEquals(published.handover(), local.handover());
+
+		Configuration.Container publishedContainer = published.containers().get(0);
+		Configuration.Container localContainer = local.containers().get(0);
+		assertEquals("ghcr.io/officefloor/officeassistant:local", localContainer.image());
+		assertFalse(localContainer.pull(), "The local image is never pulled");
+		assertTrue(localContainer.runArguments()
+				.contains("{home}/.m2/repository:/home/assistant/.m2/repository"), "Locally built components are used");
+		assertEquals(publishedContainer.name(), localContainer.name());
+		assertEquals(publishedContainer.ready(), localContainer.ready());
+	}
+
+	private static String tool(String install, String start) {
+		return """
+				{ "id": "t", "name": "T", "programs": ["t"], "detect": ["-v"],
+				  "install": %s,
+				  "start": %s }
+				""".formatted(install, start);
+	}
+
+	private static String minimal(String tool) {
+		return """
+				{ "version": 2, "minimumBootstrap": "0.2.0",
+				  "user": "{home}/u", "dev": "{home}/d",
+				  "tools": [ { "id": "g", "title": "g", "options": [ %s ] } ],
+				  "containers": [ { "id": "c", "title": "C", "name": "c", "image": "i", "pull": false,
+				    "runArguments": ["x"], "ready": "http://r", "timeoutSeconds": 1 } ],
+				  "handover": { "open": "http://o" } }
+				""".formatted(tool);
+	}
+
+	@Test
+	public void minimalIsValid() {
+		Configuration configuration = Configuration.read(
+				minimal(tool("{ \"linux\": [ { \"tell\": \"hello\" } ] }", "{}")));
+		Configuration.Component component = configuration.tools().get(0).options().get(0);
+		assertEquals("tell", component.installSteps("linux", "x64").get(0).type());
+		assertEquals(null, component.installSteps("windows", "x64"));
+		assertEquals(null, configuration.display());
+	}
+
+	@Test
+	public void architectureSpecificSteps() {
+		Configuration configuration = Configuration.read(
+				minimal(tool("{ \"mac-arm64\": [ { \"tell\": \"arm\" } ], \"mac\": [ { \"tell\": \"any\" } ] }", "{}")));
+		Configuration.Component component = configuration.tools().get(0).options().get(0);
+		assertEquals(1, component.installSteps("mac", "arm64").size());
+		assertEquals("tell", component.installSteps("mac", "arm64").get(0).type());
+		assertEquals(1, component.installSteps("mac", "x64").size());
+	}
+
+	@Test
+	public void refusesMistakes() {
+		Map<String, String> mistakes = Map.of(
+				"{ \"script\": \"rm -rf /\" }", "must be exactly one of",
+				"{ \"tell\": \"a\", \"run\": [\"b\"] }", "must be exactly one of",
+				"{ \"run\": \"not a list\" }", "must be a list of text",
+				"{ \"wait\": { } }", "must have a command or a url",
+				"{ \"mergeJson\": { \"file\": \"f\", \"path\": [\"p\"] } }", "needs 'value'");
+		for (Map.Entry<String, String> mistake : mistakes.entrySet()) {
+			ConfigurationException failure = assertThrows(ConfigurationException.class,
+					() -> Configuration.read(minimal(tool("{ \"linux\": [ " + mistake.getKey() + " ] }", "{}"))),
+					mistake.getKey());
+			assertTrue(failure.getMessage().contains(mistake.getValue()),
+					"Should say '" + mistake.getValue() + "': " + failure.getMessage());
+		}
+		assertThrows(ConfigurationException.class,
+				() -> Configuration.read(minimal(tool("{ \"linux\": [ { \"tell\": \"x\" } ] }", "{}"))
+						.replace("\"version\": 2", "\"version\": 3")));
+		assertThrows(ConfigurationException.class,
+				() -> Configuration.read(minimal(tool("{ \"unknown\": [ { \"tell\": \"x\" } ] }", "{}"))));
+		assertThrows(ConfigurationException.class, () -> Configuration.read("not json"));
+	}
+
+	@Test
+	public void refusesNoContainers() {
+		String json = minimal(tool("{}", "{}"));
+		int start = json.indexOf("\"containers\":");
+		int handover = json.indexOf("\"handover\":");
+		String noContainers = json.substring(0, start) + "\"containers\": [], " + json.substring(handover);
+		ConfigurationException failure = assertThrows(ConfigurationException.class,
+				() -> Configuration.read(noContainers));
+		assertTrue(failure.getMessage().contains("starts no containers"), failure.getMessage());
+	}
+
+	@Test
+	public void versions() {
+		assertEquals(0, Configuration.compareVersions("0.2.0", "0.2.0"));
+		assertEquals(0, Configuration.compareVersions("0.2.0-SNAPSHOT", "0.2"));
+		assertTrue(Configuration.compareVersions("0.3.0", "0.10.0") < 0);
+		assertTrue(Configuration.compareVersions("1.0.0", "0.9.9") > 0);
+		assertTrue(Configuration.compareVersions("unknown", "9.9.9") > 0, "A build without a version follows all");
+		assertTrue(Configuration.read(minimal(tool("{}", "{}"))).isFollowableBy("0.2.0"));
+		assertFalse(Configuration.read(minimal(tool("{}", "{}")).replace("0.2.0", "0.9.0"))
+				.isFollowableBy("0.2.0"));
+	}
+
+}

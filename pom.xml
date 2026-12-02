@@ -5,7 +5,7 @@
 	<modelVersion>4.0.0</modelVersion>
 
 	<name>OfficeBootstrap</name>
-	<description>The program a person downloads to start OfficeAssistant. It checks for a container engine, starts OfficeAssistant and opens it in the browser.</description>
+	<description>The program a person downloads to start OfficeAssistant. It installs Docker and xpra, starts the containers and shows the browser on the person's screen.</description>
 
 	<groupId>net.officefloor.bootstrap</groupId>
 	<artifactId>officebootstrap</artifactId>
@@ -35,8 +35,8 @@
 	</issueManagement>
 
 	<properties>
-		<!-- Overridden by the release build from the tag, such as -Drevision=0.1.0 -->
-		<revision>0.1.0-SNAPSHOT</revision>
+		<!-- Overridden by the release build from the tag, such as -Drevision=0.2.0 -->
+		<revision>0.2.0-SNAPSHOT</revision>
 		<!-- Only ever built by GraalVM 25, so not held to OfficeFloor's Java 17 -->
 		<maven.compiler.release>25</maven.compiler.release>
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -72,9 +72,20 @@
 
 	<build>
 		<resources>
+			<!-- Only the version is written in, so images are left as they are -->
 			<resource>
 				<directory>src/main/resources</directory>
 				<filtering>true</filtering>
+				<includes>
+					<include>**/version.properties</include>
+				</includes>
+			</resource>
+			<resource>
+				<directory>src/main/resources</directory>
+				<filtering>false</filtering>
+				<excludes>
+					<exclude>**/version.properties</exclude>
+				</excludes>
 			</resource>
 		</resources>
 		<plugins>

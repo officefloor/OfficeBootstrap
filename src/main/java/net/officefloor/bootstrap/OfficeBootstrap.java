@@ -1,32 +1,104 @@
 package net.officefloor.bootstrap;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
 import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 
+import net.officefloor.bootstrap.CommandRunner.Command;
+import net.officefloor.bootstrap.CommandRunner.Mode;
+import net.officefloor.bootstrap.Configuration.Component;
+import net.officefloor.bootstrap.Configuration.ToolGroup;
+
 /**
+ * <p>
  * The program a person downloads to start OfficeAssistant.
  * <p>
- * This first version only checks for a container engine and says what it
- * found. Installing an engine, starting OfficeAssistant and opening the browser
- * follow.
+ * It follows the configuration it downloads, in stages: the tools, such as
+ * Docker and xpra, then the containers, then the browser window that shows
+ * OfficeAssistant. Each stage checks what is already there first, so running it
+ * again carries on where it stopped.
  */
 public class OfficeBootstrap {
 
 	/**
-	 * Exit status when nothing went wrong.
+	 * Exit status when OfficeAssistant is ready.
 	 */
 	public static final int SUCCESS = 0;
 
 	/**
-	 * Exit status when no container engine is running.
+	 * Exit status when a step failed.
 	 */
-	public static final int NO_ENGINE = 1;
+	public static final int FAILED = 1;
 
 	/**
-	 * Longest to wait for a container engine to answer.
+	 * Exit status when the person chose not to go on.
 	 */
-	private static final Duration ENGINE_TIMEOUT = Duration.ofSeconds(30);
+	public static final int NOT_APPROVED = 2;
+
+	/**
+	 * Exit status when the arguments are wrong.
+	 */
+	public static final int WRONG_ARGUMENTS = 3;
+
+	/**
+	 * Longest to wait for checking whether something answers.
+	 */
+	private static final Duration DETECT_TIMEOUT = Duration.ofSeconds(30);
+
+	/**
+	 * Longest to wait for something installed to start, such as Docker Desktop.
+	 */
+	private static final Duration START_TIMEOUT = Duration.ofMinutes(3);
+
+	/**
+	 * What the program works with, so tests can stand in for the computer.
+	 *
+	 * @param commands   {@link CommandRunner}.
+	 * @param downloader {@link Downloader}.
+	 * @param readiness  {@link Readiness}.
+	 * @param fetcher    {@link ConfigurationSource.Fetcher}.
+	 * @param person     {@link Person}.
+	 * @param home       Person's home folder.
+	 * @param userName   Person's user name on the computer.
+	 * @param osName     Name of the system, as <code>os.name</code>.
+	 * @param osArch     Architecture, as <code>os.arch</code>.
+	 * @param out        Where messages for the person are written.
+	 */
+	public record Environment(CommandRunner commands, Downloader downloader, Readiness readiness,
+			ConfigurationSource.Fetcher fetcher, Person person, Path home, String userName, String osName,
+			String osArch, PrintStream out) {
+
+		/**
+		 * Obtains the system, as named in the configuration.
+		 *
+		 * @return <code>linux</code>, <code>mac</code> or <code>windows</code>.
+		 */
+		public String system() {
+			String os = this.osName.toLowerCase(Locale.ROOT);
+			return os.contains("win") ? "windows" : os.contains("mac") ? "mac" : "linux";
+		}
+
+		/**
+		 * Obtains the architecture, as named in the configuration.
+		 *
+		 * @return <code>x64</code> or <code>arm64</code>.
+		 */
+		public String arch() {
+			String arch = this.osArch.toLowerCase(Locale.ROOT);
+			return (arch.contains("aarch64") || arch.contains("arm64")) ? "arm64" : "x64";
+		}
+	}
 
 	/**
 	 * Runs the program.
@@ -34,29 +106,143 @@ public class OfficeBootstrap {
 	 * @param args Arguments.
 	 */
 	public static void main(String... args) {
-		int status = new OfficeBootstrap(new ProcessCommandRunner(ENGINE_TIMEOUT), System.out).run(args);
+		Path home = Path.of(System.getProperty("user.home"));
+		String osName = System.getProperty("os.name", "");
+		CommandRunner commands = new ProcessCommandRunner();
+		Readiness readiness = Readiness.http();
+
+		// The browser, unless asked for this window or only the version
+		List<String> arguments = new ArrayList<>(List.of(args));
+		boolean isConsole = arguments.remove("--console") || arguments.contains("--version")
+				|| arguments.contains("--help");
+		Person person = null;
+		BrowserPerson browser = null;
+		Path running = UserSettings.folder(home).resolve(RUNNING_FILE);
+		if (!isConsole) {
+
+			// Already running, such as after its page was closed, so show that page again
+			try {
+				if (Files.isRegularFile(running)) {
+					String url = Files.readString(running, StandardCharsets.UTF_8).trim();
+					if (readiness.isAnswering(url + "state") && Browser.open(commands, osName, url)) {
+						System.out.println("OfficeAssistant's setup is already running, at " + url);
+						System.exit(SUCCESS);
+					}
+				}
+			} catch (IOException ex) {
+				// Start afresh
+			}
+
+			// A page in the person's browser
+			try {
+				browser = new BrowserPerson();
+				if (Browser.open(commands, osName, browser.getUrl())) {
+					person = browser;
+					Files.createDirectories(running.getParent());
+					Files.writeString(running, browser.getUrl(), StandardCharsets.UTF_8);
+					System.out.println("OfficeAssistant's setup is open in your browser, at " + browser.getUrl());
+				} else {
+					browser.close();
+					browser = null;
+					System.out.println("Could not open your browser, so carrying on in this window.");
+				}
+			} catch (IOException ex) {
+				if (browser != null) {
+					browser.close();
+					browser = null;
+				}
+				System.out.println("Could not show OfficeAssistant's setup in your browser, so carrying on in this window.");
+			}
+		}
+		if (person == null) {
+			person = new ConsolePerson(new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)),
+					System.out);
+		}
+
+		Environment environment = new Environment(commands,
+				Downloader.https(UserSettings.folder(home).resolve("downloads")), readiness,
+				ConfigurationSource.https(), person, home, System.getProperty("user.name", ""), osName,
+				System.getProperty("os.arch", ""), System.out);
+		int status = new OfficeBootstrap(environment).run(arguments.toArray(String[]::new));
+		if (browser != null) {
+			browser.close();
+			try {
+				Files.deleteIfExists(running);
+			} catch (IOException ex) {
+				// Only means the next run checks a page no longer there
+			}
+		}
 		System.exit(status);
 	}
 
 	/**
-	 * {@link CommandRunner}.
+	 * File holding the address of the setup's page while it runs, so running the
+	 * program again shows that page instead of starting twice.
 	 */
-	private final CommandRunner commands;
+	public static final String RUNNING_FILE = "running";
 
 	/**
-	 * Where messages for the person are written.
+	 * The person chose not to go on.
 	 */
-	private final PrintStream out;
+	private static class NotApproved extends Exception {
+
+		private static final long serialVersionUID = 1L;
+
+		private NotApproved(String message) {
+			super(message);
+		}
+	}
+
+	/**
+	 * Something installed and answering.
+	 *
+	 * @param component What is installed.
+	 * @param program   Program that answered.
+	 */
+	private record Installed(Component component, String program) {
+	}
+
+	/**
+	 * Result of checking whether something is installed.
+	 *
+	 * @param program Program that answered, or <code>null</code>.
+	 * @param command Last command tried.
+	 * @param result  Result of the last command tried.
+	 */
+	private record Detected(String program, String command, CommandRunner.Result result) {
+	}
+
+	/**
+	 * {@link Environment}.
+	 */
+	private final Environment environment;
+
+	/**
+	 * {@link Person}.
+	 */
+	private final Person person;
+
+	/**
+	 * {@link StepRunner}.
+	 */
+	private final StepRunner steps;
+
+	/**
+	 * Whether setting up again: every choice is shown again, with what is
+	 * already installed.
+	 */
+	private boolean isSetUpAgain = false;
 
 	/**
 	 * Instantiate.
 	 *
-	 * @param commands {@link CommandRunner}.
-	 * @param out      Where messages for the person are written.
+	 * @param environment {@link Environment}.
 	 */
-	public OfficeBootstrap(CommandRunner commands, PrintStream out) {
-		this.commands = commands;
-		this.out = out;
+	public OfficeBootstrap(Environment environment) {
+		this.environment = environment;
+		this.person = environment.person();
+		this.steps = new StepRunner(environment.commands(), environment.downloader(), environment.readiness(),
+				environment.person());
 	}
 
 	/**
@@ -67,24 +253,575 @@ public class OfficeBootstrap {
 	 */
 	public int run(String... args) {
 
-		// Allow checking the version, as the build does
-		if ((args.length > 0) && ("--version".equals(args[0]))) {
-			this.out.println(Version.get());
-			return SUCCESS;
+		// Read the arguments
+		String location = Configuration.DEFAULT_LOCATION;
+		for (int i = 0; i < args.length; i++) {
+			switch (args[i]) {
+			case "--version":
+				this.environment.out().println(Version.get());
+				return SUCCESS;
+			case "--setup":
+				this.isSetUpAgain = true;
+				break;
+			case "--config":
+				if (i + 1 >= args.length) {
+					this.environment.out().println("--config needs a file or an https address");
+					return WRONG_ARGUMENTS;
+				}
+				location = args[++i];
+				break;
+			default:
+				this.environment.out()
+						.println("Usage: officeassistant [--setup] [--config <file or https address>] [--console] [--version]");
+				return WRONG_ARGUMENTS;
+			}
 		}
 
 		// Say who we are, by the name the person knows
-		this.out.println("OfficeAssistant " + Version.get());
-
-		// Find a container engine to run OfficeAssistant in
-		Optional<ContainerEngine> engine = ContainerEngine.findRunning(this.commands);
-		if (engine.isEmpty()) {
-			this.out.println("No container engine is running on this computer.");
-			this.out.println("OfficeAssistant needs Podman or Docker. Installing Podman for you comes in a later version.");
-			return NO_ENGINE;
+		this.person.tell("OfficeAssistant " + Version.get());
+		try {
+			this.setUp(location);
+			return SUCCESS;
+		} catch (NotApproved ex) {
+			this.person.heading("OfficeAssistant was not set up");
+			this.person.tell(ex.getMessage());
+			this.person.tell("Nothing more was changed. Run OfficeAssistant again whenever you are ready.");
+			return NOT_APPROVED;
+		} catch (StepFailure failure) {
+			this.report(failure);
+			return FAILED;
+		} finally {
+			this.person.finish();
 		}
-		this.out.println(engine.get().getDisplayName() + " is running, so OfficeAssistant can start.");
-		return SUCCESS;
+	}
+
+	/**
+	 * Shows the failure, with the message for the person's AI.
+	 *
+	 * @param failure {@link StepFailure}.
+	 */
+	private void report(StepFailure failure) {
+		String message = FailureReport.create(failure, FailureReport.describeComputer(),
+				this.environment.home().toString(), this.environment.userName());
+		this.person.failed("Something went wrong while trying to " + lowerFirst(failure.getStep()) + ".", message);
+	}
+
+	private static String lowerFirst(String text) {
+		return text.isEmpty() ? text : Character.toLowerCase(text.charAt(0)) + text.substring(1);
+	}
+
+	/**
+	 * Sets up OfficeAssistant, in the configuration's stages.
+	 *
+	 * @param location Where the configuration is.
+	 * @throws StepFailure If a step fails.
+	 * @throws NotApproved If the person chose not to go on.
+	 */
+	private void setUp(String location) throws StepFailure, NotApproved {
+
+		// Read the configuration
+		this.person.heading("Checking what is installed");
+		ConfigurationSource.Loaded loaded = ConfigurationSource.load(location, this.environment.fetcher(),
+				this.environment.home());
+		if (loaded.isCached()) {
+			this.person.tell("Could not reach " + location + ", so using the setup instructions from last time.");
+		}
+		Configuration configuration;
+		try {
+			configuration = Configuration.read(loaded.json());
+		} catch (Configuration.ConfigurationException ex) {
+			throw new StepFailure("Read the setup instructions",
+					"The setup instructions from " + loaded.location() + " have a mistake: " + ex.getMessage());
+		}
+		if (!configuration.isFollowableBy(Version.get())) {
+			throw new StepFailure("Read the setup instructions", "This OfficeAssistant is too old to follow the "
+					+ "current setup. Download the newest OfficeAssistant, then run it.");
+		}
+		UserSettings settings = UserSettings.load(this.environment.home());
+		Placeholders placeholders = new Placeholders().put("home", this.environment.home().toString())
+				.put("system", this.environment.system()).put("arch", this.environment.arch())
+				.put("userName", this.environment.userName());
+		placeholders.put("user", this.expand(placeholders, configuration.user()));
+		placeholders.put("dev", this.expand(placeholders, configuration.dev()));
+
+		// The folders the person's settings and applications are kept in
+		this.createFolder(placeholders.expand("{user}"));
+		this.createFolder(placeholders.expand("{dev}"));
+
+		// Setting up again, so every choice is shown
+		if (this.isSetUpAgain) {
+			this.person.heading("Setting up OfficeAssistant again");
+		}
+
+		// The tools, such as Docker and xpra
+		for (ToolGroup group : configuration.tools()) {
+			Installed tool = this.provideTool(group, settings, placeholders);
+			if (tool != null) {
+				this.provide(tool, placeholders);
+			}
+		}
+
+		// A network of its own, so the containers reach each other by name
+		String network = this.expand(placeholders, configuration.network());
+		if (!network.isBlank()) {
+			this.createNetwork(network, placeholders);
+		}
+
+		// Start the containers, OfficeAssistant first
+		this.person.heading("Starting OfficeAssistant");
+		for (Configuration.Container container : configuration.containers()) {
+			this.startContainer(container, network, placeholders);
+		}
+
+		// Show the browser window, then hand over
+		boolean isDisplayShown = this.showDisplay(configuration.display(), placeholders);
+		this.handOver(configuration, isDisplayShown, placeholders);
+	}
+
+	private String expand(Placeholders placeholders, String text) throws StepFailure {
+		try {
+			return placeholders.expand(text);
+		} catch (IllegalArgumentException ex) {
+			throw new StepFailure("Read the setup instructions", "The setup instructions have a mistake: "
+					+ ex.getMessage());
+		}
+	}
+
+	private List<String> expand(Placeholders placeholders, List<String> command) throws StepFailure {
+		try {
+			return placeholders.expand(command);
+		} catch (IllegalArgumentException ex) {
+			throw new StepFailure("Read the setup instructions", "The setup instructions have a mistake: "
+					+ ex.getMessage());
+		}
+	}
+
+	private void createFolder(String folder) throws StepFailure {
+		try {
+			Files.createDirectories(Path.of(folder));
+		} catch (IOException ex) {
+			throw new StepFailure("Create the folder " + folder, "Could not create it: " + ex.getMessage());
+		}
+	}
+
+	/**
+	 * Creates the Docker network, unless it is already there.
+	 */
+	private void createNetwork(String network, Placeholders placeholders) throws StepFailure {
+		String engine = this.expand(placeholders, "{engine}");
+		Command command = new Command(List.of(engine, "network", "create", network), null, Duration.ofMinutes(2),
+				Mode.CAPTURE);
+		CommandRunner.Result result = this.environment.commands().run(command);
+		if (!result.isSuccess() && (result.exitStatus() != CommandRunner.NOT_RUN)) {
+			// Already there is the usual answer, so only say when it is clearly wrong
+			if (result.errorOutput().toLowerCase(Locale.ROOT).contains("permission denied")) {
+				throw new StepFailure("Create the Docker network", "Docker would not create its network", command.describe(),
+						result, List.of("The person may need to be allowed to use Docker."));
+			}
+		}
+	}
+
+	/**
+	 * Checks whether something is installed, trying each of its programs.
+	 */
+	private Detected detect(Component component, List<String> detectArguments, Placeholders placeholders)
+			throws StepFailure {
+		String command = "";
+		CommandRunner.Result result = CommandRunner.Result.NOT_RUN;
+		for (String program : component.programs()) {
+			List<String> arguments = new ArrayList<>();
+			arguments.add(this.expand(placeholders, program));
+			arguments.addAll(this.expand(placeholders, detectArguments));
+			Command detect = new Command(arguments, null, DETECT_TIMEOUT, Mode.CAPTURE);
+			command = detect.describe();
+			result = this.environment.commands().run(detect);
+			if (result.isSuccess()) {
+				return new Detected(arguments.get(0), command, result);
+			}
+		}
+		return new Detected(null, command, result);
+	}
+
+	private Detected detect(Component component, Placeholders placeholders) throws StepFailure {
+		return this.detect(component, component.detect(), placeholders);
+	}
+
+	/**
+	 * Installs something, with the person's approval, and checks it then answers.
+	 */
+	private Installed install(Component component, Placeholders placeholders) throws StepFailure, NotApproved {
+		String what = "Install " + component.name();
+		List<Configuration.Step> installSteps = component.installSteps(this.environment.system(),
+				this.environment.arch());
+		if (installSteps == null) {
+			throw new StepFailure(what, component.name() + " can not yet be installed for you on this computer. "
+					+ "Install it yourself, then run OfficeAssistant again.");
+		}
+		String cost = component.cost().isEmpty() ? "" : " " + component.cost();
+		this.person.heading("Installing what OfficeAssistant needs");
+		if (!this.person.approve("Install " + component.name() + " now?" + cost)) {
+			throw new NotApproved(component.name() + " was not installed.");
+		}
+		this.person.tell("Installing " + component.name() + ".");
+		Placeholders stepPlaceholders = placeholders.copy().put("program",
+				this.expand(placeholders, component.programs().get(0)));
+		this.steps.run(what, installSteps, stepPlaceholders, component.allowedHosts(), component.knownCauses());
+		Detected detected = this.detect(component, placeholders);
+		if (detected.program() == null) {
+			// Some installers leave it to be started, such as Docker Desktop
+			Installed started = this.startInstalled(component, placeholders);
+			if (started != null) {
+				this.person.tell(component.name() + " is installed.");
+				return started;
+			}
+			throw new StepFailure(what, component.name() + " was installed, but does not answer yet",
+					detected.command(), detected.result(), component.knownCauses());
+		}
+		this.person.tell(component.name() + " is installed.");
+		return new Installed(component, detected.program());
+	}
+
+	/**
+	 * Starts something installed but not running, such as Docker Desktop.
+	 *
+	 * @return {@link Installed}, or <code>null</code> if it is not installed or
+	 *         has no way to be started.
+	 */
+	private Installed startInstalled(Component component, Placeholders placeholders) throws StepFailure {
+		List<Configuration.Step> startSteps = component.startSteps(this.environment.system(),
+				this.environment.arch());
+		if ((component.installed().isEmpty()) || (startSteps == null)) {
+			return null;
+		}
+		Detected installed = this.detect(component, component.installed(), placeholders);
+		if (installed.program() == null) {
+			return null;
+		}
+		this.person.tell("Starting " + component.name() + ".");
+		Placeholders local = placeholders.copy().put("program", installed.program());
+		this.steps.run("Start " + component.name(), startSteps, local, component.allowedHosts(),
+				component.knownCauses());
+
+		// Wait until it answers
+		Instant giveUp = Instant.now().plus(START_TIMEOUT);
+		while (true) {
+			Detected ready = this.detect(component, placeholders);
+			if (ready.program() != null) {
+				return new Installed(component, ready.program());
+			}
+			if (Instant.now().isAfter(giveUp)) {
+				return null;
+			}
+			pause();
+		}
+	}
+
+	private static void pause() throws StepFailure {
+		try {
+			Thread.sleep(1000);
+		} catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			throw new StepFailure("Waiting", "Stopped");
+		}
+	}
+
+	/**
+	 * Words marking an option already on this computer.
+	 */
+	public static final String ALREADY_INSTALLED = " Already on this computer.";
+
+	/**
+	 * An option chosen by the person.
+	 *
+	 * @param component What was chosen.
+	 * @param program   Its program if already installed, otherwise
+	 *                  <code>null</code>.
+	 */
+	private record Chosen(Component component, String program) {
+	}
+
+	/**
+	 * Asks the person to choose, marking those already installed.
+	 *
+	 * @param title        Title of the choice.
+	 * @param options      Options.
+	 * @param placeholders {@link Placeholders}.
+	 * @param isOptional   Whether the person may choose none.
+	 * @return {@link Chosen}, or <code>null</code> if none chosen.
+	 */
+	private Chosen choose(String title, List<Component> options, Placeholders placeholders, boolean isOptional)
+			throws StepFailure {
+		List<String> programs = new ArrayList<>();
+		List<String> labels = new ArrayList<>();
+		for (Component option : options) {
+			String program = this.detect(option, placeholders).program();
+			programs.add(program);
+			labels.add(label(option) + ((program != null) ? ALREADY_INSTALLED : ""));
+		}
+		if (isOptional) {
+			labels.add(NOT_NOW);
+		}
+		int choice = this.person.choose(title, labels);
+		if ((choice < 0) || (choice >= options.size())) {
+			return null;
+		}
+		return new Chosen(options.get(choice), programs.get(choice));
+	}
+
+	/**
+	 * Option to go without an optional tool.
+	 */
+	public static final String NOT_NOW = "Not now. It is optional.";
+
+	private static String label(Component component) {
+		StringBuilder label = new StringBuilder(component.name());
+		if (!component.description().isEmpty()) {
+			label.append(". ").append(component.description());
+		}
+		if (!component.cost().isEmpty()) {
+			label.append(" ").append(component.cost());
+		}
+		return label.toString();
+	}
+
+	/**
+	 * Provides a tool of the group: the one chosen before, or the first already
+	 * installed, otherwise one installed for the person. When setting up again,
+	 * the person chooses whenever there is a choice, seeing which are already
+	 * installed.
+	 */
+	private Installed provideTool(ToolGroup group, UserSettings settings, Placeholders placeholders)
+			throws StepFailure, NotApproved {
+
+		// Setting up again, where there is a choice
+		if (this.isSetUpAgain && ((group.options().size() > 1) || group.optional())) {
+			Chosen chosen = this.choose(group.title(), group.options(), placeholders, group.optional());
+			if (chosen == null) {
+				if (group.optional()) {
+					settings.decline(group.id());
+					return null;
+				}
+				throw new NotApproved("No choice was made for " + group.title() + ".");
+			}
+			settings.setTool(group.id(), chosen.component().id());
+			if (chosen.program() != null) {
+				return new Installed(chosen.component(), chosen.program());
+			}
+			Installed started = this.startInstalled(chosen.component(), placeholders);
+			return (started != null) ? started : this.install(chosen.component(), placeholders);
+		}
+
+		// The one chosen before, if still available
+		String saved = settings.getTool(group.id());
+		for (Component option : group.options()) {
+			if (option.id().equals(saved)) {
+				Installed installed = this.installedOrStarted(option, placeholders);
+				if (installed != null) {
+					return installed;
+				}
+			}
+		}
+
+		// One already on this computer
+		for (Component option : group.options()) {
+			Installed installed = this.installedOrStarted(option, placeholders);
+			if (installed != null) {
+				return installed;
+			}
+		}
+
+		// Optional tools are only installed if the person wants them
+		if (group.optional()) {
+			if (settings.isDeclined(group.id())) {
+				return null;
+			}
+			if (!this.person.approve("Would you like " + group.title() + "? It is optional.")) {
+				settings.decline(group.id());
+				return null;
+			}
+		}
+
+		// Install one
+		List<Component> installable = group.options().stream().filter(
+				(option) -> option.installSteps(this.environment.system(), this.environment.arch()) != null).toList();
+		if (installable.isEmpty()) {
+			List<String> names = group.options().stream().map(Component::name).toList();
+			throw new StepFailure("Provide " + group.title(), "OfficeAssistant needs " + String.join(" or ", names)
+					+ ", which can not yet be installed for you on this computer. Install one yourself, then run "
+					+ "OfficeAssistant again.");
+		}
+		Component option = installable.get(0);
+		if (installable.size() > 1) {
+			int choice = this.person.choose(group.title(), installable.stream().map(OfficeBootstrap::label).toList());
+			if (choice < 0) {
+				throw new NotApproved("No choice was made for " + group.title() + ".");
+			}
+			option = installable.get(choice);
+		}
+		settings.setTool(group.id(), option.id());
+		return this.install(option, placeholders);
+	}
+
+	/**
+	 * Obtains something already installed, starting it first when it is installed
+	 * but not running.
+	 *
+	 * @return {@link Installed}, or <code>null</code> if it is not installed.
+	 */
+	private Installed installedOrStarted(Component component, Placeholders placeholders) throws StepFailure {
+		Detected detected = this.detect(component, placeholders);
+		if (detected.program() != null) {
+			return new Installed(component, detected.program());
+		}
+		return this.startInstalled(component, placeholders);
+	}
+
+	/**
+	 * Puts the values a tool provides into the placeholders, such as the engine.
+	 */
+	private void provide(Installed tool, Placeholders placeholders) throws StepFailure {
+		Placeholders local = placeholders.copy().put("program", tool.program());
+		for (Map.Entry<String, Object> entry : tool.component().provides().entrySet()) {
+			if (entry.getValue() instanceof String text) {
+				placeholders.put(entry.getKey(), this.expand(local, text));
+			} else if (entry.getValue() instanceof List<?> list) {
+				List<String> values = new ArrayList<>();
+				for (Object item : list) {
+					values.add(this.expand(local, String.valueOf(item)));
+				}
+				placeholders.put(entry.getKey(), values);
+			}
+		}
+	}
+
+	/**
+	 * Starts a container, and waits until it answers. OfficeAssistant must start.
+	 * The AI container can be left to start later, when its image is not
+	 * available yet.
+	 */
+	private void startContainer(Configuration.Container container, String network, Placeholders placeholders)
+			throws StepFailure {
+		if (!container.enabled()) {
+			return;
+		}
+		String title = this.expand(placeholders, container.title());
+		String what = "Start " + title;
+		String engine = this.expand(placeholders, "{engine}");
+		ContainerRunner running = new ContainerRunner(engine, this.environment.commands(),
+				this.expand(placeholders, container.name()), this.expand(placeholders, container.image()),
+				this.expand(placeholders, container.runArguments()), network);
+
+		// Get the newest, or use the one on this computer
+		if (container.pull()) {
+			this.person.tell("Getting the newest " + title + ". The first time can take several minutes.");
+			CommandRunner.Result pulled = running.pull();
+			if (!pulled.isSuccess()) {
+				if (running.getImageId().isEmpty()) {
+					if (!container.required()) {
+						this.person.tell(title + " is not available yet, so carrying on without it.");
+						return;
+					}
+					throw new StepFailure("Get " + title, "Could not download " + title, running.describePull(), pulled,
+							List.of("This computer may not be connected to the internet."));
+				}
+				this.person.tell("Could not get the newest " + title + ", so starting the one already on this computer.");
+			}
+		}
+		Optional<String> imageId = running.getImageId();
+		if (imageId.isEmpty()) {
+			if (!container.required()) {
+				this.person.tell(title + " is not available yet, so carrying on without it.");
+				return;
+			}
+			throw new StepFailure(what, title + " is not on this computer: " + container.image());
+		}
+
+		// Start it, unless already running from this image, started the same way
+		if (running.isRunningAsStarted(imageId.get())) {
+			this.person.tell(title + " is already running.");
+		} else {
+			this.person.tell("Starting " + title + ".");
+			CommandRunner.Result started = running.start();
+			if (!started.isSuccess()) {
+				throw new StepFailure(what, title + " would not start", running.describeStart(), started, List.of());
+			}
+		}
+
+		// Wait until it answers, when it says how
+		String ready = this.expand(placeholders, container.ready());
+		if (ready.isBlank()) {
+			return;
+		}
+		Instant giveUp = Instant.now().plusSeconds(container.timeoutSeconds());
+		while (!this.environment.readiness().isAnswering(ready)) {
+			if (Instant.now().isAfter(giveUp)) {
+				throw new StepFailure(what, title + " started, but did not answer at " + ready + " within "
+						+ container.timeoutSeconds() + " seconds", running.describeStart(), null, List.of());
+			}
+			pause();
+		}
+	}
+
+	/**
+	 * Shows OfficeAssistant's browser on the person's screen, with xpra.
+	 *
+	 * @return <code>true</code> if the xpra client was started.
+	 */
+	private boolean showDisplay(Configuration.Display display, Placeholders placeholders) throws StepFailure {
+		if ((display == null) || !placeholders.has("xpra")) {
+			return false;
+		}
+		String ready = this.expand(placeholders, display.ready());
+		if (!ready.isBlank()) {
+			Instant giveUp = Instant.now().plusSeconds(display.timeoutSeconds());
+			while (!this.environment.readiness().isAnswering(ready)) {
+				if (Instant.now().isAfter(giveUp)) {
+					this.person.tell("The OfficeAssistant window is not ready yet. Open http://localhost:7878 in your browser.");
+					return false;
+				}
+				pause();
+			}
+		}
+		// The container has just started xpra, so give it a moment before attaching
+		try {
+			Thread.sleep(2000);
+		} catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			throw new StepFailure("Show OfficeAssistant", "Stopped while waiting for the window");
+		}
+		List<String> attach = this.expand(placeholders, display.attach());
+		CommandRunner.Result result = this.environment.commands()
+				.run(new Command(attach, null, Duration.ofSeconds(30), Mode.DETACHED));
+		if (result.isSuccess()) {
+			this.person.tell("OfficeAssistant is opening in a window on your screen.");
+			return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Opens OfficeAssistant's page, or says where it is.
+	 */
+	private void handOver(Configuration configuration, boolean isDisplayShown, Placeholders placeholders)
+			throws StepFailure {
+		String open = this.expand(placeholders, configuration.handover().open());
+		if (this.person.isInBrowser()) {
+			if (!isDisplayShown) {
+				this.person.tell("If no window opened, go to " + open + " in your browser.");
+			}
+			this.person.ready(open);
+			return;
+		}
+		if (!isDisplayShown) {
+			if (Browser.open(this.environment.commands(), this.environment.osName(), open)) {
+				this.person.tell("OfficeAssistant is open in your browser, at " + open);
+			} else {
+				this.person.tell("OfficeAssistant is ready. Open " + open + " in your browser.");
+			}
+		} else {
+			this.person.tell("OfficeAssistant is ready at " + open);
+		}
+		this.person.ready(open);
 	}
 
 }

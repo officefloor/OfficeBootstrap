@@ -1,49 +1,409 @@
 package net.officefloor.bootstrap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import net.officefloor.bootstrap.CommandRunner.Command;
+import net.officefloor.bootstrap.CommandRunner.Mode;
+import net.officefloor.bootstrap.CommandRunner.Result;
 
 /**
- * Tests the {@link OfficeBootstrap}.
+ * Tests {@link OfficeBootstrap} following the published configuration, on a
+ * stand in computer.
  */
 public class OfficeBootstrapTest {
 
+	private static final String IMAGE = "ghcr.io/officefloor/officeassistant:0.1.0";
+
+	private static final String LOCAL_IMAGE = "ghcr.io/officefloor/officeassistant:local";
+
+	@TempDir
+	Path home;
+
+	private Path user;
+
+	private Path dev;
+
+	private final FakeComputer computer = new FakeComputer();
+
+	private final ScriptedPerson person = new ScriptedPerson();
+
 	private final ByteArrayOutputStream output = new ByteArrayOutputStream();
 
-	private final PrintStream out = new PrintStream(this.output, true, StandardCharsets.UTF_8);
+	private boolean isAnswering = true;
 
-	private String output() {
-		return this.output.toString(StandardCharsets.UTF_8);
+	private ConfigurationSource.Fetcher fetcher = (url) -> {
+		throw new IOException("No internet in tests");
+	};
+
+	private Path downloaded;
+
+	@BeforeEach
+	public void setUp() throws IOException {
+		this.user = this.home.resolve(".officefloor/user");
+		this.dev = this.home.resolve(".officefloor/dev");
+		this.downloaded = Files.createFile(this.home.resolve("install.sh"));
+
+		// By default: Docker running, xpra installed, the image here and not yet running
+		this.computer.succeed("docker version");
+		this.computer.succeed("docker --version");
+		this.computer.succeed("docker network create");
+		this.computer.succeed("docker pull");
+		this.computer.answer("docker image inspect", () -> Result.success("sha256:new"));
+		this.computer.succeed("docker container rm");
+		this.computer.succeed("docker run");
+		this.computer.succeed("xpra --version");
+		this.computer.succeed("xpra attach");
+		this.computer.succeed("xdg-open");
+	}
+
+	private int run(String... args) {
+		OfficeBootstrap.Environment environment = new OfficeBootstrap.Environment(this.computer,
+				(url, hosts, sha256) -> {
+					assertTrue(Downloader.isAllowed(java.net.URI.create(url).getHost(), hosts),
+							url + " must be from an allowed host " + hosts);
+					return this.downloaded;
+				}, (url) -> this.isAnswering, this.fetcher, this.person, this.home, "tester", "Linux", "amd64",
+				new PrintStream(this.output, true, StandardCharsets.UTF_8));
+		return new OfficeBootstrap(environment).run(args);
+	}
+
+	private int runPublished() {
+		return this.run("--config", ConfigurationTest.PUBLISHED.toString());
+	}
+
+	private void assertHeard(String expected) {
+		assertTrue(this.person.heard().contains(expected),
+				"Should hear '" + expected + "':\n" + this.person.heard() + "\nCommands:\n" + this.computer.describe());
+	}
+
+	private long count(String start) {
+		return this.computer.commands.stream().filter((command) -> command.describe().startsWith(start)).count();
+	}
+
+	private String configure(String extraContainer) throws IOException {
+		String json = Files.readString(ConfigurationTest.PUBLISHED);
+		String marker = "\n\t],\n\t\"display\"";
+		int index = json.indexOf(marker);
+		assertTrue(index > 0, "Should find where the containers end");
+		String configured = json.substring(0, index) + ",\n\t\t" + extraContainer + json.substring(index);
+		Path file = this.home.resolve("configured.json");
+		Files.writeString(file, configured);
+		return file.toString();
 	}
 
 	@Test
 	public void version() {
-		int status = new OfficeBootstrap(ContainerEngineTest.answering(), this.out).run("--version");
-		assertEquals(OfficeBootstrap.SUCCESS, status);
-		String version = this.output().trim();
-		assertNotEquals(Version.UNKNOWN, version, "Version should be written in while building");
-		assertEquals(Version.get(), version);
+		assertEquals(OfficeBootstrap.SUCCESS, this.run("--version"));
+		assertEquals(Version.get(), this.output.toString(StandardCharsets.UTF_8).trim());
+		assertTrue(this.computer.commands.isEmpty(), "Should run nothing");
 	}
 
 	@Test
-	public void engineRunning() {
-		int status = new OfficeBootstrap(ContainerEngineTest.answering("podman"), this.out).run();
-		assertEquals(OfficeBootstrap.SUCCESS, status);
-		assertTrue(this.output().contains("Podman is running"), "Should say engine found: " + this.output());
+	public void wrongArguments() {
+		assertEquals(OfficeBootstrap.WRONG_ARGUMENTS, this.run("--unknown"));
+		assertEquals(OfficeBootstrap.WRONG_ARGUMENTS, this.run("--config"));
 	}
 
 	@Test
-	public void noEngine() {
-		int status = new OfficeBootstrap(ContainerEngineTest.answering(), this.out).run();
-		assertEquals(OfficeBootstrap.NO_ENGINE, status);
-		assertTrue(this.output().contains("No container engine is running"), "Should say none found: " + this.output());
+	public void startsFromPublishedConfiguration() {
+		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
+
+		// The two folders of the person's own
+		assertTrue(Files.isDirectory(this.user), "User folder created before the containers");
+		assertTrue(Files.isDirectory(this.dev), "Applications folder created before the containers");
+
+		// Docker network, so the containers reach each other by name
+		assertTrue(this.computer.ran("docker network create officeassistant"), this.computer.describe());
+
+		// The image the configuration names
+		assertTrue(this.computer.ran("docker pull " + IMAGE), "The pinned image is pulled");
+
+		// Started with both folders, and only this computer may reach it
+		assertTrue(this.computer.ran("docker container rm --force officeassistant"));
+		Command run = this.computer.find("docker run");
+		assertNotNull(run, this.computer.describe());
+		String started = run.describe();
+		assertTrue(started.startsWith("docker run --detach --name officeassistant --label net.officefloor.bootstrap.run="),
+				started);
+		assertTrue(started.contains(" --network officeassistant "), started);
+		assertTrue(started.contains(" --publish 127.0.0.1:7878:7878"), started);
+		assertTrue(started.contains(" --publish 127.0.0.1:14500:14500"), started);
+		assertTrue(started.contains(" --volume " + this.user + ":/home/assistant"), started);
+		assertTrue(started.contains(" --volume " + this.dev + ":/work"), started);
+		assertTrue(started.endsWith(" " + IMAGE), started);
+
+		// The browser shown on the screen
+		Command attach = this.computer.find("xpra attach tcp://127.0.0.1:14500");
+		assertNotNull(attach, this.computer.describe());
+		assertEquals(Mode.DETACHED, attach.mode(), "The xpra client keeps running");
+		assertHeard("OfficeAssistant is opening in a window on your screen.");
+		assertEquals("http://localhost:7878", this.person.ready);
+		assertFalse(this.computer.ran("xdg-open"), "The browser is shown with xpra: " + this.computer.describe());
+		assertHeard("HEADING: Starting OfficeAssistant");
+	}
+
+	@Test
+	public void localConfigurationUsesTheLocalImageAndMavenRepository() {
+		assertEquals(OfficeBootstrap.SUCCESS, this.run("--config", ConfigurationTest.LOCAL.toString()));
+		assertFalse(this.computer.ran("docker pull"), "The local image is never pulled: " + this.computer.describe());
+		String started = this.computer.find("docker run").describe();
+		assertTrue(started.contains(" --volume " + this.home + "/.m2/repository:/home/assistant/.m2/repository"),
+				started);
+		assertTrue(started.endsWith(" " + LOCAL_IMAGE), started);
+	}
+
+	@Test
+	public void startsDockerWhenInstalledButNotRunning() {
+		AtomicBoolean isRunning = new AtomicBoolean(false);
+		this.computer.answer("docker version", () -> isRunning.get() ? Result.success("") : Result.NOT_RUN);
+		this.computer.answer("docker --version", () -> Result.success("Docker version 29"));
+		this.computer.answer("pkexec systemctl start docker", () -> {
+			isRunning.set(true);
+			return Result.success("");
+		});
+
+		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
+		assertHeard("Starting Docker.");
+		assertTrue(this.computer.ran("pkexec systemctl start docker"));
+		assertFalse(this.person.heard().contains("ASKED: Install Docker"), "Nothing installed");
+	}
+
+	@Test
+	public void installsDockerWhenMissing() {
+		AtomicBoolean isInstalled = new AtomicBoolean(false);
+		this.computer.answer("docker version", () -> isInstalled.get() ? Result.success("") : Result.NOT_RUN);
+		this.computer.answer("docker --version", () -> isInstalled.get() ? Result.success("") : Result.NOT_RUN);
+		this.computer.answer("podman version", () -> Result.NOT_RUN);
+		this.computer.answer("pkexec sh -c apt-get update && apt-get install -y docker.io", () -> {
+			isInstalled.set(true);
+			return Result.success("");
+		});
+		this.person.approvals.add(true);
+
+		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
+		assertHeard("ASKED: Install Docker now? Docker Desktop is free for small businesses. Docker Engine is free.");
+		assertHeard("Docker is installed.");
+		assertTrue(this.computer.ran("pkexec sh -c apt-get update && apt-get install -y docker.io"));
+	}
+
+	@Test
+	public void installsXpraWhenMissing() {
+		AtomicBoolean isInstalled = new AtomicBoolean(false);
+		this.computer.answer("xpra --version", () -> isInstalled.get() ? Result.success("") : Result.NOT_RUN);
+		this.computer.answer("pkexec sh -c mkdir -p /usr/share/keyrings", () -> {
+			isInstalled.set(true);
+			return Result.success("");
+		});
+		this.person.approvals.add(true);
+
+		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
+		assertHeard("ASKED: Install xpra now? Free.");
+		assertTrue(this.computer.ran("pkexec sh -c mkdir -p /usr/share/keyrings"), this.computer.describe());
+		assertTrue(this.computer.ran("xpra attach"));
+	}
+
+	@Test
+	public void usesPodmanWhenAlreadyInstalled() {
+		this.computer.answer("docker version", () -> Result.NOT_RUN);
+		this.computer.answer("docker --version", () -> Result.NOT_RUN);
+		this.computer.succeed("podman version");
+		this.computer.succeed("podman pull");
+		this.computer.answer("podman image inspect", () -> Result.success("abc"));
+		this.computer.succeed("podman container rm");
+		this.computer.succeed("podman run");
+
+		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
+		assertTrue(this.computer.ran("podman run"), this.computer.describe());
+		assertTrue(this.computer.find("podman run").describe().contains(" --userns=keep-id "),
+				this.computer.describe());
+		assertFalse(this.person.heard().contains("ASKED: Install Docker"), "Podman is already there");
+	}
+
+	@Test
+	public void optionalContainerNotAvailableIsSkipped() throws IOException {
+		String config = this.configure("""
+				{ "id": "ai", "title": "Your AI", "name": "officeassistant-ai",
+				  "image": "ghcr.io/officefloor/officeai-claude:0.1.0", "pull": false, "required": false,
+				  "runArguments": ["--restart", "unless-stopped"], "timeoutSeconds": 30 }""");
+		this.computer.answer("docker image inspect --format {{.Id}} ghcr.io/officefloor/officeai-claude:0.1.0",
+				() -> new Result(1, "", "No such image"));
+
+		assertEquals(OfficeBootstrap.SUCCESS, this.run("--config", config));
+		assertHeard("Your AI is not available yet, so carrying on without it.");
+		assertEquals(1, this.count("docker run "), "Only OfficeAssistant starts");
+	}
+
+	@Test
+	public void startsEveryContainer() throws IOException {
+		String config = this.configure("""
+				{ "id": "ai", "title": "Your AI", "name": "officeassistant-ai",
+				  "image": "ghcr.io/officefloor/officeai-claude:0.1.0", "pull": false, "required": true,
+				  "runArguments": ["--restart", "unless-stopped"], "timeoutSeconds": 30 }""");
+
+		assertEquals(OfficeBootstrap.SUCCESS, this.run("--config", config));
+		assertEquals(2, this.count("docker run "), this.computer.describe());
+		List<String> runs = this.computer.commands.stream().map(Command::describe)
+				.filter((command) -> command.startsWith("docker run ")).toList();
+		assertTrue(runs.get(0).contains(" --name officeassistant "), runs.get(0));
+		assertTrue(runs.get(1).contains(" --name officeassistant-ai "), runs.get(1));
+	}
+
+	@Test
+	public void setUpAgainShowsWhatIsInstalled() {
+		UserSettings.load(this.home).setTool("engine", "docker");
+		this.person.choices.add(0); // Docker, already installed
+
+		assertEquals(OfficeBootstrap.SUCCESS, this.run("--setup", "--config", ConfigurationTest.PUBLISHED.toString()));
+		assertHeard("HEADING: Setting up OfficeAssistant again");
+		assertHeard("CHOOSE: A container engine, which runs OfficeAssistant and its AI");
+		assertHeard("OPTION: Docker. Runs OfficeAssistant and the AI, each in a container of its own."
+				+ " Docker Desktop is free for small businesses. Docker Engine is free." + OfficeBootstrap.ALREADY_INSTALLED);
+		assertFalse(this.person.heard().contains("ASKED: Install"), "Nothing installed, as Docker is already there");
+		assertTrue(this.computer.ran("docker run"), this.computer.describe());
+	}
+
+	@Test
+	public void displayFailureOpensTheBrowser() {
+		this.computer.answer("xpra attach", () -> Result.NOT_RUN);
+		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
+		assertTrue(this.computer.ran("xdg-open http://localhost:7878"), this.computer.describe());
+		assertHeard("OfficeAssistant is open in your browser, at http://localhost:7878");
+	}
+
+	private String fingerprint() {
+		this.runPublished();
+		String run = this.computer.find("docker run").describe();
+		this.computer.commands.clear();
+		this.person.heard.clear();
+		return run.split("net.officefloor.bootstrap.run=")[1].split(" ")[0];
+	}
+
+	@Test
+	public void sameImageAlreadyRunning() {
+		String fingerprint = this.fingerprint();
+		this.computer.answer("docker container inspect", () -> Result.success("true sha256:new " + fingerprint));
+		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
+		assertHeard("OfficeAssistant is already running.");
+		assertFalse(this.computer.ran("docker run"), this.computer.describe());
+	}
+
+	@Test
+	public void startedDifferentlyIsRestarted() {
+		this.fingerprint();
+		this.computer.answer("docker container inspect", () -> Result.success("true sha256:new 0123456789abcdef"));
+		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
+		assertTrue(this.computer.ran("docker run"), "Started again, as the configuration changed");
+	}
+
+	@Test
+	public void olderImageIsReplaced() {
+		String fingerprint = this.fingerprint();
+		this.computer.answer("docker container inspect", () -> Result.success("true sha256:old " + fingerprint));
+		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
+		assertTrue(this.computer.ran("docker run"), "Started from the newer image");
+	}
+
+	@Test
+	public void imageNotDownloadable() {
+		this.computer.answer("docker pull", () -> new Result(1, "", "network unreachable"));
+		this.computer.answer("docker image inspect", () -> new Result(1, "", "No such image"));
+		assertEquals(OfficeBootstrap.FAILED, this.runPublished());
+		assertHeard("Something went wrong while trying to get OfficeAssistant.");
+		assertTrue(this.person.heard().contains("network unreachable"), this.person.heard());
+	}
+
+	@Test
+	public void failedInstallGivesMessageForTheAi() {
+		AtomicBoolean isInstalled = new AtomicBoolean(false);
+		this.computer.answer("docker version", () -> isInstalled.get() ? Result.success("") : Result.NOT_RUN);
+		this.computer.answer("docker --version", () -> isInstalled.get() ? Result.success("") : Result.NOT_RUN);
+		this.computer.answer("podman version", () -> Result.NOT_RUN);
+		this.computer.answer("pkexec sh -c apt-get update && apt-get install -y docker.io", () -> new Result(1,
+				"Reading package lists", "Unable to locate package docker.io"));
+		this.person.approvals.add(true);
+
+		assertEquals(OfficeBootstrap.FAILED, this.runPublished());
+		assertHeard("Something went wrong while trying to install Docker.");
+		assertHeard("Paste the message below into your AI");
+		String heard = this.person.heard();
+		assertTrue(heard.contains("Step:      Install Docker"), heard);
+		assertTrue(heard.contains("Unable to locate package docker.io"), heard);
+		assertTrue(heard.contains("Docker Desktop needs administrator rights"), "Known causes given: " + heard);
+		assertFalse(heard.contains(this.home.toString()), "No personal paths: " + heard);
+	}
+
+	@Test
+	public void notAnswering() throws IOException {
+		Path config = this.home.resolve("quick.json");
+		Files.writeString(config, Files.readString(ConfigurationTest.PUBLISHED)
+				.replace("\"timeoutSeconds\": 120", "\"timeoutSeconds\": 1"));
+		this.isAnswering = false;
+		assertEquals(OfficeBootstrap.FAILED, this.run("--config", config.toString()));
+		assertHeard("Something went wrong while trying to start OfficeAssistant.");
+		assertFalse(this.computer.ran("xpra attach"));
+	}
+
+	@Test
+	public void usesConfigurationFromLastTime() throws IOException {
+		Path kept = UserSettings.folder(this.home).resolve(UserSettings.CONFIGURATION_FILE);
+		Files.createDirectories(kept.getParent());
+		Files.copy(ConfigurationTest.PUBLISHED, kept);
+		assertEquals(OfficeBootstrap.SUCCESS, this.run());
+		assertHeard(
+				"Could not reach " + Configuration.DEFAULT_LOCATION + ", so using the setup instructions from last time.");
+	}
+
+	@Test
+	public void keepsConfigurationRead() throws IOException {
+		String published = Files.readString(ConfigurationTest.PUBLISHED);
+		this.fetcher = (url) -> {
+			assertEquals(Configuration.DEFAULT_LOCATION, url);
+			return published;
+		};
+		assertEquals(OfficeBootstrap.SUCCESS, this.run());
+		assertEquals(published,
+				Files.readString(UserSettings.folder(this.home).resolve(UserSettings.CONFIGURATION_FILE)));
+	}
+
+	@Test
+	public void noConfiguration() {
+		assertEquals(OfficeBootstrap.FAILED, this.run());
+		assertHeard("Something went wrong while trying to read the setup instructions.");
+		assertTrue(this.person.heard().contains("Check this computer is connected to the internet"),
+				this.person.heard());
+	}
+
+	@Test
+	public void onlyHttps() {
+		assertEquals(OfficeBootstrap.FAILED, this.run("--config", "http://example.com/configuration.json"));
+		assertTrue(this.person.heard().contains("only read over HTTPS"), this.person.heard());
+	}
+
+	@Test
+	public void tooOld() throws IOException {
+		Path config = this.home.resolve("newer.json");
+		Files.writeString(config, Files.readString(ConfigurationTest.PUBLISHED)
+				.replace("\"minimumBootstrap\": \"0.2.0\"", "\"minimumBootstrap\": \"99.0.0\""));
+		assertEquals(OfficeBootstrap.FAILED, this.run("--config", config.toString()));
+		assertTrue(this.person.heard().contains("Download the newest OfficeAssistant"), this.person.heard());
+		assertNull(this.computer.find("docker"), "Nothing run");
 	}
 
 }

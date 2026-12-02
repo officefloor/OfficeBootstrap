@@ -1,0 +1,350 @@
+{
+	"version": 2,
+	"minimumBootstrap": "0.2.0",
+	"user": "{home}/.officefloor/user",
+	"dev": "{home}/.officefloor/dev",
+	"network": "officeassistant",
+	"tools": [
+		{
+			"id": "engine",
+			"title": "A container engine, which runs OfficeAssistant and its AI",
+			"options": [
+				{
+					"id": "docker",
+					"name": "Docker",
+					"description": "Runs OfficeAssistant and the AI, each in a container of its own.",
+					"cost": "Docker Desktop is free for small businesses. Docker Engine is free.",
+					"free": true,
+					"programs": [
+						"docker",
+						"/Applications/Docker.app/Contents/Resources/bin/docker",
+						"C:/Program Files/Docker/Docker/resources/bin/docker.exe"
+					],
+					"installed": [
+						"--version"
+					],
+					"detect": [
+						"version"
+					],
+					"allowedHosts": [
+						"desktop.docker.com",
+						"docs.docker.com"
+					],
+					"provides": {
+						"engine": "{program}",
+						"engineRunArguments": []
+					},
+					"install": {
+						"linux": [
+							{
+								"tell": "Your computer will ask for your password, in its own window, to install Docker."
+							},
+							{
+								"run": [
+									"pkexec",
+									"sh",
+									"-c",
+									"apt-get update && apt-get install -y docker.io"
+								]
+							}
+						],
+						"mac-arm64": [
+							{
+								"download": "https://desktop.docker.com/mac/main/arm64/Docker.dmg"
+							},
+							{
+								"run": [
+									"hdiutil",
+									"attach",
+									"{download}",
+									"-nobrowse"
+								]
+							},
+							{
+								"run": [
+									"cp",
+									"-R",
+									"/Volumes/Docker/Docker.app",
+									"/Applications"
+								]
+							},
+							{
+								"run": [
+									"hdiutil",
+									"detach",
+									"/Volumes/Docker"
+								]
+							},
+							{
+								"run": [
+									"open",
+									"-a",
+									"Docker"
+								]
+							}
+						],
+						"mac-x64": [
+							{
+								"download": "https://desktop.docker.com/mac/main/amd64/Docker.dmg"
+							},
+							{
+								"run": [
+									"hdiutil",
+									"attach",
+									"{download}",
+									"-nobrowse"
+								]
+							},
+							{
+								"run": [
+									"cp",
+									"-R",
+									"/Volumes/Docker/Docker.app",
+									"/Applications"
+								]
+							},
+							{
+								"run": [
+									"hdiutil",
+									"detach",
+									"/Volumes/Docker"
+								]
+							},
+							{
+								"run": [
+									"open",
+									"-a",
+									"Docker"
+								]
+							}
+						],
+						"windows-x64": [
+							{
+								"download": "https://desktop.docker.com/win/main/amd64/Docker Desktop Installer.exe"
+							},
+							{
+								"run": [
+									"{download}",
+									"install",
+									"--accept-license"
+								],
+								"interactive": true
+							}
+						]
+					},
+					"start": {
+						"linux": [
+							{
+								"run": [
+									"pkexec",
+									"systemctl",
+									"start",
+									"docker"
+								]
+							}
+						],
+						"mac": [
+							{
+								"run": [
+									"open",
+									"-a",
+									"Docker"
+								]
+							}
+						],
+						"windows": [
+							{
+								"run": [
+									"C:/Program Files/Docker/Docker/Docker Desktop.exe"
+								],
+								"detached": true
+							}
+						]
+					},
+					"knownCauses": [
+						"Docker Desktop needs administrator rights and may ask the person to accept its terms the first time.",
+						"On Windows, Docker Desktop needs WSL 2 and may need a restart of the computer.",
+						"On Linux, the person may need to be added to the docker group, then sign out and in again."
+					]
+				},
+				{
+					"id": "podman",
+					"name": "Podman",
+					"description": "Used when already on this computer.",
+					"programs": [
+						"podman"
+					],
+					"detect": [
+						"version"
+					],
+					"provides": {
+						"engine": "{program}",
+						"engineRunArguments": [
+							"--userns=keep-id"
+						]
+					}
+				}
+			]
+		},
+		{
+			"id": "display",
+			"title": "xpra, which shows OfficeAssistant's browser on your screen",
+			"options": [
+				{
+					"id": "xpra",
+					"name": "xpra",
+					"description": "Shows the browser running inside OfficeAssistant's container.",
+					"cost": "Free.",
+					"free": true,
+					"programs": [
+						"xpra",
+						"/Applications/Xpra.app/Contents/MacOS/xpra",
+						"/Applications/Xpra.app/Contents/MacOS/Xpra",
+						"C:/Program Files/Xpra/xpra.exe"
+					],
+					"detect": [
+						"--version"
+					],
+					"allowedHosts": [
+						"xpra.org"
+					],
+					"provides": {
+						"xpra": "{program}"
+					},
+					"install": {
+						"linux": [
+							{
+								"tell": "Your computer will ask for your password, in its own window, to install xpra."
+							},
+							{
+								"download": "https://xpra.org/xpra.asc"
+							},
+							{
+								"run": [
+									"pkexec",
+									"sh",
+									"-c",
+									"mkdir -p /usr/share/keyrings && cp {download} /usr/share/keyrings/xpra.asc && echo \"deb [signed-by=/usr/share/keyrings/xpra.asc] https://xpra.org/dists $(. /etc/os-release; echo $VERSION_CODENAME) main\" > /etc/apt/sources.list.d/xpra.list && apt-get update && apt-get install -y xpra"
+								]
+							}
+						],
+						"mac-arm64": [
+							{
+								"download": "https://xpra.org/dists/MacOS/arm64/Xpra-arm64-7.0.1-r0.dmg"
+							},
+							{
+								"run": [
+									"hdiutil",
+									"attach",
+									"{download}",
+									"-nobrowse"
+								]
+							},
+							{
+								"run": [
+									"cp",
+									"-R",
+									"/Volumes/Xpra/Xpra.app",
+									"/Applications"
+								]
+							},
+							{
+								"run": [
+									"hdiutil",
+									"detach",
+									"/Volumes/Xpra"
+								]
+							}
+						],
+						"mac-x64": [
+							{
+								"download": "https://xpra.org/dists/MacOS/x86_64/Xpra-Light-x86_64-7.0.1-r0.dmg"
+							},
+							{
+								"run": [
+									"hdiutil",
+									"attach",
+									"{download}",
+									"-nobrowse"
+								]
+							},
+							{
+								"run": [
+									"cp",
+									"-R",
+									"/Volumes/Xpra/Xpra.app",
+									"/Applications"
+								]
+							},
+							{
+								"run": [
+									"hdiutil",
+									"detach",
+									"/Volumes/Xpra"
+								]
+							}
+						],
+						"windows-x64": [
+							{
+								"download": "https://xpra.org/dists/windows/Xpra-Light-x86_64.msi"
+							},
+							{
+								"run": [
+									"msiexec",
+									"/i",
+									"{download}"
+								],
+								"interactive": true
+							}
+						]
+					},
+					"knownCauses": [
+						"The Mac package is not signed by Apple, so the person may need to allow it in System Settings.",
+						"On Windows, the installer may need administrator rights.",
+						"On Linux, this installs with apt-get, so on Debian or Ubuntu. On another Linux, install xpra from xpra.org yourself.",
+						"On Linux, xpra needs a graphical session to show the window."
+					]
+				}
+			]
+		}
+	],
+	"containers": [
+		{
+			"id": "officeassistant",
+			"title": "OfficeAssistant",
+			"name": "officeassistant",
+			"image": "ghcr.io/officefloor/officeassistant:local",
+			"pull": false,
+			"required": true,
+			"runArguments": [
+				"--restart",
+				"unless-stopped",
+				"--publish",
+				"127.0.0.1:7878:7878",
+				"--publish",
+				"127.0.0.1:14500:14500",
+				"--volume",
+				"{user}:/home/assistant",
+				"--volume",
+				"{dev}:/work",
+				"--volume",
+				"{home}/.m2/repository:/home/assistant/.m2/repository",
+				"{engineRunArguments...}"
+			],
+			"ready": "http://localhost:7878/api/status",
+			"timeoutSeconds": 120
+		}
+	],
+	"display": {
+		"attach": [
+			"{xpra}",
+			"attach",
+			"tcp://127.0.0.1:14500"
+		],
+		"ready": "tcp://127.0.0.1:14500",
+		"timeoutSeconds": 60
+	},
+	"handover": {
+		"open": "http://localhost:7878"
+	}
+}

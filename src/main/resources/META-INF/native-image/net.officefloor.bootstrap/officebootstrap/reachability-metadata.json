@@ -2,6 +2,12 @@
 	"resources": [
 		{
 			"glob": "net/officefloor/bootstrap/version.properties"
+		},
+		{
+			"glob": "net/officefloor/bootstrap/page.html"
+		},
+		{
+			"glob": "net/officefloor/bootstrap/officefloor-banner.png"
 		}
 	]
 }

@@ -1,21 +1,54 @@
 # OfficeBootstrap
 
 The program a person downloads to start OfficeAssistant.
-It checks for a container engine, installs one if needed with the person approving, starts OfficeAssistant's image and opens the person's browser on it.
-It is only a helper for non technical people. Anyone who knows containers runs OfficeAssistant's image directly.
+It follows a configuration it downloads from `https://bootstrap.officefloor.net/configuration.json`.
+It obtains Docker, installs xpra on Mac and Windows, starts Docker and the containers, starts the xpra client, and shows OfficeAssistant's browser window on the person's screen.
+It is never an MCP server itself, and it holds no AI, build tool or business rule.
 
 Public repository: https://github.com/officefloor/OfficeBootstrap. Licence: Apache 2.0.
 
 ## Read first
 
-* [docs/design.md](docs/design.md): the design, building for each system, releases, signing, updates, and what comes next.
-* The decisions behind it are in OfficeCloud's [docs/decisions.md](https://github.com/officefloor/OfficeCloud/blob/main/docs/decisions.md), locally `~/OfficeCloud/docs/decisions.md`: the Decided row on OfficeAssistant's bootstrapper, and open questions 50 and 51.
+* [OfficeAssistant's architecture](https://github.com/officefloor/OfficeAssistant/blob/main/docs/architecture.md), locally `~/OfficeAssistant/docs/architecture.md`. This is the one place the architecture is described. OfficeBootstrap links to it and keeps only its own configuration.
+* [OfficeAssistant's AI interface](https://github.com/officefloor/OfficeAssistant/blob/main/docs/ai-interface.md), locally `~/OfficeAssistant/docs/ai-interface.md`.
+* [docs/design.md](docs/design.md): this program's design, building for each system, releases, signing, updates, and what comes next.
 
 ## Where this fits
 
-* OfficeAssistant, `~/OfficeAssistant`, builds the container image people use. OfficeBootstrap only starts it.
+* OfficeAssistant, `~/OfficeAssistant`, builds the container image with the web interface and browser, containing OfficeBuild's MCP server and command line tools.
+* Each AI provider, `~/OfficeAI_Claude`, `~/OfficeAI_Antigravity` and `~/OfficeAI_Copilot`, builds an image that implements the agent interface.
+* OfficeBootstrap starts both, from the image versions its configuration names.
 * OfficeBootstrap depends on OfficeAssistant's documented way of starting its image. OfficeAssistant never depends on OfficeBootstrap.
 * People see the name OfficeAssistant, never OfficeBootstrap.
+
+## The configuration
+
+Published at `https://bootstrap.officefloor.net/configuration.json` from `site/configuration.json`, by `.github/workflows/site.yml`.
+Publishing it needs no release of the program.
+
+| Part | Holds |
+| --- | --- |
+| `version`, `minimumBootstrap` | The format, and the oldest program able to follow it |
+| `user`, `dev` | The two folders mounted into every container, `{home}/.officefloor/user` and `{home}/.officefloor/dev` |
+| `network` | The Docker network joining the containers, so they reach each other by name |
+| `tools` | Groups where one tool is needed, such as the container engine and xpra. Each option says how to detect, install and start it, for each system and architecture |
+| `containers` | The images to run, in order. Each names its pinned image, ports, volumes, and the address answering when ready. `required` false lets an image not yet published be skipped |
+| `display` | The xpra command showing the browser, and the port that answers once the xpra server is ready |
+| `handover` | The address opened in the person's browser |
+
+Image tags are pinned, so every person gets the same versions. Moving to a new version is a change to the configuration.
+
+**Steps are data, never scripts.** Installing and starting use only the steps the program knows:
+
+| Step | Does |
+| --- | --- |
+| `tell` | Tells the person something |
+| `download` | Downloads over HTTPS, only from the component's `allowedHosts`, including after redirects, checking a SHA 256 when given. The file is `{download}` |
+| `run` | Runs a command, in a folder if given. `interactive` lets it use the window. `detached` leaves it running |
+| `wait` | Waits until a command succeeds or an address answers |
+| `mergeJson` | Merges an entry into a JSON settings file, keeping all else in it |
+
+Values such as `{home}`, `{user}`, `{dev}`, `{arch}`, `{program}` and `{engine}` are filled in, and a list is spliced into a command with `{name...}`.
 
 ## The people it serves
 
@@ -30,12 +63,14 @@ Often non technical. So:
 
 The rules of OfficeCloud apply here too: see `~/OfficeCloud/CLAUDE.md`. In particular:
 
-* **Keep it small.** Every change means signing and notarising on three systems, so put anything that can live in OfficeAssistant's image there.
+* **Keep it small.** Every change means signing and notarising on three systems, so put anything that can live in an image there.
 * **No dependencies at run time.** The JDK alone. Tests may use JUnit.
-* **No telemetry.** Update checks send nothing that identifies the person or the computer. Command output that may hold details of the computer is not kept.
+* **No telemetry.** Update checks send nothing that identifies the person or the computer. Command output is kept only in memory, and shown only in the message for the person's AI when a step fails.
 * **Secrets never appear** in logs, error messages, `toString` output, code or repositories. Signing keys live only in GitHub Actions secrets.
 * **All dependencies must be Apache 2.0 compatible.**
-* **Talk to the container engine only through `ContainerEngine`.**
+* **What is installed belongs in the configuration,** `site/configuration.json`, not in code. Code adds only new kinds of step, which need a new release.
+* **Steps are data, never scripts.** Downloads only over HTTPS from each component's allowed hosts. Nothing is installed without the person approving it, with its cost shown.
+* **When a step fails,** show the message for the person's AI, with personal details removed. Never send it anywhere.
 * Java, with tabs. Match the surrounding style.
 * The same writing style for documents and replies: short sentences, no dashes in prose, plain words.
 
@@ -44,11 +79,22 @@ The rules of OfficeCloud apply here too: see `~/OfficeCloud/CLAUDE.md`. In parti
 * GraalVM Community Edition 25, pinned in `.sdkmanrc`. Run `sdk env` first.
 * Java 25 is the compile level, as the program is only ever built by GraalVM 25. This differs from OfficeFloor's Java 17 on purpose.
 * `mvn package` builds and tests on the JVM. `mvn -Pnative package` also builds the native program, `target/officebootstrap`.
+* `./try.sh` builds natively with the pinned GraalVM and runs the program, for trying it by hand on Linux. `./try.sh --jvm` runs on the JVM instead. `--local` follows `local/configuration.json`, which starts the image built by `~/OfficeAssistant/build-image.sh` without pulling, and mounts `~/.m2/repository`. `--config <file>` follows any configuration. `--setup` shows every choice again, marking what is installed.
+* `local/configuration.json` must differ from `site/configuration.json` only in its `container`. `ConfigurationTest` checks this.
+* How OfficeAssistant's container is started, in the configuration's `containers`, must match OfficeAssistant's `README.md` and `run-image.sh`: both folders, ports 7878 and 14500 on `127.0.0.1` only, and the `:local` image for local development.
+* Trying the program for real changes the person's settings. Give it another home with `-Duser.home=<folder>`, and stand ins on the `PATH`, so a real setup is left alone.
+* `.github/workflows/site.yml` publishes `site/` to `https://bootstrap.officefloor.net` after the tests pass against it.
 * Resources the native program reads must be listed in `src/main/resources/META-INF/native-image/net.officefloor.bootstrap/officebootstrap/reachability-metadata.json`.
 * CI is `.github/workflows/build.yml`. A tag `v*` releases to GitHub Releases. Mac and Windows signing are written there, commented out until the certificates are registered.
 
 ## Status
 
-First version: checks whether Podman or Docker is running and says so. Builds natively on Linux, Windows and Mac in GitHub Actions, and releases on a tag. Next: pull and start OfficeAssistant's image and open the browser, once OfficeAssistant has a first image.
+Follows the configuration: Docker, installed and started if needed, then xpra, installed if needed, then the Docker network, then the OfficeAssistant container from its pinned image with both folders mounted, then the xpra client showing the browser, then OfficeAssistant's page.
+The AI container joins as another entry in `containers` when the first `OfficeAI_` image is published.
+Remembers tool choices in `~/.officeassistant/`.
+On failure, shows a message for the person's AI.
+Proven natively on Linux with the local image, and with a stand in for xpra.
+Builds natively on Linux, Windows and Mac in GitHub Actions, and releases on a tag.
+Next: signing the configuration, publishing `bootstrap.officefloor.net`, and the AI container entry.
 
 Commit directly to `main`, only when asked.

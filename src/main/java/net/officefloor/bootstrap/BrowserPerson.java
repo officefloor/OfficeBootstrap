@@ -1,0 +1,330 @@
+package net.officefloor.bootstrap;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+
+/**
+ * <p>
+ * {@link Person} in their browser: a page served by this program, showing what
+ * is happening and asking its questions.
+ * <p>
+ * The page is only on this computer's <code>127.0.0.1</code>, at an address
+ * with a secret in it, so no other computer or web site can use it.
+ */
+public class BrowserPerson implements Person, AutoCloseable {
+
+	/**
+	 * How often the page asks for the state, in milliseconds. A page not asking
+	 * for a while has been closed or has moved on.
+	 */
+	private static final Duration PAGE_GONE = Duration.ofSeconds(5);
+
+	/**
+	 * Longest to keep the page of a failure available.
+	 */
+	private static final Duration FAILURE_KEPT = Duration.ofMinutes(30);
+
+	/**
+	 * Longest to wait for the page to see things are ready.
+	 */
+	private static final Duration READY_KEPT = Duration.ofMinutes(2);
+
+	/**
+	 * Server of the page.
+	 */
+	private final HttpServer server;
+
+	/**
+	 * Secret in the address.
+	 */
+	private final String token;
+
+	/**
+	 * Address of the page.
+	 */
+	private final String url;
+
+	/**
+	 * Origin of the page, which answers must come from.
+	 */
+	private final String origin;
+
+	/**
+	 * Current heading.
+	 */
+	private String heading = "Getting OfficeAssistant ready";
+
+	/**
+	 * Lines told.
+	 */
+	private final List<String> lines = new ArrayList<>();
+
+	/**
+	 * Current question, or <code>null</code>.
+	 */
+	private Map<String, Object> question = null;
+
+	/**
+	 * Answer to the current question.
+	 */
+	private CompletableFuture<Object> answer = null;
+
+	/**
+	 * Identifier of the next question.
+	 */
+	private long nextQuestionId = 1;
+
+	/**
+	 * Address of OfficeAssistant once ready, or <code>null</code>.
+	 */
+	private String ready = null;
+
+	/**
+	 * Failure shown, or <code>null</code>.
+	 */
+	private Map<String, Object> failed = null;
+
+	/**
+	 * When the page last asked for the state.
+	 */
+	private Instant lastAsked = Instant.now();
+
+	/**
+	 * Starts the page's server.
+	 *
+	 * @throws IOException If it can not start.
+	 */
+	public BrowserPerson() throws IOException {
+		byte[] secret = new byte[16];
+		new SecureRandom().nextBytes(secret);
+		this.token = HexFormat.of().formatHex(secret);
+		this.server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+		this.server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
+		this.server.createContext("/", this::handle);
+		this.server.start();
+		int port = this.server.getAddress().getPort();
+		this.origin = "http://127.0.0.1:" + port;
+		this.url = this.origin + "/" + this.token + "/";
+	}
+
+	/**
+	 * Obtains the address of the page.
+	 *
+	 * @return Address of the page.
+	 */
+	public String getUrl() {
+		return this.url;
+	}
+
+	private void handle(HttpExchange exchange) throws IOException {
+		try (exchange) {
+			String path = exchange.getRequestURI().getPath();
+			String base = "/" + this.token + "/";
+			if (!path.startsWith(base)) {
+				send(exchange, 404, "text/plain", "Not found".getBytes(StandardCharsets.UTF_8));
+				return;
+			}
+			String name = path.substring(base.length());
+			String method = exchange.getRequestMethod();
+			if ("GET".equals(method) && name.isEmpty()) {
+				send(exchange, 200, "text/html; charset=utf-8", resource("page.html"));
+			} else if ("GET".equals(method) && name.equals("officefloor-banner.png")) {
+				send(exchange, 200, "image/png", resource("officefloor-banner.png"));
+			} else if ("GET".equals(method) && name.equals("state")) {
+				send(exchange, 200, "application/json", this.state().getBytes(StandardCharsets.UTF_8));
+			} else if ("POST".equals(method) && name.equals("answer")) {
+				String from = exchange.getRequestHeaders().getFirst("Origin");
+				if ((from != null) && !from.equals(this.origin)) {
+					send(exchange, 403, "text/plain", "Not allowed".getBytes(StandardCharsets.UTF_8));
+					return;
+				}
+				byte[] body = exchange.getRequestBody().readNBytes(64 * 1024);
+				this.receive(new String(body, StandardCharsets.UTF_8));
+				send(exchange, 204, null, null);
+			} else {
+				send(exchange, 404, "text/plain", "Not found".getBytes(StandardCharsets.UTF_8));
+			}
+		}
+	}
+
+	private static byte[] resource(String name) throws IOException {
+		try (InputStream input = BrowserPerson.class.getResourceAsStream(name)) {
+			if (input == null) {
+				throw new IOException("Missing " + name);
+			}
+			return input.readAllBytes();
+		}
+	}
+
+	private static void send(HttpExchange exchange, int status, String contentType, byte[] body) throws IOException {
+		exchange.getResponseHeaders().set("Cache-Control", "no-store");
+		exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+		exchange.getResponseHeaders().set("Referrer-Policy", "no-referrer");
+		if (contentType != null) {
+			exchange.getResponseHeaders().set("Content-Type", contentType);
+		}
+		if (body == null) {
+			exchange.sendResponseHeaders(status, -1);
+			return;
+		}
+		exchange.sendResponseHeaders(status, body.length);
+		try (OutputStream output = exchange.getResponseBody()) {
+			output.write(body);
+		}
+	}
+
+	private synchronized String state() {
+		this.lastAsked = Instant.now();
+		Map<String, Object> state = new LinkedHashMap<>();
+		state.put("heading", this.heading);
+		state.put("lines", List.copyOf(this.lines));
+		state.put("question", this.question);
+		state.put("ready", this.ready);
+		state.put("failed", this.failed);
+		return Json.write(state);
+	}
+
+	@SuppressWarnings("unchecked")
+	private synchronized void receive(String body) {
+		Object read;
+		try {
+			read = Json.read(body);
+		} catch (Json.JsonException ex) {
+			return;
+		}
+		if (!(read instanceof Map<?, ?> map) || (this.question == null) || (this.answer == null)) {
+			return;
+		}
+		Object id = ((Map<String, Object>) map).get("id");
+		if (this.question.get("id").equals(id)) {
+			this.question = null;
+			this.answer.complete(((Map<String, Object>) map).get("answer"));
+		}
+	}
+
+	private Object ask(Map<String, Object> question) {
+		CompletableFuture<Object> waiting;
+		synchronized (this) {
+			question.put("id", this.nextQuestionId++);
+			this.question = question;
+			this.answer = new CompletableFuture<>();
+			waiting = this.answer;
+		}
+		try {
+			return waiting.get();
+		} catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			return null;
+		} catch (ExecutionException ex) {
+			return null;
+		}
+	}
+
+	/*
+	 * ================= Person ===================
+	 */
+
+	@Override
+	public synchronized void tell(String text) {
+		if (!text.isBlank()) {
+			this.lines.add(text);
+		}
+	}
+
+	@Override
+	public boolean approve(String question) {
+		Map<String, Object> asked = new LinkedHashMap<>();
+		asked.put("kind", "approve");
+		asked.put("text", question);
+		return Boolean.TRUE.equals(this.ask(asked));
+	}
+
+	@Override
+	public int choose(String title, List<String> options) {
+		Map<String, Object> asked = new LinkedHashMap<>();
+		asked.put("kind", "choose");
+		asked.put("title", title);
+		asked.put("options", List.copyOf(options));
+		Object chosen = this.ask(asked);
+		if (chosen instanceof Long index && (index >= 0) && (index < options.size())) {
+			return index.intValue();
+		}
+		return -1;
+	}
+
+	@Override
+	public synchronized void heading(String heading) {
+		this.heading = heading;
+	}
+
+	@Override
+	public synchronized void ready(String url) {
+		this.heading = "OfficeAssistant is ready";
+		this.ready = url;
+	}
+
+	@Override
+	public synchronized void failed(String problem, String message) {
+		this.heading = "OfficeAssistant needs your help";
+		Map<String, Object> failure = new LinkedHashMap<>();
+		failure.put("problem", problem);
+		failure.put("message", message.stripTrailing());
+		this.failed = failure;
+	}
+
+	@Override
+	public boolean isInBrowser() {
+		return true;
+	}
+
+	@Override
+	public void finish() {
+		Instant started = Instant.now();
+		Duration keep = (this.failed != null) ? FAILURE_KEPT : READY_KEPT;
+		while (true) {
+			Instant lastAsked;
+			synchronized (this) {
+				lastAsked = this.lastAsked;
+			}
+			Instant now = Instant.now();
+			boolean isGone = lastAsked.plus(PAGE_GONE).isBefore(now) && started.plus(PAGE_GONE).isBefore(now);
+			if (isGone || started.plus(keep).isBefore(now)) {
+				return;
+			}
+			try {
+				Thread.sleep(500);
+			} catch (InterruptedException ex) {
+				Thread.currentThread().interrupt();
+				return;
+			}
+		}
+	}
+
+	/*
+	 * ================= AutoCloseable ===================
+	 */
+
+	@Override
+	public void close() {
+		this.server.stop(0);
+	}
+
+}

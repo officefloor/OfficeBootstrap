@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>OfficeAssistant</title>
+	<style>
+		:root {
+			--background: #f7f7f5; --surface: #ffffff; --text: #1d1d1b; --muted: #5f5f5a; --border: #e2e2dc;
+			--accent: #1f5fbf; --accent-text: #ffffff; --ok: #1e7a3c; --problem: #b3261e;
+			color-scheme: light dark;
+			font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+			line-height: 1.5;
+		}
+		@media (prefers-color-scheme: dark) {
+			:root {
+				--background: #161615; --surface: #20201e; --text: #ededea; --muted: #a3a39c; --border: #34342f;
+				--accent: #7fb0ff; --accent-text: #0d1b33; --ok: #6fd28f; --problem: #ff8a80;
+			}
+			.banner { background: #f7f7f5; border-radius: 8px; padding: 6px 10px; }
+		}
+		* { box-sizing: border-box; }
+		body { margin: 0; background: var(--background); color: var(--text); }
+		main { max-width: 44rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+		.banner { display: block; max-width: 100%; height: auto; margin-bottom: 1.5rem; }
+		h1 { font-size: 1.75rem; margin: 0 0 1rem; }
+		.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1.25rem 1.5rem; margin-bottom: 1rem; }
+		ul.progress { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
+		ul.progress li { color: var(--muted); }
+		ul.progress li:last-child { color: var(--text); }
+		.question p { margin: 0 0 1rem; font-weight: 600; }
+		.choices { display: grid; gap: 0.5rem; }
+		button { font: inherit; border-radius: 8px; padding: 0.6rem 1rem; cursor: pointer; border: 1px solid var(--border); background: var(--surface); color: var(--text); text-align: left; }
+		button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+		.buttons { display: flex; gap: 0.75rem; flex-wrap: wrap; }
+		.failed h2 { color: var(--problem); font-size: 1.15rem; margin: 0 0 0.5rem; }
+		pre { white-space: pre-wrap; word-break: break-word; background: var(--background); border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem; font-size: 0.85rem; max-height: 24rem; overflow: auto; }
+		.ready { color: var(--ok); font-weight: 600; }
+		.muted { color: var(--muted); }
+		[hidden] { display: none !important; }
+	</style>
+</head>
+<body>
+<main>
+	<img class="banner" src="officefloor-banner.png" alt="OfficeFloor" width="500" height="90">
+	<h1 id="heading">Getting OfficeAssistant ready</h1>
+
+	<section class="card question" id="question" hidden aria-live="polite">
+		<p id="question-text"></p>
+		<div class="buttons" id="approve-buttons">
+			<button class="primary" id="yes">Yes</button>
+			<button id="no">No</button>
+		</div>
+		<div class="choices" id="choices"></div>
+	</section>
+
+	<section class="card failed" id="failed" hidden>
+		<h2 id="problem"></h2>
+		<p>Copy the message below into your AI, and it can help you fix it. If your AI is not working yet, use any AI chat, or get help.</p>
+		<div class="buttons"><button class="primary" id="copy">Copy the message</button></div>
+		<pre id="message"></pre>
+		<p class="muted">When it is fixed, run OfficeAssistant again. It carries on from where it stopped.</p>
+	</section>
+
+	<section class="card" id="ready" hidden>
+		<p class="ready">Everything is ready. Opening OfficeAssistant now.</p>
+		<p class="muted">If it does not open, go to <a id="ready-link"></a></p>
+	</section>
+
+	<section class="card">
+		<ul class="progress" id="progress" aria-live="polite"></ul>
+	</section>
+</main>
+<script>
+	let answeredId = null;
+	let stopped = false;
+
+	function show(id, isShown) {
+		document.getElementById(id).hidden = !isShown;
+	}
+
+	async function answer(id, value) {
+		answeredId = id;
+		show('question', false);
+		await fetch('answer', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ id: id, answer: value })
+		});
+	}
+
+	function render(state) {
+		document.getElementById('heading').textContent = state.heading;
+		document.title = state.heading + ' - OfficeAssistant';
+
+		// Progress, newest last
+		const progress = document.getElementById('progress');
+		while (progress.children.length < state.lines.length) {
+			const item = document.createElement('li');
+			item.textContent = state.lines[progress.children.length];
+			progress.appendChild(item);
+		}
+
+		// A question, until answered
+		const question = state.question;
+		if (question && question.id !== answeredId) {
+			document.getElementById('question-text').textContent = question.kind === 'choose' ? question.title : question.text;
+			show('approve-buttons', question.kind === 'approve');
+			const choices = document.getElementById('choices');
+			choices.replaceChildren();
+			if (question.kind === 'choose') {
+				question.options.forEach((option, index) => {
+					const button = document.createElement('button');
+					button.textContent = option;
+					button.addEventListener('click', () => answer(question.id, index));
+					choices.appendChild(button);
+				});
+			}
+			document.getElementById('yes').onclick = () => answer(question.id, true);
+			document.getElementById('no').onclick = () => answer(question.id, false);
+			show('question', true);
+		} else if (!question) {
+			show('question', false);
+		}
+
+		// How it ended
+		if (state.failed) {
+			document.getElementById('problem').textContent = state.failed.problem;
+			document.getElementById('message').textContent = state.failed.message;
+			show('failed', true);
+		}
+		if (state.ready) {
+			const link = document.getElementById('ready-link');
+			link.href = state.ready;
+			link.textContent = state.ready;
+			show('ready', true);
+			stopped = true;
+			setTimeout(() => { window.location.href = state.ready; }, 1500);
+		}
+	}
+
+	document.getElementById('copy').addEventListener('click', async () => {
+		const text = document.getElementById('message').textContent;
+		try {
+			await navigator.clipboard.writeText(text);
+			document.getElementById('copy').textContent = 'Copied';
+		} catch (ex) {
+			const range = document.createRange();
+			range.selectNodeContents(document.getElementById('message'));
+			window.getSelection().removeAllRanges();
+			window.getSelection().addRange(range);
+		}
+	});
+
+	async function poll() {
+		if (stopped) {
+			return;
+		}
+		try {
+			const response = await fetch('state', { cache: 'no-store' });
+			if (response.ok) {
+				render(await response.json());
+			}
+		} catch (ex) {
+			// OfficeAssistant's setup has ended
+		}
+		setTimeout(poll, 700);
+	}
+	poll();
+</script>
+</body>
+</html>

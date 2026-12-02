@@ -1,0 +1,93 @@
+package net.officefloor.bootstrap;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
+
+/**
+ * Stands in for the person, answering as scripted and recording what they are
+ * told and asked.
+ */
+public class ScriptedPerson implements Person {
+
+	/**
+	 * Answers to approvals, in order. No more answers means no.
+	 */
+	final Deque<Boolean> approvals = new ArrayDeque<>();
+
+	/**
+	 * Answers to choices, in order. No more answers means none chosen.
+	 */
+	final Deque<Integer> choices = new ArrayDeque<>();
+
+	/**
+	 * Everything told, asked and offered, in order.
+	 */
+	final List<String> heard = new ArrayList<>();
+
+	/**
+	 * Whether the person is in their browser.
+	 */
+	boolean inBrowser = false;
+
+	/**
+	 * Address given once ready, or <code>null</code>.
+	 */
+	String ready = null;
+
+	/**
+	 * Heading last given.
+	 */
+	String heading = null;
+
+	/**
+	 * Obtains all that was heard.
+	 *
+	 * @return All heard, a line each.
+	 */
+	String heard() {
+		return String.join("\n", this.heard);
+	}
+
+	/*
+	 * ================= Person ===================
+	 */
+
+	@Override
+	public void tell(String text) {
+		this.heard.add(text);
+	}
+
+	@Override
+	public boolean approve(String question) {
+		this.heard.add("ASKED: " + question);
+		return !this.approvals.isEmpty() && this.approvals.removeFirst();
+	}
+
+	@Override
+	public void heading(String heading) {
+		this.heading = heading;
+		this.heard.add("HEADING: " + heading);
+	}
+
+	@Override
+	public void ready(String url) {
+		this.ready = url;
+	}
+
+	@Override
+	public boolean isInBrowser() {
+		return this.inBrowser;
+	}
+
+	@Override
+	public int choose(String title, List<String> options) {
+		this.heard.add("CHOOSE: " + title);
+		for (String option : options) {
+			this.heard.add("OPTION: " + option);
+		}
+		return this.choices.isEmpty() ? -1 : this.choices.removeFirst();
+	}
+
+}

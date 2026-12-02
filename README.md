@@ -3,11 +3,19 @@
 The program you download to start [OfficeAssistant](https://github.com/officefloor/OfficeAssistant), your small business's own IT team for its online presence.
 
 Download it for your computer, and run it. That is all.
-It checks your computer can run containers, starts OfficeAssistant and opens it in your browser.
+
+It installs Docker if Docker is missing, starts Docker if it is not running, and installs xpra on Mac and Windows.
+Then it starts OfficeAssistant and your AI, each in a container of its own, and shows OfficeAssistant's browser window on your screen.
+It asks you before installing anything.
 
 You will see it called OfficeAssistant. OfficeBootstrap is only the name of this repository.
 
-Not ready yet: this first version only checks for a container engine. Linux comes first, then Windows, then Mac.
+Not ready yet. Linux comes first, then Windows, then Mac.
+
+What it installs comes from its setup instructions at https://bootstrap.officefloor.net/configuration.json, published from `site/` in this repository.
+The instructions name the versions of the images to run, so everyone gets the same versions.
+Changing them needs no new download.
+The architecture is in OfficeAssistant's [docs/architecture.md](https://github.com/officefloor/OfficeAssistant/blob/main/docs/architecture.md).
 
 ## Already know containers?
 
@@ -37,9 +45,22 @@ mvn -Pnative package
 
 `mvn package` without `-Pnative` builds and tests on the JVM only, which is quicker.
 
+To try it out on Linux, `./try.sh` builds the native program with the pinned GraalVM and runs it.
+`./try.sh --jvm` runs on the JVM instead, skipping the slower native build.
+Other arguments go to the program, such as `./try.sh --version`.
+
+It shows its page in your browser.
+Add `--console` to use the terminal instead.
+Add `--setup` to set up again: every choice is shown, marking what is already installed, and whatever you choose that is missing is installed.
+For example, `./try.sh --local --setup`.
+To follow a configuration from a file, give `--config <file>`.
+`./try.sh --local` follows `local/configuration.json`, which starts the OfficeAssistant image you built with `~/OfficeAssistant/build-image.sh` without pulling, and mounts your `~/.m2/repository`.
+So nothing needs publishing: `./try.sh --local`, or `./try.sh --jvm --local`.
+
 ## Releasing
 
-Push a tag, such as `v0.1.0`. GitHub Actions builds the program on Linux, Windows and Mac, and publishes them as a release.
+Push a tag, such as `v0.2.0`.
+GitHub Actions builds the program on Linux, Windows and Mac, and publishes them as a release.
 How it works is in [docs/design.md](docs/design.md).
 
 ## Licence

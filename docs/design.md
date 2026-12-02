@@ -3,28 +3,37 @@
 ## Purpose
 
 OfficeBootstrap is the program a person downloads to start OfficeAssistant.
-It is there only for people who are not technical.
-A person who knows containers runs OfficeAssistant's image directly, and never needs it.
+It is there only for people who are not technical. A person who knows containers runs OfficeAssistant's image directly.
 
-It does as little as it can, so it rarely changes:
+It is a small interpreter of a configuration it downloads.
+The configuration says what to install and which images to start, so changes need no new version of the program.
 
-1. Check a container engine is installed and running. If not, install one with the person approving.
-2. Pull OfficeAssistant's newest image and start it, with the port on `127.0.0.1` only and the person's work in volumes.
-3. Wait until it answers, then open the person's own browser on it.
+The architecture of OfficeAssistant and every repository around it is in [OfficeAssistant's architecture](https://github.com/officefloor/OfficeAssistant/blob/main/docs/architecture.md), locally `~/OfficeAssistant/docs/architecture.md`.
+This document covers only OfficeBootstrap.
 
-Everything after that, including choosing the AI, is in OfficeAssistant's image, so people running the image directly get it too.
+In order, OfficeBootstrap:
+
+1. **Obtains Docker.** It uses Docker already on the computer, starts it when it is installed but not running, or installs it with the person's approval.
+2. **Obtains xpra.** On Mac and Windows, and on Linux where it is missing, it installs xpra, which shows a browser running inside a container on the host's display.
+3. **Creates the two folders.** `~/.officefloor/user` holds settings, sign ins and the browser profile. `~/.officefloor/dev` holds one folder for each application.
+4. **Creates the Docker network,** so the containers reach each other by name.
+5. **Starts the containers.** OfficeAssistant first, then the chosen AI provider, from the pinned image versions in the configuration.
+6. **Starts the xpra client,** which shows OfficeAssistant's browser window on the person's screen.
+7. **Hands over.** It opens OfficeAssistant's page, and the setup page moves on to OfficeAssistant.
+
+OfficeBootstrap is never an MCP server itself. All tools grow in OfficeBuild, which is contained in OfficeAssistant's image, and the image updates easily.
 
 ## Where this fits
 
 | Project | Holds | Published to |
 | --- | --- | --- |
-| OfficeBootstrap | This program | GitHub Releases |
-| [OfficeAssistant](https://github.com/officefloor/OfficeAssistant) | The container image, and everything the person uses | `ghcr.io` |
+| OfficeBootstrap | This program, and its configuration | GitHub Releases and `bootstrap.officefloor.net` |
+| [OfficeAssistant](https://github.com/officefloor/OfficeAssistant) | The image with the web interface and browser, containing OfficeBuild's MCP server and command line tools | `ghcr.io` |
+| `OfficeAI_Claude`, `OfficeAI_Antigravity`, `OfficeAI_Copilot` | One image for each AI provider, implementing the agent interface | `ghcr.io` |
 
-OfficeBootstrap knows where OfficeAssistant's image is. OfficeAssistant knows nothing of OfficeBootstrap.
-How OfficeBootstrap starts the image, its port, volumes and settings, is the documented command in OfficeAssistant's README. OfficeBootstrap runs that same command, so the two ways of starting cannot drift apart.
-
-The decisions behind it are in OfficeCloud's [decisions](https://github.com/officefloor/OfficeCloud/blob/main/docs/decisions.md): the Decided row on OfficeAssistant's bootstrapper, and open questions 50 and 51.
+OfficeBootstrap knows the image names and versions, because its configuration gives them.
+OfficeAssistant knows nothing of OfficeBootstrap.
+How OfficeBootstrap starts OfficeAssistant's image, its ports and folders, is the documented command in OfficeAssistant's README. OfficeBootstrap runs that same command, so the two ways of starting cannot drift apart.
 
 ## The name people see
 
@@ -41,7 +50,7 @@ A native program starts at once, needs no Java installed, and is one file.
 | --- | --- | --- |
 | Linux, x64 | `ubuntu-22.04` | `OfficeAssistant-linux-x64.tar.gz`, holding `officeassistant` |
 | Windows, x64 | `windows-2025` | `OfficeAssistant-windows-x64.exe` |
-| Mac, Apple silicon and Intel | `macos-15` and `macos-15-intel`, joined by `lipo` | `OfficeAssistant-macos.zip`, holding `OfficeAssistant` |
+| Mac, Apple silicon and Intel | `macos-15` and `macos-15-intel`, joined by `lipo`. Intel is held on GraalVM 25.0.1, see "Intel Macs" | `OfficeAssistant-macos.zip`, holding `OfficeAssistant` |
 
 * `native-image` cannot build for another system, so each is built on its own GitHub Actions runner.
 * Linux is built on the oldest Ubuntu runner, as the program needs that version of glibc or newer. It also needs `libz`, which every desktop Linux has.
@@ -55,25 +64,133 @@ GraalVM Community Edition 25, the same version locally, through `.sdkmanrc`, and
 Its licence is GPL 2 with the Classpath Exception, the same as OpenJDK. Part of GraalVM's runtime is built into the program, and the exception is what lets the program stay Apache 2.0.
 Oracle's edition makes slightly faster programs, which does not matter for a program that mostly waits on downloads, and its terms are not open source.
 
+### Intel Macs
+
+GraalVM CE's last build for Intel Macs is for JDK 25.0.1. Found on the first GitHub Actions build, 1 December 2026.
+
+Decided: the Intel Mac build stays on 25.0.1, pinned in `.github/workflows/build.yml`, while the other systems move on. It is dropped, and the Mac download becomes Apple silicon only, when it is good to stop supporting Intel Macs.
+
+The cost: the Intel half of the Mac program gets no later security fixes from GraalVM. The program only installs Docker and xpra, starts containers and opens a window, so this is acceptable for now. If a fix that matters is ever needed before Intel Macs are dropped, `jpackage` with a normal JDK, which still supports Intel, is the way out for that build alone.
+
 ### No dependencies
 
 The program uses the JDK alone. Nothing to check for licences, nothing for native image to need configuring, and a small program.
 Its only test dependency is JUnit.
 
-## Container engine
+## What the person sees
 
-The rest of the program reaches an engine only through `ContainerEngine`, so adding another is a small change.
+A page in their own browser, served by the program on `127.0.0.1`, at a random port with a secret in its address, so no other computer or web site can use it. It shows the OfficeFloor banner and one heading at a time:
 
-* Use whichever engine is already running. A business that has paid for Docker Desktop keeps it.
-* When none is running, Podman is preferred, then Docker. Podman is free for businesses of any size. Docker Desktop is not, for businesses of 250 people or more, or over US$10 million a year.
-* An engine counts as running only when its `version` command succeeds, as that needs the engine itself to answer.
+1. **Checking what is installed.**
+2. **Installing what OfficeAssistant needs,** only when something is missing. Each approval is a button on the page.
+3. **Starting OfficeAssistant.**
+4. **OfficeAssistant is ready,** then the page moves on to OfficeAssistant itself.
 
-Finch, from AWS, is the fallback if Podman proves poor on Windows or Mac.
+The xpra window opens on the person's screen and shows OfficeAssistant's own Chromium browser.
+The page in the person's browser also moves to OfficeAssistant, so either way reaches it.
+
+When a step fails, the page shows the message for the person's AI with a Copy button, and stays available while the page is open.
+
+* **Passwords go to the system's own box,** such as `pkexec` on Linux, never to the page.
+* **Running the program again while its page is open** shows that page again, instead of starting twice. Its address is kept in `~/.officeassistant/running` while it runs.
+* **The program ends** once the page has moved on to OfficeAssistant, or has been closed.
+* **If the browser can not be opened,** or with `--console`, the same steps run in the terminal instead.
+
+A window of the program's own was considered. A browser is needed anyway, for signing in to each service and for OfficeAssistant itself, and a page looks the same on every system without adding toolkits to the native program.
+
+## The configuration
+
+Published at `https://bootstrap.officefloor.net/configuration.json`, from `site/configuration.json` in this repository, by `.github/workflows/site.yml`. Publishing it needs no release of the program, and no change to `officefloor.net`.
+
+| Part | Holds |
+| --- | --- |
+| `version`, `minimumBootstrap` | The format, and the oldest program able to follow it. An older program asks the person to download the newest |
+| `user` | The folder for settings, sign ins and the browser profile, `{home}/.officefloor/user`, mounted at `/home/assistant` |
+| `dev` | The folder for the applications, `{home}/.officefloor/dev`, mounted at `/work` |
+| `network` | The Docker network joining the containers, such as `officeassistant` |
+| `tools` | Groups where one tool is needed, such as the container engine and xpra. The first already installed is used, otherwise one is installed. A group can be optional |
+| `containers` | The images to run, in order. Each names its title, container name, pinned image, whether to pull, whether it is required, its run arguments, the address answering when ready, and its timeout |
+| `display` | The xpra client command showing the browser, the address answering once the xpra server is ready, and its timeout |
+| `handover` | The address opened in the person's browser |
+
+**Steps are data, never scripts.** Installing and starting use only the steps the program knows:
+
+| Step | Does |
+| --- | --- |
+| `tell` | Tells the person something |
+| `download` | Downloads over HTTPS, only from the component's `allowedHosts`, including after redirects, checking a SHA 256 when given. The file is `{download}` |
+| `run` | Runs a command, in a folder if given. `interactive` lets it use the window, such as an installer asking for a password. `detached` leaves it running |
+| `wait` | Waits until a command succeeds or an address answers |
+| `mergeJson` | Merges an entry into a JSON settings file, keeping all else in it |
+
+Nothing is installed without the person approving it, with its cost shown.
+Values such as `{home}`, `{user}`, `{dev}`, `{program}`, `{arch}`, `{engine}` and `{xpra}` are filled in, and a list is spliced into a command with `{name...}`.
+A system key can be `linux`, `mac` or `windows`, or name the architecture, such as `mac-arm64`, so a download matches the computer.
+
+**Kept between runs,** in `~/.officeassistant/`, never with secrets:
+
+* `settings.json`: the tool chosen in each group, and optional tools declined, so the person is not asked again.
+* `configuration.json`: the last configuration read, used when the internet is not available.
+
+**Setting up again,** with `--setup`: every choice is shown again, marking what is already on this computer. Whatever is chosen but missing is installed, with the person's approval, and the choices are kept.
+
+**Restarting only when needed.** Each container is labelled with a fingerprint of how it was started. Running again leaves it running if the image and the fingerprint match, and starts it again otherwise, such as after the configuration mounts a new folder.
+
+**Not yet:** the configuration is not yet signed. Before people use it, it will be signed with an Ed25519 key, kept as a GitHub Actions secret, with the public half built into the program, which then refuses any configuration not signed by it.
+
+## The containers
+
+The configuration starts OfficeAssistant, then the chosen AI provider.
+
+OfficeAssistant's image holds the web interface, OfficeBuild's MCP server and command line tools, Chromium and the xpra server.
+OfficeAssistant itself has no MCP server. OfficeBuild provides it.
+Only two ports are published, both on the person's `127.0.0.1`:
+
+| Port | Holds |
+| --- | --- |
+| `7878` | OfficeAssistant's web interface |
+| `14500` | The xpra server, which shows Chromium on the person's screen |
+
+The AI container is on the Docker network only. It implements the agent interface in OfficeAssistant's `docs/ai-interface.md`, and reaches OfficeBuild's MCP server, contained in OfficeAssistant's image, by name.
+
+Both containers mount the same two folders.
+Nothing else of the person's computer is mounted.
+
+The AI entry joins `containers` when the first `OfficeAI_` image is published.
+A container with `required` false is skipped, with a plain message, when its image is not available yet.
+
+### How xpra shows the browser
+
+Chromium runs inside OfficeAssistant's container, pointed at `http://127.0.0.1:7878`.
+The image starts an xpra server with Chromium as its child, listening on port 14500.
+
+OfficeBootstrap waits until the container answers, then waits until port 14500 answers, then starts:
+
+```
+xpra attach tcp://127.0.0.1:14500
+```
+
+The xpra client runs on the person's computer and shows Chromium as a window.
+On Mac and Windows, xpra is installed by OfficeBootstrap.
+On Linux, xpra is installed from xpra.org's own packages, so the client matches the server in the image.
+
+The browser profile is in the user folder, so sign ins survive a new image.
+
+## Trying locally
+
+Everything builds and runs locally with nothing published.
+
+* `--config <file>` follows a configuration from a file instead of the published one.
+* `local/configuration.json` is the published one, except that it starts `ghcr.io/officefloor/officeassistant:local` without pulling, and mounts this computer's `~/.m2/repository`, so components built locally, such as OfficeFloor and OfficeCloud, are used. A test checks the two differ only there.
+* `./try.sh --local` builds the program and follows `local/configuration.json`.
+
+The local image is built by `~/OfficeAssistant/build-image.sh`.
+On this computer's own Linux, the xpra client also shows the browser, and `http://localhost:7878` reaches the page.
 
 ## Releases
 
 Every push and pull request builds, tests and tries the program on each system.
-Pushing a tag such as `v0.1.0` also releases it:
+Pushing a tag such as `v0.2.0` also releases it:
 
 1. Each system's program is built, tested and tried.
 2. The two Mac builds are joined.
@@ -81,7 +198,7 @@ Pushing a tag such as `v0.1.0` also releases it:
 4. A draft release is created with every file attached.
 5. Only then is it published, so nobody ever gets half a release.
 
-A tag with a hyphen, such as `v0.1.0-rc1`, is published as a pre-release, which GitHub's "latest" skips.
+A tag with a hyphen, such as `v0.2.0-rc1`, is published as a pre-release, which GitHub's "latest" skips.
 
 File names carry no version, so the newest is always at:
 
@@ -127,7 +244,7 @@ Not built yet, as there is nothing to update until a second release. Suggested d
 * No internet means starting what is already there.
 * The check sends nothing that identifies the person or the computer.
 
-OfficeAssistant's image is updated separately, from its own `latest.json`, which also names the oldest OfficeBootstrap able to run it.
+OfficeAssistant's image is updated separately. The configuration pins the image version, so moving everyone to a new version is a change to `site/configuration.json`.
 
 ## Download page
 
@@ -139,11 +256,11 @@ The page links to the files above.
 
 | Next | Why it waits |
 | --- | --- |
-| Pull and start OfficeAssistant's image, and open the browser | Needs a first image from OfficeAssistant, serving the page to choose the AI |
-| Install Podman on Linux, with the person approving | |
+| The AI container entry in `containers` | Needs the first `OfficeAI_` image |
+| Signing the configuration | Before people use it |
+| Publishing `bootstrap.officefloor.net` | Needs its DNS record and GitHub Pages set up |
 | Updating itself, and the signed `latest.json` | Nothing to update until a second release |
 | Signing, then the `.app` and `.dmg` for Mac | Needs the certificates registered |
-| Windows, then Mac, proven on real computers | As decided: Linux first |
+| Windows and Mac steps in the configuration, proven on real computers | As decided: Linux first |
 | Checks for virtualisation, BitLocker and administrator rights | Windows only |
-| "Get help", linking to booking on the website | Starts as a plain link |
-| A window of its own instead of a console on Windows | Once it has screens, shown as a page in the person's browser |
+| Restarting the computer and carrying on | Windows may need it for WSL 2 |

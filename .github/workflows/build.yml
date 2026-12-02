@@ -30,15 +30,21 @@ jobs:
           # Oldest Ubuntu runner, as the program needs this version of glibc or newer
           - name: linux-x64
             runner: ubuntu-22.04
+            graalvm: '25'
             program: officebootstrap
           - name: windows-x64
             runner: windows-2025
+            graalvm: '25'
             program: officebootstrap.exe
           - name: macos-arm64
             runner: macos-15
+            graalvm: '25'
             program: officebootstrap
+          # GraalVM CE's last build for Intel Macs. Held here until Intel Macs
+          # are dropped. See docs/design.md, "Intel Macs".
           - name: macos-x64
             runner: macos-15-intel
+            graalvm: '25.0.1'
             program: officebootstrap
     runs-on: ${{ matrix.runner }}
     steps:
@@ -47,7 +53,7 @@ jobs:
       # Community Edition, matching .sdkmanrc for local builds
       - uses: graalvm/setup-graalvm@v1
         with:
-          java-version: '25'
+          java-version: ${{ matrix.graalvm }}
           distribution: 'graalvm-community'
           cache: 'maven'
           github-token: ${{ secrets.GITHUB_TOKEN }}
