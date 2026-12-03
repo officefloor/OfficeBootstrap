@@ -20,16 +20,20 @@ import java.util.Set;
  * @param user             Folder holding settings, sign ins and the browser
  *                         profile.
  * @param dev              Folder holding the applications, one folder each.
+ * @param folders          Further folders to create, such as the AI's home.
  * @param network          Docker network joining the containers, or empty for
  *                         none.
  * @param tools            Groups of tools, such as the container engine and
  *                         xpra.
  * @param containers       Containers to start, in order.
- * @param display          How the browser is shown, or <code>null</code>.
+ * @param display          How OfficeAssistant's browser is shown, or
+ *                         <code>null</code>.
+ * @param aiDisplay        How the AI's browser is shown, or <code>null</code>.
  * @param handover         Handing over to OfficeAssistant.
  */
-public record Configuration(int version, String minimumBootstrap, String user, String dev, String network,
-		List<ToolGroup> tools, List<Container> containers, Display display, Handover handover) {
+public record Configuration(int version, String minimumBootstrap, String user, String dev, List<String> folders,
+		String network, List<ToolGroup> tools, List<Container> containers, Display display, Display aiDisplay,
+		Handover handover) {
 
 	/**
 	 * Version of the configuration's format this program reads.
@@ -156,7 +160,7 @@ public record Configuration(int version, String minimumBootstrap, String user, S
 	}
 
 	/**
-	 * How the browser is shown on the person's screen.
+	 * How a browser is shown on the person's screen.
 	 *
 	 * @param attach         Command attaching the xpra client.
 	 * @param ready          Address answering once the xpra server is ready, or
@@ -166,8 +170,12 @@ public record Configuration(int version, String minimumBootstrap, String user, S
 	 *                       Docker answers before the xpra server does, so this
 	 *                       checks the server itself.
 	 * @param timeoutSeconds Longest to wait until ready.
+	 * @param container      Container whose display this is, or empty to always
+	 *                       show it. The display is skipped when its container
+	 *                       is not available.
 	 */
-	public record Display(List<String> attach, String ready, List<String> readyCommand, int timeoutSeconds) {
+	public record Display(List<String> attach, String ready, List<String> readyCommand, int timeoutSeconds,
+			String container) {
 	}
 
 	/**
@@ -258,14 +266,23 @@ public record Configuration(int version, String minimumBootstrap, String user, S
 		if (containers.stream().noneMatch(Container::enabled)) {
 			throw new ConfigurationException("Configuration starts no containers");
 		}
-		Node display = node.optionalObject("display");
 		Node handover = node.object("handover");
 		return new Configuration(version, node.string("minimumBootstrap"), node.string("user"), node.string("dev"),
-				node.optionalString("network"), tools, containers,
-				(display == null) ? null
-						: new Display(display.strings("attach"), display.optionalString("ready"),
-								display.optionalStrings("readyCommand"), display.optionalInteger("timeoutSeconds", 30)),
+				node.optionalStrings("folders"), node.optionalString("network"), tools, containers,
+				display(node.optionalObject("display")), display(node.optionalObject("aiDisplay")),
 				new Handover(handover.string("open")));
+	}
+
+	/**
+	 * Reads how a browser is shown.
+	 *
+	 * @param node Node of the display, or <code>null</code>.
+	 * @return {@link Display}, or <code>null</code> when there is none.
+	 */
+	private static Display display(Node node) {
+		return (node == null) ? null
+				: new Display(node.strings("attach"), node.optionalString("ready"), node.optionalStrings("readyCommand"),
+						node.optionalInteger("timeoutSeconds", 30), node.optionalString("container"));
 	}
 
 	private static Component component(Node option) {

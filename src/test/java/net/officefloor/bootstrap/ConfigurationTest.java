@@ -2,11 +2,14 @@ package net.officefloor.bootstrap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
@@ -66,7 +69,7 @@ public class ConfigurationTest {
 	}
 
 	@Test
-	public void localDiffersOnlyInTheContainer() throws Exception {
+	public void localDiffersOnlyForTheLocalImages() throws Exception {
 		Configuration published = read(PUBLISHED);
 		Configuration local = read(LOCAL);
 		assertEquals(published.version(), local.version());
@@ -77,6 +80,16 @@ public class ConfigurationTest {
 		assertEquals(published.tools(), local.tools());
 		assertEquals(published.display(), local.display());
 		assertEquals(published.handover(), local.handover());
+		assertTrue(published.folders().isEmpty(), "The published setup has no further folders yet");
+
+		// The AI joins locally, before its image is published
+		assertEquals(List.of("{home}/.officefloor/ai/claude/home"), local.folders());
+		assertEquals(published.containers().size() + 1, local.containers().size());
+		assertNull(published.aiDisplay());
+		assertNotNull(local.aiDisplay());
+		assertEquals("officeassistant-ai", local.aiDisplay().container());
+		assertTrue(local.aiDisplay().attach().contains("tcp://127.0.0.1:14501"));
+		assertTrue(local.aiDisplay().readyCommand().contains("exec"));
 
 		Configuration.Container publishedContainer = published.containers().get(0);
 		Configuration.Container localContainer = local.containers().get(0);
@@ -86,6 +99,18 @@ public class ConfigurationTest {
 				.contains("{home}/.m2/repository:/home/assistant/.m2/repository"), "Locally built components are used");
 		assertEquals(publishedContainer.name(), localContainer.name());
 		assertEquals(publishedContainer.ready(), localContainer.ready());
+
+		// The AI is optional until its image is published, and keeps its own home
+		Configuration.Container ai = local.containers().get(1);
+		assertEquals("officeassistant-ai", ai.name());
+		assertEquals("ghcr.io/officefloor/officeai-claude:local", ai.image());
+		assertFalse(ai.pull());
+		assertFalse(ai.required());
+		assertTrue(ai.runArguments().contains("127.0.0.1:14501:14500"));
+		assertTrue(ai.runArguments().contains("OFFICEAI_SIGN_IN=account"), "Development signs in with the Claude account");
+		assertTrue(ai.runArguments().contains("{home}/.officefloor/ai/claude/home:/home/assistant"));
+		assertTrue(ai.runArguments().contains("{dev}:/work"));
+		assertTrue(ai.runArguments().contains("OFFICEBUILD_MCP_URL=http://officeassistant:7879/mcp"));
 	}
 
 	private static String tool(String install, String start) {

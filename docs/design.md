@@ -119,12 +119,14 @@ Published at `https://bootstrap.officefloor.net/configuration.json`, from `site/
 | Part | Holds |
 | --- | --- |
 | `version`, `minimumBootstrap` | The format, and the oldest program able to follow it. An older program asks the person to download the newest |
-| `user` | The folder for settings, sign ins and the browser profile, `{home}/.officefloor/user`, mounted at `/home/assistant` |
+| `user` | The folder for OfficeAssistant's settings, sign ins and browser profile, `{home}/.officefloor/user`, mounted at `/home/assistant` |
 | `dev` | The folder for the applications, `{home}/.officefloor/dev`, mounted at `/work` |
+| `folders` | Further folders to create, such as the AI's home at `{home}/.officefloor/ai/<provider>/home` |
 | `network` | The Docker network joining the containers, such as `officeassistant` |
 | `tools` | Groups where one tool is needed, such as the container engine and xpra. The first already installed is used, otherwise one is installed. A group can be optional |
 | `containers` | The images to run, in order. Each names its title, container name, pinned image, whether to pull, whether it is required, its run arguments, the address answering when ready, and its timeout |
-| `display` | The xpra client command showing the testing window and later the AI's browsers, the address and xpra command answering once the xpra server is ready, and the timeout |
+| `display` | The xpra client command showing OfficeAssistant's testing window, the address and xpra command answering once its xpra server is ready, and the timeout |
+| `aiDisplay` | The same for the AI's own browser. It names the container it belongs to, so it is skipped when that container is not running |
 | `handover` | The address opened in the person's browser |
 
 **Steps are data, never scripts.** Installing and starting use only the steps the program knows:
@@ -162,20 +164,22 @@ If the setup takes longer than 3 seconds, OfficeAssistant opens as soon as it is
 The configuration starts OfficeAssistant, then the chosen AI provider.
 
 OfficeAssistant's image holds the web interface, OfficeBuild's MCP server and command line tools, Chromium and the xpra server.
-OfficeAssistant itself has no MCP server. OfficeBuild provides it.
-Only two ports are published, both on the person's `127.0.0.1`:
+OfficeAssistant itself has no MCP server. OfficeBuild provides it, listening on 7879 on the Docker network only.
+Only three ports are published, all on the person's `127.0.0.1`:
 
 | Port | Holds |
 | --- | --- |
 | `7878` | OfficeAssistant's web interface |
-| `14500` | The xpra server, which shows the testing window and later the AI's browsers |
+| `14500` | OfficeAssistant's xpra server, which shows the testing window |
+| `14501` | The AI's xpra server, which shows the AI's own browser |
 
-The AI container is on the Docker network only. It implements the agent interface in OfficeAssistant's `docs/ai-interface.md`, and reaches OfficeBuild's MCP server, contained in OfficeAssistant's image, by name.
+The AI container is on the Docker network only, apart from its xpra port. It implements the agent interface in OfficeAssistant's `docs/ai-interface.md`, and reaches OfficeBuild's MCP server, contained in OfficeAssistant's image, by name.
 
-Both containers mount the same two folders.
+The containers mount OfficeAssistant's user folder, the AI's own home folder and the applications folder.
 Nothing else of the person's computer is mounted.
 
-The AI entry joins `containers` when the first `OfficeAI_` image is published.
+The local configuration starts `OfficeAI_Claude`, with its own home folder and xpra display.
+The published configuration adds it when the image is published.
 A container with `required` false is skipped, with a plain message, when its image is not available yet.
 
 ### How xpra shows the testing window
@@ -203,17 +207,27 @@ On Mac and Windows, xpra is installed by OfficeBootstrap.
 On Linux, xpra is installed from xpra.org's own packages, so the client matches the server in the image.
 Only the client packages are installed, so the computer's own xpra server does not take port 14500.
 
-The browser profile is in the user folder, so sign ins survive a new image.
+The AI image has its own xpra server, listening on 14500 inside its container, published as `127.0.0.1:14501`.
+OfficeBootstrap checks it the same way inside the AI container, then runs:
+
+```
+xpra attach tcp://127.0.0.1:14501
+```
+
+The xpra client attaches at setup, but no AI window opens yet.
+The AI's browser opens only when the person presses Sign in in OfficeAssistant. It then shows the provider's sign in page.
+The AI's browser profile is in the AI's home folder, so sign ins survive a new image.
+OfficeAssistant's browser profile is in its user folder.
 
 ## Trying locally
 
 Everything builds and runs locally with nothing published.
 
 * `--config <file>` follows a configuration from a file instead of the published one.
-* `local/configuration.json` is the published one, except that it starts `ghcr.io/officefloor/officeassistant:local` without pulling, and mounts this computer's `~/.m2/repository`, so components built locally, such as OfficeFloor and OfficeCloud, are used. A test checks the two differ only there.
+* `local/configuration.json` is the published one, except that it starts the local OfficeAssistant image without pulling, mounts this computer's `~/.m2/repository`, and adds the local Claude image with its own home folder and xpra display. A test checks the two differ only there.
 * `./try.sh --local` builds the program and follows `local/configuration.json`.
 
-The local image is built by `~/OfficeAssistant/build-image.sh`.
+The local images are built by `~/OfficeAssistant/build-image.sh` and `~/OfficeAI_Claude/build-image.sh`.
 On this computer's own Linux, the xpra client shows the testing window, and `http://localhost:7878` reaches the page in the host browser.
 
 ## Releases
@@ -285,7 +299,7 @@ The page links to the files above.
 
 | Next | Why it waits |
 | --- | --- |
-| The AI container entry in `containers` | Needs the first `OfficeAI_` image |
+| The AI container entry in the published `containers` | Needs the first `OfficeAI_` image published. The local configuration already starts it |
 | Signing the configuration | Before people use it |
 | Publishing `bootstrap.officefloor.net` | Needs its DNS record and GitHub Pages set up |
 | Updating itself, and the signed `latest.json` | Nothing to update until a second release |

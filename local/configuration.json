@@ -3,6 +3,9 @@
 	"minimumBootstrap": "0.2.0",
 	"user": "{home}/.officefloor/user",
 	"dev": "{home}/.officefloor/dev",
+	"folders": [
+		"{home}/.officefloor/ai/claude/home"
+	],
 	"network": "officeassistant",
 	"tools": [
 		{
@@ -334,6 +337,34 @@
 			],
 			"ready": "http://localhost:7878/api/status",
 			"timeoutSeconds": 120
+		},
+		{
+			"id": "ai",
+			"title": "Claude, your AI",
+			"name": "officeassistant-ai",
+			"image": "ghcr.io/officefloor/officeai-claude:local",
+			"pull": false,
+			"required": false,
+			"runArguments": [
+				"--restart",
+				"unless-stopped",
+				"--publish",
+				"127.0.0.1:14501:14500",
+				"--env",
+				"OFFICEBUILD_MCP_URL=http://officeassistant:7879/mcp",
+				"--env",
+				"OFFICEASSISTANT_WORK=/work",
+				"--env",
+				"OFFICEASSISTANT_AI_NAME=Claude",
+				"--env",
+				"OFFICEAI_SIGN_IN=account",
+				"--volume",
+				"{home}/.officefloor/ai/claude/home:/home/assistant",
+				"--volume",
+				"{dev}:/work",
+				"{engineRunArguments...}"
+			],
+			"timeoutSeconds": 60
 		}
 	],
 	"display": {
@@ -347,6 +378,24 @@
 			"{engine}",
 			"exec",
 			"officeassistant",
+			"python3",
+			"-c",
+			"import socket; socket.create_connection(('127.0.0.1', 14500), 1).close()"
+		],
+		"timeoutSeconds": 60
+	},
+	"aiDisplay": {
+		"container": "officeassistant-ai",
+		"attach": [
+			"{xpra}",
+			"attach",
+			"tcp://127.0.0.1:14501"
+		],
+		"ready": "tcp://127.0.0.1:14501",
+		"readyCommand": [
+			"{engine}",
+			"exec",
+			"officeassistant-ai",
 			"python3",
 			"-c",
 			"import socket; socket.create_connection(('127.0.0.1', 14500), 1).close()"

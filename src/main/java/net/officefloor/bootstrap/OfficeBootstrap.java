@@ -10,10 +10,12 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import net.officefloor.bootstrap.CommandRunner.Command;
 import net.officefloor.bootstrap.CommandRunner.Mode;
@@ -466,6 +468,9 @@ public class OfficeBootstrap {
 		this.progress("Creating the folders OfficeAssistant keeps your files in");
 		this.createFolder(placeholders.expand("{user}"));
 		this.createFolder(placeholders.expand("{dev}"));
+		for (String folder : configuration.folders()) {
+			this.createFolder(this.expand(placeholders, folder));
+		}
 		this.partDone();
 		this.checkSetUpAgain();
 
@@ -497,18 +502,22 @@ public class OfficeBootstrap {
 
 		// Start the containers, OfficeAssistant first
 		this.person.heading("Starting OfficeAssistant");
+		Set<String> started = new HashSet<>();
 		for (Configuration.Container container : configuration.containers()) {
 			this.checkSetUpAgain();
-			this.startContainer(container, network, placeholders);
+			if (this.startContainer(container, network, placeholders)) {
+				started.add(this.expand(placeholders, container.name()));
+			}
 			if (container.enabled()) {
 				this.partDone();
 			}
 		}
 		this.checkSetUpAgain();
 
-		// Show the browser window, then hand over
+		// Show the windows, then hand over
 		this.progress("Showing OfficeAssistant on your screen");
-		boolean isDisplayShown = this.showDisplay(configuration.display(), placeholders);
+		boolean isDisplayShown = this.showDisplay(configuration.display(), started, placeholders, "OfficeAssistant");
+		this.showDisplay(configuration.aiDisplay(), started, placeholders, "Claude");
 		this.partDone();
 		this.progress("Opening OfficeAssistant");
 		this.handOver(configuration, isDisplayShown, placeholders);
@@ -840,11 +849,13 @@ public class OfficeBootstrap {
 	 * Starts a container, and waits until it answers. OfficeAssistant must start.
 	 * The AI container can be left to start later, when its image is not
 	 * available yet.
+	 *
+	 * @return <code>true</code> if the container is running.
 	 */
-	private void startContainer(Configuration.Container container, String network, Placeholders placeholders)
+	private boolean startContainer(Configuration.Container container, String network, Placeholders placeholders)
 			throws StepFailure {
 		if (!container.enabled()) {
-			return;
+			return false;
 		}
 		String title = this.expand(placeholders, container.title());
 		String what = "Start " + title;
@@ -862,7 +873,7 @@ public class OfficeBootstrap {
 				if (running.getImageId().isEmpty()) {
 					if (!container.required()) {
 						this.person.tell(title + " is not available yet, so carrying on without it.");
-						return;
+						return false;
 					}
 					throw new StepFailure("Get " + title, "Could not download " + title, running.describePull(), pulled,
 							List.of("This computer may not be connected to the internet."));
@@ -874,7 +885,7 @@ public class OfficeBootstrap {
 		if (imageId.isEmpty()) {
 			if (!container.required()) {
 				this.person.tell(title + " is not available yet, so carrying on without it.");
-				return;
+				return false;
 			}
 			throw new StepFailure(what, title + " is not on this computer: " + container.image());
 		}
@@ -894,7 +905,7 @@ public class OfficeBootstrap {
 		// Wait until it answers, when it says how
 		String ready = this.expand(placeholders, container.ready());
 		if (ready.isBlank()) {
-			return;
+			return true;
 		}
 		this.progress("Waiting for " + title + " to answer");
 		Instant giveUp = Instant.now().plusSeconds(container.timeoutSeconds());
@@ -905,36 +916,55 @@ public class OfficeBootstrap {
 			}
 			pause();
 		}
+		return true;
 	}
 
 	/**
-	 * Shows OfficeAssistant's browser on the person's screen, with xpra.
+	 * Shows a browser on the person's screen, with xpra.
 	 *
+	 * @param display           How to show it, or <code>null</code>.
+	 * @param startedContainers Names of the containers running.
+	 * @param placeholders      {@link Placeholders}.
+	 * @param title             Who the browser is for, such as
+	 *                          <code>OfficeAssistant</code>.
 	 * @return <code>true</code> if the xpra client was started.
 	 */
-	private boolean showDisplay(Configuration.Display display, Placeholders placeholders) throws StepFailure {
+	private boolean showDisplay(Configuration.Display display, Set<String> startedContainers,
+			Placeholders placeholders, String title) throws StepFailure {
 		if ((display == null) || !placeholders.has("xpra")) {
+			return false;
+		}
+		String container = this.expand(placeholders, display.container());
+		if (!container.isBlank() && !startedContainers.contains(container)) {
 			return false;
 		}
 		String ready = this.expand(placeholders, display.ready());
 		List<String> readyCommand = this.expand(placeholders, display.readyCommand());
 		if (!ready.isBlank() || !readyCommand.isEmpty()) {
-			this.progress("Waiting for OfficeAssistant's window to be ready");
+			this.progress("Waiting for " + title + "'s window to be ready");
 			Instant giveUp = Instant.now().plusSeconds(display.timeoutSeconds());
 			while (!this.isDisplayReady(ready, readyCommand)) {
 				if (Instant.now().isAfter(giveUp)) {
-					this.person.tell("The OfficeAssistant window is not ready yet. Open http://localhost:7878 in your browser.");
+					if ("OfficeAssistant".equals(title)) {
+						this.person.tell(
+								"The OfficeAssistant window is not ready yet. Open http://localhost:7878 in your browser.");
+					} else {
+						this.person.tell("The " + title + " window is not ready yet. Start OfficeAssistant again to show it.");
+					}
 					return false;
 				}
 				pause();
 			}
 		}
-		this.progress("Showing OfficeAssistant on your screen");
+		boolean isOfficeAssistant = "OfficeAssistant".equals(title);
+		this.progress(isOfficeAssistant ? "Showing OfficeAssistant on your screen"
+				: "Preparing " + title + "'s sign in window");
 		List<String> attach = this.expand(placeholders, display.attach());
 		CommandRunner.Result result = this.environment.commands()
 				.run(new Command(attach, null, Duration.ofSeconds(30), Mode.DETACHED));
 		if (result.isSuccess()) {
-			this.person.tell("OfficeAssistant is opening in a window on your screen.");
+			this.person.tell(isOfficeAssistant ? "OfficeAssistant is opening in a window on your screen."
+					: title + " is ready to show its sign in window.");
 			return true;
 		}
 		return false;

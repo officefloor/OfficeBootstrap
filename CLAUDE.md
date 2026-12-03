@@ -29,11 +29,13 @@ Publishing it needs no release of the program.
 | Part | Holds |
 | --- | --- |
 | `version`, `minimumBootstrap` | The format, and the oldest program able to follow it |
-| `user`, `dev` | The two folders mounted into every container, `{home}/.officefloor/user` and `{home}/.officefloor/dev` |
+| `user`, `dev` | The folders for OfficeAssistant's settings and for the applications, `{home}/.officefloor/user` and `{home}/.officefloor/dev` |
+| `folders` | Further folders to create, such as the AI's home, `{home}/.officefloor/ai/<provider>/home` |
 | `network` | The Docker network joining the containers, so they reach each other by name |
 | `tools` | Groups where one tool is needed, such as the container engine and xpra. Each option says how to detect, install and start it, for each system and architecture |
 | `containers` | The images to run, in order. Each names its pinned image, ports, volumes, and the address answering when ready. `required` false lets an image not yet published be skipped |
-| `display` | The xpra command showing the browser, and the address and xpra command that answer once the xpra server is ready |
+| `display` | The xpra command showing OfficeAssistant's testing window, and the address and xpra command that answer once its xpra server is ready |
+| `aiDisplay` | The same for the AI's own browser, naming the container it belongs to. It is skipped when that container is not running |
 | `handover` | The address opened in the person's browser |
 
 Image tags are pinned, so every person gets the same versions. Moving to a new version is a change to the configuration.
@@ -91,13 +93,13 @@ The rules of OfficeCloud apply here too: see `~/OfficeCloud/CLAUDE.md`. In parti
 ## Status
 
 Follows the configuration: Docker, installed and started if needed, then xpra, installed if needed, then the Docker network, then the OfficeAssistant container from its pinned image with both folders mounted, then the xpra client showing a short testing window, then OfficeAssistant's page in the person's browser.
-The AI container joins as another entry in `containers` when the first `OfficeAI_` image is published.
+The local configuration starts `OfficeAI_Claude`, with its own home folder and xpra display. The published configuration adds it when the image is published.
 Remembers tool choices in `~/.officeassistant/`.
 Shows plain messages and a progress bar that keeps moving, and offers Set up again from the moment the page opens until OfficeAssistant opens.
 The page is shown for at least 3 seconds, so a quick setup still leaves time to see it and to press Set up again.
 On failure, shows a message for the person's AI.
 Proven natively on Linux with the local image, and with a stand in for xpra.
 Builds natively on Linux, Windows and Mac in GitHub Actions, and releases on a tag.
-Next: signing the configuration, publishing `bootstrap.officefloor.net`, and the AI container entry.
+Next: signing the configuration, publishing `bootstrap.officefloor.net`, and the AI container entry in the published configuration.
 
 Commit directly to `main`, only when asked.
