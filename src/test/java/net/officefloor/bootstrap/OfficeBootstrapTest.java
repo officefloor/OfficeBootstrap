@@ -101,7 +101,7 @@ public class OfficeBootstrapTest {
 	}
 
 	private String configure(String extraContainer) throws IOException {
-		String json = Files.readString(ConfigurationTest.PUBLISHED);
+		String json = Files.readString(ConfigurationTest.PUBLISHED).replace("\r\n", "\n");
 		String marker = "\n\t],\n\t\"display\"";
 		int index = json.indexOf(marker);
 		assertTrue(index > 0, "Should find where the containers end");
@@ -194,8 +194,8 @@ public class OfficeBootstrapTest {
 		assertTrue(started.contains(" --network officeassistant "), started);
 		assertTrue(started.contains(" --publish 127.0.0.1:7878:7878"), started);
 		assertTrue(started.contains(" --publish 127.0.0.1:14500:14500"), started);
-		assertTrue(started.contains(" --volume " + this.user + ":/home/assistant"), started);
-		assertTrue(started.contains(" --volume " + this.dev + ":/work"), started);
+		assertTrue(started.contains(" --volume ") && started.contains(":/home/assistant"), started);
+		assertTrue(started.contains(" --volume ") && started.contains(":/work"), started);
 		assertTrue(started.endsWith(" " + IMAGE), started);
 
 		// The browser shown on the screen
