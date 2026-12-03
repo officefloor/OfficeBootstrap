@@ -12,7 +12,9 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -128,7 +130,44 @@ public class OfficeBootstrapTest {
 		this.person.choices.add(0); // Docker, shown again when setting up again
 		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
 		assertHeard("HEADING: Setting up OfficeAssistant again");
-		assertFalse(this.person.canSetUpAgain, "Setting up again is only offered while checking");
+		assertFalse(this.person.canSetUpAgain, "Not offered once the setup has ended");
+	}
+
+	@Test
+	public void setsUpAgainWhileShowingItIsReady() {
+		this.person.inBrowser = true;
+		this.person.setUpAgainWhenReady = 1;
+		this.person.choices.add(0); // Docker, shown again after setting up again
+
+		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
+		assertHeard("HEADING: Setting up OfficeAssistant again");
+		assertTrue(this.person.opened, "OfficeAssistant is opened once the ready time ends");
+		assertEquals(0, this.person.setUpAgainRequests, "The request while ready is taken");
+	}
+
+	@Test
+	public void opensImmediatelyOnceThePageHasBeenShownForLongEnough() {
+		this.person.inBrowser = true;
+		this.person.pageShownFor = Duration.ofSeconds(4);
+		long started = System.nanoTime();
+
+		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
+		long millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+		assertTrue(millis < 2500, "No wait once the page has been shown for 3 seconds: " + millis + " ms");
+		assertTrue(this.person.opened, "OfficeAssistant is opened");
+	}
+
+	@Test
+	public void keepsThePageForTheRestOfItsShortestTime() {
+		this.person.inBrowser = true;
+		this.person.pageShownFor = Duration.ofSeconds(2);
+		long started = System.nanoTime();
+
+		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
+		long millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+		assertTrue(millis >= 800, "The page is kept for the rest of its 3 seconds: " + millis + " ms");
+		assertTrue(millis < 2800, "Only the rest of the 3 seconds is waited: " + millis + " ms");
+		assertTrue(this.person.opened, "OfficeAssistant is opened");
 	}
 
 	@Test
@@ -167,6 +206,33 @@ public class OfficeBootstrapTest {
 		assertEquals("http://localhost:7878", this.person.ready);
 		assertFalse(this.computer.ran("xdg-open"), "The browser is shown with xpra: " + this.computer.describe());
 		assertHeard("HEADING: Starting OfficeAssistant");
+	}
+
+	@Test
+	public void reportsProgress() {
+		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
+		List<String> reports = this.person.progressReports;
+		assertFalse(reports.isEmpty(), "Progress is reported");
+		assertEquals("0/0 Checking the setup instructions", reports.get(0),
+				"Nothing is known to count until the setup instructions are read");
+		assertTrue(reports.get(1).startsWith("0/"), "Counting starts once the instructions are read: " + reports.get(1));
+		assertTrue(reports.get(1).endsWith("Creating the folders OfficeAssistant keeps your files in"), reports.toString());
+		assertTrue(reports.stream().anyMatch((report) -> report.endsWith("Checking Docker")), reports.toString());
+		assertTrue(reports.stream().anyMatch((report) -> report.endsWith("Checking xpra")), reports.toString());
+		assertTrue(reports.stream().anyMatch((report) -> report.endsWith("Waiting for OfficeAssistant to answer")),
+				reports.toString());
+
+		// Never claims more done than there is to do, and ends with all done
+		for (String report : reports) {
+			int done = Integer.parseInt(report.substring(0, report.indexOf('/')));
+			int total = Integer.parseInt(report.substring(report.indexOf('/') + 1, report.indexOf(' ')));
+			assertTrue((total == 0) || (done <= total), report);
+		}
+		String last = reports.get(reports.size() - 1);
+		assertTrue(last.endsWith("Opening OfficeAssistant"), last);
+		String[] doneAndTotal = last.substring(0, last.indexOf(' ')).split("/");
+		assertTrue(Integer.parseInt(doneAndTotal[1]) > 0, "The parts are counted: " + last);
+		assertEquals(doneAndTotal[1], doneAndTotal[0], "The setup is complete: " + last);
 	}
 
 	@Test

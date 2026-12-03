@@ -67,6 +67,12 @@ public class OfficeBootstrap {
 	private static final Duration START_TIMEOUT = Duration.ofMinutes(3);
 
 	/**
+	 * Shortest time the setup page is shown before opening OfficeAssistant. A
+	 * short setup still leaves time to see the page and to press Set up again.
+	 */
+	private static final Duration MINIMUM_PAGE_TIME = Duration.ofSeconds(3);
+
+	/**
 	 * What the program works with, so tests can stand in for the computer.
 	 *
 	 * @param commands   {@link CommandRunner}.
@@ -248,6 +254,21 @@ public class OfficeBootstrap {
 	private boolean isSetUpAgain = false;
 
 	/**
+	 * What is happening now, in plain words.
+	 */
+	private String progressActivity = "Starting the checks.";
+
+	/**
+	 * Parts of the setup done.
+	 */
+	private int partsDone = 0;
+
+	/**
+	 * Parts of the setup in all, or <code>0</code> until known.
+	 */
+	private int partsTotal = 0;
+
+	/**
 	 * Instantiate.
 	 *
 	 * @param environment {@link Environment}.
@@ -308,6 +329,7 @@ public class OfficeBootstrap {
 					this.person.heading("OfficeAssistant was not set up");
 					this.person.tell(ex.getMessage());
 					this.person.tell("Nothing more was changed. Run OfficeAssistant again whenever you are ready.");
+					this.progress("The setup has stopped.");
 					return NOT_APPROVED;
 				} catch (StepFailure failure) {
 					this.report(failure);
@@ -346,6 +368,53 @@ public class OfficeBootstrap {
 	}
 
 	/**
+	 * Tells the person what is happening now.
+	 *
+	 * @param activity What is happening, in plain words.
+	 */
+	private void progress(String activity) {
+		this.progressActivity = activity;
+		this.person.progress(activity, this.partsDone, this.partsTotal);
+	}
+
+	/**
+	 * Marks the current part of the setup done.
+	 */
+	private void partDone() {
+		this.partsDone++;
+		this.person.progress(this.progressActivity, this.partsDone, this.partsTotal);
+	}
+
+	/**
+	 * Keeps the setup page up for its shortest time, then opens OfficeAssistant,
+	 * unless the person chooses to set up again.
+	 *
+	 * @throws SetUpAgain If the person asked to set up again.
+	 */
+	private void waitBeforeOpening() throws SetUpAgain {
+		if (!this.person.isInBrowser()) {
+			return;
+		}
+		Duration remaining = MINIMUM_PAGE_TIME.minus(this.person.shownFor());
+		Instant giveUp = Instant.now().plus(remaining.isNegative() ? Duration.ZERO : remaining);
+		while (Instant.now().isBefore(giveUp)) {
+			if (this.person.takeSetUpAgainRequest()) {
+				throw new SetUpAgain();
+			}
+			try {
+				Thread.sleep(100);
+			} catch (InterruptedException ex) {
+				Thread.currentThread().interrupt();
+				return;
+			}
+		}
+		if (this.person.takeSetUpAgainRequest()) {
+			throw new SetUpAgain();
+		}
+		this.person.open();
+	}
+
+	/**
 	 * Sets up OfficeAssistant, in the configuration's stages.
 	 *
 	 * @param location Where the configuration is.
@@ -355,9 +424,15 @@ public class OfficeBootstrap {
 	 */
 	private void setUp(String location) throws StepFailure, NotApproved, SetUpAgain {
 
+		// Set up again straight away, when the person asked before anything ran
+		this.checkSetUpAgain();
+
 		// Read the configuration
 		this.person.heading("Checking what is installed");
 		this.person.offerSetUpAgain(true);
+		this.partsDone = 0;
+		this.partsTotal = 0;
+		this.progress("Checking the setup instructions");
 		ConfigurationSource.Loaded loaded = ConfigurationSource.load(location, this.environment.fetcher(),
 				this.environment.home());
 		if (loaded.isCached()) {
@@ -381,9 +456,18 @@ public class OfficeBootstrap {
 		placeholders.put("user", this.expand(placeholders, configuration.user()));
 		placeholders.put("dev", this.expand(placeholders, configuration.dev()));
 
+		// Count what is to be done, so the page shows how far along it is. The
+		// folders, the network, the window and the handover are always done.
+		this.partsTotal = 4 + configuration.tools().size() + (int) configuration.containers().stream()
+				.filter(Configuration.Container::enabled).count();
+		this.partsDone = 0;
+
 		// The folders the person's settings and applications are kept in
+		this.progress("Creating the folders OfficeAssistant keeps your files in");
 		this.createFolder(placeholders.expand("{user}"));
 		this.createFolder(placeholders.expand("{dev}"));
+		this.partDone();
+		this.checkSetUpAgain();
 
 		// Setting up again, so every choice is shown
 		if (this.isSetUpAgain) {
@@ -393,18 +477,22 @@ public class OfficeBootstrap {
 		// The tools, such as Docker and xpra
 		for (ToolGroup group : configuration.tools()) {
 			this.checkSetUpAgain();
+			this.progress("Checking what OfficeAssistant needs");
 			Installed tool = this.provideTool(group, settings, placeholders);
 			if (tool != null) {
 				this.provide(tool, placeholders);
 			}
+			this.partDone();
 		}
 		this.checkSetUpAgain();
 
 		// A network of its own, so the containers reach each other by name
+		this.progress("Setting up the network OfficeAssistant uses");
 		String network = this.expand(placeholders, configuration.network());
 		if (!network.isBlank()) {
 			this.createNetwork(network, placeholders);
 		}
+		this.partDone();
 		this.checkSetUpAgain();
 
 		// Start the containers, OfficeAssistant first
@@ -412,12 +500,20 @@ public class OfficeBootstrap {
 		for (Configuration.Container container : configuration.containers()) {
 			this.checkSetUpAgain();
 			this.startContainer(container, network, placeholders);
+			if (container.enabled()) {
+				this.partDone();
+			}
 		}
 		this.checkSetUpAgain();
 
 		// Show the browser window, then hand over
+		this.progress("Showing OfficeAssistant on your screen");
 		boolean isDisplayShown = this.showDisplay(configuration.display(), placeholders);
+		this.partDone();
+		this.progress("Opening OfficeAssistant");
 		this.handOver(configuration, isDisplayShown, placeholders);
+		this.partDone();
+		this.waitBeforeOpening();
 	}
 
 	private String expand(Placeholders placeholders, String text) throws StepFailure {
@@ -468,6 +564,7 @@ public class OfficeBootstrap {
 	 */
 	private Detected detect(Component component, List<String> detectArguments, Placeholders placeholders)
 			throws StepFailure {
+		this.progress("Checking " + component.name());
 		String command = "";
 		CommandRunner.Result result = CommandRunner.Result.NOT_RUN;
 		for (String program : component.programs()) {
@@ -505,6 +602,7 @@ public class OfficeBootstrap {
 			throw new NotApproved(component.name() + " was not installed.");
 		}
 		this.person.tell("Installing " + component.name() + ".");
+		this.progress("Installing " + component.name() + ". This can take a few minutes.");
 		Placeholders stepPlaceholders = placeholders.copy().put("program",
 				this.expand(placeholders, component.programs().get(0)));
 		this.steps.run(what, installSteps, stepPlaceholders, component.allowedHosts(), component.knownCauses());
@@ -540,11 +638,13 @@ public class OfficeBootstrap {
 			return null;
 		}
 		this.person.tell("Starting " + component.name() + ".");
+		this.progress("Starting " + component.name() + ". This can take a few minutes.");
 		Placeholders local = placeholders.copy().put("program", installed.program());
 		this.steps.run("Start " + component.name(), startSteps, local, component.allowedHosts(),
 				component.knownCauses());
 
 		// Wait until it answers
+		this.progress("Waiting for " + component.name() + " to start. This can take a few minutes.");
 		Instant giveUp = Instant.now().plus(START_TIMEOUT);
 		while (true) {
 			Detected ready = this.detect(component, placeholders);
@@ -756,6 +856,7 @@ public class OfficeBootstrap {
 		// Get the newest, or use the one on this computer
 		if (container.pull()) {
 			this.person.tell("Getting the newest " + title + ". The first time can take several minutes.");
+			this.progress("Getting the newest " + title + ". The first time can take several minutes.");
 			CommandRunner.Result pulled = running.pull();
 			if (!pulled.isSuccess()) {
 				if (running.getImageId().isEmpty()) {
@@ -779,6 +880,7 @@ public class OfficeBootstrap {
 		}
 
 		// Start it, unless already running from this image, started the same way
+		this.progress("Starting " + title);
 		if (running.isRunningAsStarted(imageId.get())) {
 			this.person.tell(title + " is already running.");
 		} else {
@@ -794,6 +896,7 @@ public class OfficeBootstrap {
 		if (ready.isBlank()) {
 			return;
 		}
+		this.progress("Waiting for " + title + " to answer");
 		Instant giveUp = Instant.now().plusSeconds(container.timeoutSeconds());
 		while (!this.environment.readiness().isAnswering(ready)) {
 			if (Instant.now().isAfter(giveUp)) {
@@ -816,6 +919,7 @@ public class OfficeBootstrap {
 		String ready = this.expand(placeholders, display.ready());
 		List<String> readyCommand = this.expand(placeholders, display.readyCommand());
 		if (!ready.isBlank() || !readyCommand.isEmpty()) {
+			this.progress("Waiting for OfficeAssistant's window to be ready");
 			Instant giveUp = Instant.now().plusSeconds(display.timeoutSeconds());
 			while (!this.isDisplayReady(ready, readyCommand)) {
 				if (Instant.now().isAfter(giveUp)) {
@@ -825,6 +929,7 @@ public class OfficeBootstrap {
 				pause();
 			}
 		}
+		this.progress("Showing OfficeAssistant on your screen");
 		List<String> attach = this.expand(placeholders, display.attach());
 		CommandRunner.Result result = this.environment.commands()
 				.run(new Command(attach, null, Duration.ofSeconds(30), Mode.DETACHED));

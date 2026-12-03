@@ -1,5 +1,6 @@
 package net.officefloor.bootstrap;
 
+import java.time.Duration;
 import java.util.List;
 
 /**
@@ -44,12 +45,33 @@ public interface Person {
 	}
 
 	/**
-	 * Tells the person everything is ready, and where to go.
+	 * Tells the person what is happening now, and how far through it is, so they
+	 * know the program is still working.
+	 *
+	 * @param activity What is happening now, in plain words.
+	 * @param done     Parts done.
+	 * @param total    Parts in all, or <code>0</code> when not yet known.
+	 */
+	default void progress(String activity, int done, int total) {
+		// Nothing more to show by default
+	}
+
+	/**
+	 * Tells the person everything is ready, and where OfficeAssistant will open.
+	 * The page shows this for a short time, so the person sees the setup worked
+	 * and can still ask to set up again.
 	 *
 	 * @param url Address of OfficeAssistant.
 	 */
 	default void ready(String url) {
 		// Nothing more to show by default
+	}
+
+	/**
+	 * Opens OfficeAssistant, once the person has seen everything is ready.
+	 */
+	default void open() {
+		// Nothing more to do by default
 	}
 
 	/**
@@ -96,6 +118,16 @@ public interface Person {
 	 */
 	default boolean isInBrowser() {
 		return false;
+	}
+
+	/**
+	 * Obtains how long the setup has been in front of the person. A short setup
+	 * still shows its result for a moment before opening OfficeAssistant.
+	 *
+	 * @return Time since the page opened, or zero if there is no page.
+	 */
+	default Duration shownFor() {
+		return Duration.ZERO;
 	}
 
 	/**

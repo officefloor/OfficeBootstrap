@@ -79,12 +79,26 @@ Its only test dependency is JUnit.
 
 ## What the person sees
 
-A page in their own browser, served by the program on `127.0.0.1`, at a random port with a secret in its address, so no other computer or web site can use it. It shows the OfficeFloor banner and one heading at a time:
+A page in their own browser, served by the program on `127.0.0.1`, at a random port with a secret in its address, so no other computer or web site can use it. It shows one heading at a time:
 
 1. **Checking what is installed.**
 2. **Installing what OfficeAssistant needs,** only when something is missing. Each approval is a button on the page.
 3. **Starting OfficeAssistant.**
-4. **OfficeAssistant is ready,** then the page moves on to OfficeAssistant itself.
+4. **OfficeAssistant is ready,** then the page moves on to OfficeAssistant itself. The page is always shown for at least 3 seconds from when it opens, so even a quick setup leaves time to see it.
+
+Above everything, always in view from the moment the page opens, are two buttons. **Set up again** takes the person straight back to the choices, so they can change what is installed without restarting the program. **Get help** is greyed out, saying it is coming soon, until paid help from a person is available.
+
+### Messages and progress
+
+The person often waits while Docker downloads or installs. Messages and progress indicators are key parts of the page, not decoration. A still page makes a person think it has hung. So:
+
+* A progress bar is always on the page. It fills as the checks and installs complete, and keeps moving while one of them runs.
+* A plain message says what is happening now, such as "Installing Docker. This can take a few minutes."
+* After ten seconds on one step, the page says how long it has been working.
+* A question pauses the bar and says it waits for the person's answer.
+* The steps already taken are listed below, newest last.
+* The page is shown for at least 3 seconds from when it opens. If the setup is ready before then, the page says so until the 3 seconds are up, so the person still has time to press Set up again. If the setup takes longer than 3 seconds, OfficeAssistant opens as soon as it is ready.
+* When the setup ends, the page says what happened. A failure shows the message for the person's AI.
 
 The xpra window opens for 5 seconds, confirming the display works.
 The setup page then moves to OfficeAssistant in the person's own browser.
@@ -133,8 +147,11 @@ A system key can be `linux`, `mac` or `windows`, or name the architecture, such 
 * `configuration.json`: the last configuration read, used when the internet is not available.
 
 **Setting up again,** with `--setup`: every choice is shown again, marking what is already on this computer. Whatever is chosen but missing is installed, with the person's approval, and the choices are kept.
-While the checks run, the setup page offers a Set up again button, so the person can change what is installed without restarting the program.
-It takes effect after the current step finishes.
+The setup page always offers Set up again at the top, from as soon as it opens until OfficeAssistant opens.
+The page is shown for at least 3 seconds, so the button is always there long enough to be seen and pressed.
+It takes effect after the current step finishes, so nothing is left half done.
+Pressing it before the page opens OfficeAssistant stops the opening, and the choices are shown again.
+If the setup takes longer than 3 seconds, OfficeAssistant opens as soon as it is ready.
 
 **Restarting only when needed.** Each container is labelled with a fingerprint of how it was started. Running again leaves it running if the image and the fingerprint match, and starts it again otherwise, such as after the configuration mounts a new folder.
 

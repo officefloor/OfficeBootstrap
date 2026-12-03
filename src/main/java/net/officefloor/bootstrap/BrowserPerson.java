@@ -83,6 +83,21 @@ public class BrowserPerson implements Person, AutoCloseable {
 	private final List<String> lines = new ArrayList<>();
 
 	/**
+	 * What is happening now.
+	 */
+	private String activity = "Starting the checks.";
+
+	/**
+	 * Parts of the setup done.
+	 */
+	private int partsDone = 0;
+
+	/**
+	 * Parts of the setup in all, or <code>0</code> until known.
+	 */
+	private int partsTotal = 0;
+
+	/**
 	 * Current question, or <code>null</code>.
 	 */
 	private Map<String, Object> question = null;
@@ -108,9 +123,20 @@ public class BrowserPerson implements Person, AutoCloseable {
 	private Map<String, Object> failed = null;
 
 	/**
-	 * Whether the person may ask to set up again.
+	 * Whether the page may now open OfficeAssistant.
 	 */
-	private boolean canSetUpAgain = false;
+	private boolean openRequested = false;
+
+	/**
+	 * Whether the setup has ended, so nothing is working any more.
+	 */
+	private boolean finished = false;
+
+	/**
+	 * Whether the person may ask to set up again. It is offered from the start,
+	 * so the person can change their choices as soon as the page is open.
+	 */
+	private boolean canSetUpAgain = true;
 
 	/**
 	 * Whether the person asked to set up again.
@@ -126,6 +152,11 @@ public class BrowserPerson implements Person, AutoCloseable {
 	 * Whether the page has asked for the state.
 	 */
 	private boolean opened = false;
+
+	/**
+	 * When the page first asked for the state, so how long it has been open.
+	 */
+	private Instant openedAt = null;
 
 	/**
 	 * Starts the page's server.
@@ -250,14 +281,20 @@ public class BrowserPerson implements Person, AutoCloseable {
 		this.lastAsked = Instant.now();
 		if (!this.opened) {
 			this.opened = true;
+			this.openedAt = this.lastAsked;
 			this.notifyAll();
 		}
 		Map<String, Object> state = new LinkedHashMap<>();
 		state.put("heading", this.heading);
+		state.put("activity", this.activity);
+		state.put("done", this.partsDone);
+		state.put("total", this.partsTotal);
 		state.put("lines", List.copyOf(this.lines));
 		state.put("question", this.question);
 		state.put("ready", this.ready);
+		state.put("open", this.openRequested);
 		state.put("failed", this.failed);
+		state.put("finished", this.finished);
 		state.put("canSetUpAgain", this.canSetUpAgain);
 		return Json.write(state);
 	}
@@ -265,7 +302,10 @@ public class BrowserPerson implements Person, AutoCloseable {
 	private synchronized void requestSetUpAgain() {
 		this.setUpAgainRequested = true;
 		this.canSetUpAgain = false;
-		this.lines.add("Setting up again. Finishing this step first.");
+		this.ready = null;
+		this.openRequested = false;
+		this.activity = "Setting up again. Finishing this step first.";
+		this.lines.add(this.activity);
 		if (this.answer != null) {
 			CompletableFuture<Object> waiting = this.answer;
 			this.question = null;
@@ -348,16 +388,37 @@ public class BrowserPerson implements Person, AutoCloseable {
 	}
 
 	@Override
+	public synchronized void progress(String activity, int done, int total) {
+		if (!activity.isBlank()) {
+			this.activity = activity;
+		}
+		this.partsDone = Math.max(0, done);
+		this.partsTotal = Math.max(0, total);
+	}
+
+	@Override
 	public synchronized void ready(String url) {
 		this.heading = "OfficeAssistant is ready";
-		this.canSetUpAgain = false;
+		this.activity = "Everything is ready.";
+		this.partsDone = this.partsTotal;
+		this.canSetUpAgain = true;
+		this.openRequested = false;
 		this.ready = url;
+	}
+
+	@Override
+	public synchronized void open() {
+		this.activity = "Opening OfficeAssistant.";
+		this.openRequested = true;
 	}
 
 	@Override
 	public synchronized void failed(String problem, String message) {
 		this.heading = "OfficeAssistant needs your help";
+		this.activity = problem;
 		this.canSetUpAgain = false;
+		this.ready = null;
+		this.openRequested = false;
 		Map<String, Object> failure = new LinkedHashMap<>();
 		failure.put("problem", problem);
 		failure.put("message", message.stripTrailing());
@@ -382,7 +443,16 @@ public class BrowserPerson implements Person, AutoCloseable {
 	}
 
 	@Override
+	public synchronized Duration shownFor() {
+		return (this.openedAt == null) ? Duration.ZERO : Duration.between(this.openedAt, Instant.now());
+	}
+
+	@Override
 	public void finish() {
+		synchronized (this) {
+			this.finished = true;
+			this.canSetUpAgain = false;
+		}
 		Instant started = Instant.now();
 		Duration keep = (this.failed != null) ? FAILURE_KEPT : READY_KEPT;
 		while (true) {

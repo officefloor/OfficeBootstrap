@@ -11,6 +11,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -95,7 +96,12 @@ public class BrowserPersonTest {
 	public void servesPage() throws Exception {
 		HttpResponse<byte[]> page = this.get(this.person.getUrl());
 		assertEquals(200, page.statusCode());
-		assertTrue(new String(page.body()).contains("<title>OfficeAssistant</title>"));
+		String html = new String(page.body());
+		assertTrue(html.contains("<title>OfficeAssistant</title>"));
+		assertTrue(html.contains("id=\"set-up-again\""), "Set up again is on the page from the start");
+		assertTrue(html.contains("id=\"get-help\""), "Get help is beside it");
+		assertTrue(html.contains("Feature coming soon"), "Get help says it is coming");
+		assertTrue(html.contains("Opening OfficeAssistant in a moment"), "The ready message is shown before opening");
 		assertEquals("no-store", page.headers().firstValue("Cache-Control").orElse(""));
 
 		HttpResponse<byte[]> banner = this.get(this.person.getUrl() + "officefloor-banner.png");
@@ -107,11 +113,15 @@ public class BrowserPersonTest {
 
 	@Test
 	public void progress() throws Exception {
+		this.person.progress("Checking Docker", 2, 4);
 		this.person.heading("Installing what OfficeAssistant needs");
 		this.person.tell("Installing Podman.");
 		this.person.tell("");
 		Map<String, Object> state = this.state();
 		assertEquals("Installing what OfficeAssistant needs", state.get("heading"));
+		assertEquals("Checking Docker", state.get("activity"));
+		assertEquals(2L, state.get("done"));
+		assertEquals(4L, state.get("total"));
 		assertEquals(List.of("Installing Podman."), state.get("lines"));
 		assertNull(state.get("question"));
 		assertNull(state.get("ready"));
@@ -154,11 +164,23 @@ public class BrowserPersonTest {
 
 	@Test
 	public void readyAndFailed() throws Exception {
+		this.person.progress("Starting OfficeAssistant", 3, 7);
 		this.person.ready("http://localhost:7878");
-		assertEquals("http://localhost:7878", this.state().get("ready"));
+		Map<String, Object> ready = this.state();
+		assertEquals("http://localhost:7878", ready.get("ready"));
+		assertEquals("Everything is ready.", ready.get("activity"));
+		assertEquals(7L, ready.get("done"), "The whole setup is done");
+		assertEquals(Boolean.TRUE, ready.get("canSetUpAgain"), "Set up again is still offered while ready");
+		assertEquals(Boolean.FALSE, ready.get("open"), "The page waits before opening");
+		this.person.open();
+		assertEquals(Boolean.TRUE, this.state().get("open"), "Opened once the ready time ends");
 		this.person.failed("Something went wrong.", "Message for the AI\n");
+		Map<String, Object> failed = this.state();
 		assertEquals(Map.of("problem", "Something went wrong.", "message", "Message for the AI"),
-				this.state().get("failed"));
+				failed.get("failed"));
+		assertEquals("Something went wrong.", failed.get("activity"));
+		assertNull(failed.get("ready"), "No opening after a failure");
+		assertEquals(Boolean.FALSE, failed.get("open"));
 		assertTrue(this.person.isInBrowser());
 	}
 
@@ -172,13 +194,27 @@ public class BrowserPersonTest {
 	}
 
 	@Test
-	public void offersSetUpAgain() throws Exception {
-		this.person.offerSetUpAgain(true);
-		assertEquals(Boolean.TRUE, this.state().get("canSetUpAgain"));
+	public void reportsHowLongThePageHasBeenOpen() throws Exception {
+		assertEquals(Duration.ZERO, this.person.shownFor(), "No page has asked for the state yet");
+		this.state();
+		Duration opened = this.person.shownFor();
+		Thread.sleep(50);
+		assertTrue(this.person.shownFor().compareTo(opened) >= 0, "Time with the page open is kept");
+	}
+
+	@Test
+	public void offersSetUpAgainFromTheStart() throws Exception {
+		assertEquals(Boolean.TRUE, this.state().get("canSetUpAgain"), "Offered as soon as the page opens");
+		this.person.ready("http://localhost:7878");
+		this.person.open();
 		assertEquals(204, this.again(this.origin()));
 		assertTrue(this.person.takeSetUpAgainRequest());
 		assertFalse(this.person.takeSetUpAgainRequest());
-		assertEquals(Boolean.FALSE, this.state().get("canSetUpAgain"), "Withdrawn once asked");
+		Map<String, Object> state = this.state();
+		assertEquals(Boolean.FALSE, state.get("canSetUpAgain"), "Withdrawn once asked");
+		assertEquals("Setting up again. Finishing this step first.", state.get("activity"));
+		assertNull(state.get("ready"), "No opening once setting up again");
+		assertEquals(Boolean.FALSE, state.get("open"));
 	}
 
 	@Test

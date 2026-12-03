@@ -21,17 +21,44 @@
 		}
 		* { box-sizing: border-box; }
 		body { margin: 0; background: var(--background); color: var(--text); }
-		main { max-width: 44rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
-		.banner { display: block; max-width: 100%; height: auto; margin-bottom: 1.5rem; }
+		header.bar { position: sticky; top: 0; z-index: 10; background: var(--background); border-bottom: 1px solid var(--border); }
+		.bar-inner { max-width: 44rem; margin: 0 auto; padding: 0.5rem 1rem; display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+		.bar-title { font-weight: 600; }
+		.bar-actions { display: flex; gap: 0.5rem; margin-left: auto; }
+		.bar button { padding: 0.45rem 0.9rem; font-size: 0.95rem; text-align: center; }
+		main { max-width: 44rem; margin: 0 auto; padding: 1.25rem 1rem 3rem; }
+		.banner { display: block; max-width: 100%; height: auto; margin-bottom: 1.25rem; }
 		h1 { font-size: 1.75rem; margin: 0 0 1rem; }
 		.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1.25rem 1.5rem; margin-bottom: 1rem; }
+		.progress-line { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
+		#activity { font-weight: 600; }
+		#elapsed { font-size: 0.9rem; }
+		.track { height: 0.7rem; border-radius: 999px; background: var(--border); overflow: hidden; }
+		.fill {
+			height: 100%; width: 0; border-radius: inherit; transition: width 0.4s ease;
+			background-color: var(--accent);
+			background-image: linear-gradient(45deg, rgba(255, 255, 255, 0.22) 25%, transparent 25%, transparent 50%,
+				rgba(255, 255, 255, 0.22) 50%, rgba(255, 255, 255, 0.22) 75%, transparent 75%, transparent);
+			background-size: 0.9rem 0.9rem;
+			animation: stripes 1s linear infinite;
+		}
+		.track.unknown .fill { width: 35%; animation: stripes 1s linear infinite, slide 1.4s ease-in-out infinite alternate; }
+		.track.paused .fill { animation-play-state: paused; transition: none; }
+		@keyframes stripes { from { background-position: 0 0; } to { background-position: 0.9rem 0; } }
+		@keyframes slide { from { transform: translateX(0); } to { transform: translateX(186%); } }
+		@media (prefers-reduced-motion: reduce) {
+			.track .fill, .track.unknown .fill { animation: none; }
+			.track.unknown .fill { width: 100%; opacity: 0.35; }
+		}
 		ul.progress { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
 		ul.progress li { color: var(--muted); }
-		ul.progress li:last-child { color: var(--text); }
+		ul.progress li:last-child { color: var(--text); font-weight: 600; }
+		.log-title { margin: 0 0 0.6rem; font-size: 0.8rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
 		.question p { margin: 0 0 1rem; font-weight: 600; }
 		.choices { display: grid; gap: 0.5rem; }
 		button { font: inherit; border-radius: 8px; padding: 0.6rem 1rem; cursor: pointer; border: 1px solid var(--border); background: var(--surface); color: var(--text); text-align: left; }
 		button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+		button:disabled, button[aria-disabled="true"] { color: var(--muted); opacity: 0.6; cursor: not-allowed; }
 		.buttons { display: flex; gap: 0.75rem; flex-wrap: wrap; }
 		.failed h2 { color: var(--problem); font-size: 1.15rem; margin: 0 0 0.5rem; }
 		pre { white-space: pre-wrap; word-break: break-word; background: var(--background); border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem; font-size: 0.85rem; max-height: 24rem; overflow: auto; }
@@ -41,9 +68,28 @@
 	</style>
 </head>
 <body>
+<header class="bar">
+	<div class="bar-inner">
+		<span class="bar-title">OfficeAssistant</span>
+		<div class="bar-actions">
+			<button id="set-up-again">Set up again</button>
+			<button id="get-help" aria-disabled="true" title="Feature coming soon">Get help</button>
+		</div>
+	</div>
+</header>
 <main>
 	<img class="banner" src="officefloor-banner.png" alt="OfficeFloor" width="500" height="90">
 	<h1 id="heading">Getting OfficeAssistant ready</h1>
+
+	<section class="card">
+		<div class="progress-line">
+			<span id="activity" aria-live="polite">Starting the checks.</span>
+			<span id="elapsed" class="muted" aria-hidden="true"></span>
+		</div>
+		<div class="track unknown" id="track" role="progressbar" aria-label="Setup progress" aria-valuemin="0" aria-valuemax="100">
+			<div class="fill" id="fill"></div>
+		</div>
+	</section>
 
 	<section class="card question" id="question" hidden aria-live="polite">
 		<p id="question-text"></p>
@@ -63,22 +109,25 @@
 	</section>
 
 	<section class="card" id="ready" hidden>
-		<p class="ready">Everything is ready. Opening OfficeAssistant now.</p>
+		<p class="ready">Everything is ready.</p>
+		<p>Opening OfficeAssistant in a moment. To change what is installed, press Set up again.</p>
 		<p class="muted">If it does not open, go to <a id="ready-link"></a></p>
 	</section>
 
-	<section class="card">
+	<section class="card" id="log" hidden>
+		<p class="log-title">What has happened</p>
 		<ul class="progress" id="progress" aria-live="polite"></ul>
-	</section>
-
-	<section class="card" id="again" hidden>
-		<p class="muted">Need to change what is installed?</p>
-		<div class="buttons"><button id="set-up-again">Set up again</button></div>
 	</section>
 </main>
 <script>
 	let answeredId = null;
 	let stopped = false;
+	let failed = false;
+	let finished = false;
+	let showingReady = false;
+	let waiting = false;
+	let activityText = null;
+	let activitySince = Date.now();
 
 	function show(id, isShown) {
 		document.getElementById(id).hidden = !isShown;
@@ -94,23 +143,67 @@
 		});
 	}
 
+	function duration(seconds) {
+		const minutes = Math.floor(seconds / 60);
+		const rest = seconds % 60;
+		if (minutes < 1) {
+			return seconds + ' seconds';
+		}
+		return minutes + (minutes === 1 ? ' minute' : ' minutes') + (rest > 0 ? ' ' + rest + ' seconds' : '');
+	}
+
+	function showElapsed() {
+		const elapsed = document.getElementById('elapsed');
+		if (stopped || failed || finished || showingReady || waiting) {
+			elapsed.textContent = '';
+			return;
+		}
+		const seconds = Math.floor((Date.now() - activitySince) / 1000);
+		elapsed.textContent = (seconds < 10) ? '' : 'Working for ' + duration(seconds) + '.';
+	}
+
 	function render(state) {
 		document.getElementById('heading').textContent = state.heading;
 		document.title = state.heading + ' - OfficeAssistant';
 
-		// Progress, newest last
+		// Set up again, any time the setup is running
+		document.getElementById('set-up-again').disabled = !state.canSetUpAgain;
+		failed = !!state.failed;
+		finished = !!state.finished;
+
+		// What is happening now, and how far along it is
+		const question = state.question;
+		waiting = !!question && question.id !== answeredId;
+		const activity = waiting ? 'Waiting for your answer.' : (state.activity || '');
+		if (activity !== activityText) {
+			activityText = activity;
+			activitySince = Date.now();
+		}
+		document.getElementById('activity').textContent = activity;
+		const track = document.getElementById('track');
+		const total = state.total || 0;
+		if (total > 0) {
+			const percent = Math.round((Math.min(state.done || 0, total) / total) * 100);
+			track.classList.remove('unknown');
+			track.setAttribute('aria-valuenow', String(percent));
+			document.getElementById('fill').style.width = percent + '%';
+		} else {
+			track.classList.add('unknown');
+			track.removeAttribute('aria-valuenow');
+			document.getElementById('fill').style.width = '';
+		}
+		track.classList.toggle('paused', waiting || failed || finished || !!state.ready);
+
+		// What has happened, newest last
 		const progress = document.getElementById('progress');
 		while (progress.children.length < state.lines.length) {
 			const item = document.createElement('li');
 			item.textContent = state.lines[progress.children.length];
 			progress.appendChild(item);
 		}
-
-		// Setting up again, while the checks run
-		show('again', state.canSetUpAgain);
+		show('log', state.lines.length > 0);
 
 		// A question, until answered
-		const question = state.question;
 		if (question && question.id !== answeredId) {
 			document.getElementById('question-text').textContent = question.kind === 'choose' ? question.title : question.text;
 			show('approve-buttons', question.kind === 'approve');
@@ -142,14 +235,29 @@
 			link.href = state.ready;
 			link.textContent = state.ready;
 			show('ready', true);
-			stopped = true;
-			setTimeout(() => { window.location.href = state.ready; }, 1500);
+			showingReady = true;
+		} else if (showingReady) {
+			showingReady = false;
+			show('ready', false);
 		}
+		if (state.open && state.ready) {
+			stopped = true;
+			window.location.href = state.ready;
+		}
+		showElapsed();
 	}
 
-	document.getElementById('set-up-again').addEventListener('click', async () => {
-		show('again', false);
+	document.getElementById('set-up-again').addEventListener('click', async (event) => {
+		const button = event.currentTarget;
+		if (button.disabled) {
+			return;
+		}
+		button.disabled = true;
 		await fetch('again', { method: 'POST' });
+	});
+
+	document.getElementById('get-help').addEventListener('click', (event) => {
+		event.preventDefault();
 	});
 
 	document.getElementById('copy').addEventListener('click', async () => {
@@ -179,6 +287,7 @@
 		}
 		setTimeout(poll, 700);
 	}
+	setInterval(showElapsed, 1000);
 	poll();
 </script>
 </body>

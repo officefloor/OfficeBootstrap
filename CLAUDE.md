@@ -56,6 +56,7 @@ Often non technical. So:
 
 * Every step is plain and fixed.
 * Messages are plain words, saying what happened and what to do next.
+* Every wait shows a plain message and a progress bar that keeps moving, so the person never thinks it has hung. This is a key part of the page, not decoration.
 * Nothing costs money without the person approving it first.
 * The person agrees to terms themselves, and gives administrator rights in the system's own box, never to this program.
 
@@ -92,6 +93,8 @@ The rules of OfficeCloud apply here too: see `~/OfficeCloud/CLAUDE.md`. In parti
 Follows the configuration: Docker, installed and started if needed, then xpra, installed if needed, then the Docker network, then the OfficeAssistant container from its pinned image with both folders mounted, then the xpra client showing a short testing window, then OfficeAssistant's page in the person's browser.
 The AI container joins as another entry in `containers` when the first `OfficeAI_` image is published.
 Remembers tool choices in `~/.officeassistant/`.
+Shows plain messages and a progress bar that keeps moving, and offers Set up again from the moment the page opens until OfficeAssistant opens.
+The page is shown for at least 3 seconds, so a quick setup still leaves time to see it and to press Set up again.
 On failure, shows a message for the person's AI.
 Proven natively on Linux with the local image, and with a stand in for xpra.
 Builds natively on Linux, Windows and Mac in GitHub Actions, and releases on a tag.

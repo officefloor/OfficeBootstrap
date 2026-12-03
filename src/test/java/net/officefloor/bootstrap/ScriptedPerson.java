@@ -1,5 +1,6 @@
 package net.officefloor.bootstrap;
 
+import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -27,9 +28,24 @@ public class ScriptedPerson implements Person {
 	final List<String> heard = new ArrayList<>();
 
 	/**
+	 * Progress reported, in order.
+	 */
+	final List<String> progressReports = new ArrayList<>();
+
+	/**
 	 * Requests to set up again, in order. Each is taken by the program.
 	 */
 	int setUpAgainRequests = 0;
+
+	/**
+	 * Requests to set up again, made as soon as the person is told it is ready.
+	 */
+	int setUpAgainWhenReady = 0;
+
+	/**
+	 * Whether OfficeAssistant was opened.
+	 */
+	boolean opened = false;
 
 	/**
 	 * Whether the person may ask to set up again.
@@ -40,6 +56,11 @@ public class ScriptedPerson implements Person {
 	 * Whether the person is in their browser.
 	 */
 	boolean inBrowser = false;
+
+	/**
+	 * How long the setup page has been shown.
+	 */
+	Duration pageShownFor = Duration.ZERO;
 
 	/**
 	 * Address given once ready, or <code>null</code>.
@@ -82,14 +103,37 @@ public class ScriptedPerson implements Person {
 	}
 
 	@Override
+	public void progress(String activity, int done, int total) {
+		this.progressReports.add(done + "/" + total + " " + activity);
+	}
+
+	@Override
 	public void ready(String url) {
-		this.canSetUpAgain = false;
 		this.ready = url;
+		if (this.setUpAgainWhenReady > 0) {
+			this.setUpAgainWhenReady--;
+			this.setUpAgainRequests++;
+		}
+	}
+
+	@Override
+	public void open() {
+		this.opened = true;
+	}
+
+	@Override
+	public void finish() {
+		this.canSetUpAgain = false;
 	}
 
 	@Override
 	public boolean isInBrowser() {
 		return this.inBrowser;
+	}
+
+	@Override
+	public Duration shownFor() {
+		return this.pageShownFor;
 	}
 
 	@Override
