@@ -135,6 +135,18 @@ public class ConfigurationTest {
 		assertFalse(gemini.runArguments().stream().anyMatch((argument) -> argument.startsWith("OFFICEAI_SIGN_IN=")));
 	}
 
+	@Test
+	public void endToEndConfigurationIsValid() throws Exception {
+		Configuration configuration = read(Path.of("e2e/configuration.template.json"));
+
+		assertEquals("officeassistant-e2e", configuration.containers().get(0).name());
+		assertEquals("officeassistant-ai-e2e", configuration.containers().get(1).name());
+		assertEquals("mock", configuration.containers().get(1).id());
+		assertEquals("ai", configuration.containers().get(1).choice());
+		assertNull(configuration.display());
+		assertNull(configuration.aiDisplay());
+	}
+
 	private static String tool(String install, String start) {
 		return """
 				{ "id": "t", "name": "T", "programs": ["t"], "detect": ["-v"],

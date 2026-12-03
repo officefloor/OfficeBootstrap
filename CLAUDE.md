@@ -17,6 +17,7 @@ Public repository: https://github.com/officefloor/OfficeBootstrap. Licence: Apac
 
 * OfficeAssistant, `~/OfficeAssistant`, builds the container image with the web interface and browser, containing OfficeBuild's MCP server and command line tools.
 * Each AI provider, `~/OfficeAI_Claude`, `~/OfficeAI_Gemini`, `~/OfficeAI_Antigravity` and `~/OfficeAI_Copilot`, builds an image that implements the agent interface.
+* `~/OfficeAI_Mock` builds a deterministic test AI, used by the end to end tests here.
 * OfficeBootstrap starts both, from the image versions its configuration names.
 * OfficeBootstrap depends on OfficeAssistant's documented way of starting its image. OfficeAssistant never depends on OfficeBootstrap.
 * People see the name OfficeAssistant, never OfficeBootstrap.
@@ -83,6 +84,7 @@ The rules of OfficeCloud apply here too: see `~/OfficeCloud/CLAUDE.md`. In parti
 * Java 25 is the compile level, as the program is only ever built by GraalVM 25. This differs from OfficeFloor's Java 17 on purpose.
 * `mvn package` builds and tests on the JVM. `mvn -Pnative package` also builds the native program, `target/officebootstrap`.
 * `./try.sh` builds natively with the pinned GraalVM and runs the program, for trying it by hand on Linux. `./try.sh --jvm` runs on the JVM instead, skipping the tests so the setup page opens in seconds. `--local` follows `local/configuration.json`, which starts the image built by `~/OfficeAssistant/build-image.sh` without pulling, mounts `~/.m2/repository`, and offers Claude and Gemini from their locally built images. `--config <file>` follows any configuration. `--setup` shows every choice again, marking what is installed.
+* `./e2e/run.sh` starts OfficeAssistant and the mock AI with the native program, then sends prompts, files, OfficeBuild MCP calls and a question through OfficeAssistant. It uses its own network, containers, folders and ports. See `e2e/README.md`.
 * `local/configuration.json` must differ from `site/configuration.json` only in its `container`. `ConfigurationTest` checks this.
 * How OfficeAssistant's container is started, in the configuration's `containers`, must match OfficeAssistant's `README.md` and `run-image.sh`: both folders, ports 7878 and 14500 on `127.0.0.1` only, and the `:local` image for local development.
 * Trying the program for real changes the person's settings. Give it another home with `-Duser.home=<folder>`, and stand ins on the `PATH`, so a real setup is left alone.
@@ -94,6 +96,7 @@ The rules of OfficeCloud apply here too: see `~/OfficeCloud/CLAUDE.md`. In parti
 
 Follows the configuration: Docker, installed and started if needed, then xpra, installed if needed, then the Docker network, then the OfficeAssistant container from its pinned image with both folders mounted, then the xpra client showing a short testing window, then OfficeAssistant's page in the person's browser.
 The local configuration starts `OfficeAI_Claude` and `OfficeAI_Gemini`, each with its own home folder and the shared xpra display. The first start asks the person which to use, then remembers it, so a normal start does not ask again. Pressing Set up again asks all the choices again, with the current AI marked. The published configuration adds them when the images are published.
+The end to end test in `e2e` starts OfficeAssistant and `OfficeAI_Mock` with the native program, and confirms prompts, files, OfficeBuild MCP and questions. Linux runs it in CI; the native jobs cover the operating system specific parts.
 Remembers tool and AI choices in `~/.officeassistant/`.
 Shows plain messages and a progress bar that keeps moving, and offers Set up again from the moment the page opens until OfficeAssistant opens.
 The page is shown for at least 3 seconds, so a quick setup still leaves time to see it and to press Set up again.

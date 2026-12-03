@@ -1,0 +1,86 @@
+{
+	"version": 2,
+	"minimumBootstrap": "0.2.0",
+	"user": "__USER__",
+	"dev": "__DEV__",
+	"network": "officeassistant-e2e",
+	"tools": [
+		{
+			"id": "engine",
+			"title": "A container engine",
+			"options": [
+				{
+					"id": "docker",
+					"name": "Docker",
+					"description": "Runs the containers.",
+					"free": true,
+					"programs": [
+						"docker"
+					],
+					"installed": [
+						"--version"
+					],
+					"detect": [
+						"version"
+					],
+					"provides": {
+						"engine": "{program}",
+						"engineRunArguments": []
+					}
+				}
+			]
+		}
+	],
+	"containers": [
+		{
+			"id": "officeassistant",
+			"title": "OfficeAssistant",
+			"name": "officeassistant-e2e",
+			"image": "__ASSISTANT_IMAGE__",
+			"pull": false,
+			"required": true,
+			"runArguments": [
+				"--restart",
+				"unless-stopped",
+				"--publish",
+				"127.0.0.1:17878:7878",
+				"--env",
+				"OFFICEASSISTANT_AI_URL=http://officeassistant-ai-e2e:8080",
+				"--volume",
+				"__USER__:/home/assistant",
+				"--volume",
+				"__DEV__:/work"
+			],
+			"ready": "http://localhost:17878/api/status",
+			"timeoutSeconds": 120
+		},
+		{
+			"id": "mock",
+			"title": "Mock AI",
+			"description": "Deterministic AI for the end to end tests.",
+			"choice": "ai",
+			"name": "officeassistant-ai-e2e",
+			"image": "__MOCK_IMAGE__",
+			"pull": false,
+			"required": true,
+			"runArguments": [
+				"--restart",
+				"unless-stopped",
+				"--publish",
+				"127.0.0.1:14502:8090",
+				"--env",
+				"OFFICEBUILD_MCP_URL=http://officeassistant-e2e:7879/mcp",
+				"--env",
+				"OFFICEASSISTANT_WORK=/work",
+				"--env",
+				"OFFICEASSISTANT_AI_NAME=Mock AI",
+				"--volume",
+				"__DEV__:/work"
+			],
+			"timeoutSeconds": 60
+		}
+	],
+	"handover": {
+		"open": "http://localhost:17878"
+	}
+}

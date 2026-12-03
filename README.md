@@ -57,6 +57,17 @@ To follow a configuration from a file, give `--config <file>`.
 `./try.sh --local` follows `local/configuration.json`, which starts the OfficeAssistant image you built with `~/OfficeAssistant/build-image.sh` without pulling, mounts your `~/.m2/repository`, and offers Claude and Gemini from the images built by `~/OfficeAI_Claude/build-image.sh` and `~/OfficeAI_Gemini/build-image.sh`.
 So nothing needs publishing: `./try.sh --local`, or `./try.sh --jvm --local`.
 
+The end to end test starts OfficeAssistant and the deterministic mock AI through the native program:
+
+```bash
+mvn -Pnative package
+./e2e/run.sh
+```
+
+It checks prompts, files, OfficeBuild MCP calls and questions, using its own network, containers, folders and ports.
+It runs in the Linux pipeline. The native build and tests on Windows and Mac cover the operating system specific parts.
+See [e2e/README.md](e2e/README.md).
+
 ## Releasing
 
 Push a tag, such as `v0.2.0`.

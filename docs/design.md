@@ -232,6 +232,17 @@ Everything builds and runs locally with nothing published.
 The local images are built by `~/OfficeAssistant/build-image.sh`, `~/OfficeAI_Claude/build-image.sh` and `~/OfficeAI_Gemini/build-image.sh`.
 On this computer's own Linux, the xpra client shows the testing window, and `http://localhost:7878` reaches the page in the host browser.
 
+## End to end tests
+
+`e2e/run.sh` starts OfficeAssistant and `OfficeAI_Mock` through the native program.
+It uses its own Docker network, container names, folders and ports, so it does not touch a running OfficeAssistant.
+The test sends prompts through OfficeAssistant and confirms the mock's replies, a written application file, an OfficeBuild MCP call and a question.
+The mock has no AI provider. Its control port records the turns and is published only on `127.0.0.1`.
+
+OfficeAssistant and the mock run as Linux containers in every environment, so one Linux pipeline runs the end to end test.
+The native build and tests run on Linux, Windows and Mac, covering the operating system specific parts of OfficeBootstrap.
+The end to end job is in `.github/workflows/build.yml`, after the native jobs.
+
 ## Releases
 
 Every push and pull request builds, tests and tries the program on each system.
