@@ -123,6 +123,9 @@ jobs:
           name: officebootstrap-linux-x64
           path: target
 
+      - name: Make the program runnable
+        run: chmod +x target/officebootstrap
+
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
