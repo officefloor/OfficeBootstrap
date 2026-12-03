@@ -69,7 +69,7 @@ def main() -> None:
         build_turn = next(turn for turn in record["turns"] if turn["text"] == "build a page")
         assert_true(len(build_turn["mcp"]) == 1)
         assert_equal("build", build_turn["mcp"][0]["name"])
-        assert_true("content" in build_turn["mcp"][0] or "error" in build_turn["mcp"][0])
+        assert_true("content" in build_turn["mcp"][0], build_turn["mcp"][0])
 
         post_json(f"{assistant}/api/ai/messages", {"session": session, "text": "ask me"})
         answer, question = wait_for_question(assistant, session, last)
