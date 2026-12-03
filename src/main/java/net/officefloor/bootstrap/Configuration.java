@@ -2,6 +2,7 @@ package net.officefloor.bootstrap;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -154,9 +155,13 @@ public record Configuration(int version, String minimumBootstrap, String user, S
 	 * @param runArguments   Arguments to run it with, before the image.
 	 * @param ready          Address answering once it is ready, or empty.
 	 * @param timeoutSeconds Longest to wait until ready.
+	 * @param choice         Group the person chooses one from, such as
+	 *                       <code>ai</code>, or empty to always start it.
+	 * @param description    Plain words on it, shown when the person chooses.
 	 */
 	public record Container(String id, String title, String name, String image, boolean pull, boolean required,
-			boolean enabled, List<String> runArguments, String ready, int timeoutSeconds) {
+			boolean enabled, List<String> runArguments, String ready, int timeoutSeconds, String choice,
+			String description) {
 	}
 
 	/**
@@ -261,8 +266,10 @@ public record Configuration(int version, String minimumBootstrap, String user, S
 			containers.add(new Container(container.string("id"), container.string("title"), container.string("name"),
 					container.string("image"), container.bool("pull"), container.optionalBoolean("required", true),
 					container.optionalBoolean("enabled", true), container.strings("runArguments"),
-					container.optionalString("ready"), container.optionalInteger("timeoutSeconds", 120)));
+					container.optionalString("ready"), container.optionalInteger("timeoutSeconds", 120),
+					container.optionalString("choice"), container.optionalString("description")));
 		}
+		checkContainers(containers);
 		if (containers.stream().noneMatch(Container::enabled)) {
 			throw new ConfigurationException("Configuration starts no containers");
 		}
@@ -271,6 +278,20 @@ public record Configuration(int version, String minimumBootstrap, String user, S
 				node.optionalStrings("folders"), node.optionalString("network"), tools, containers,
 				display(node.optionalObject("display")), display(node.optionalObject("aiDisplay")),
 				new Handover(handover.string("open")));
+	}
+
+	/**
+	 * Checks the containers can be told apart.
+	 *
+	 * @param containers Containers.
+	 */
+	private static void checkContainers(List<Container> containers) {
+		Set<String> ids = new HashSet<>();
+		for (Container container : containers) {
+			if (!ids.add(container.id())) {
+				throw new ConfigurationException("Containers have the same id '" + container.id() + "'");
+			}
+		}
 	}
 
 	/**

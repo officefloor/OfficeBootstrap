@@ -246,6 +246,64 @@ public class OfficeBootstrapTest {
 	}
 
 	@Test
+	public void choosesTheAiAndStartsOnlyThatOne() {
+		this.person.choices.add(1); // Gemini, from the local configuration
+
+		assertEquals(OfficeBootstrap.SUCCESS, this.run("--config", ConfigurationTest.LOCAL.toString()));
+
+		assertHeard("CHOOSE: Which AI would you like to use?");
+		assertHeard("OPTION: Claude. Your AI, from Anthropic. Sign in with a Claude account or an Anthropic API key.");
+		assertHeard("OPTION: Gemini. Your AI, from Google. Free to try with a Google AI Studio API key.");
+		List<String> runs = this.computer.commands.stream().map(Command::describe)
+				.filter((command) -> command.startsWith("docker run ")).toList();
+		assertEquals(2, runs.size(), runs.toString());
+		assertTrue(runs.get(0).contains(" --name officeassistant "), runs.get(0));
+		assertTrue(runs.get(1).contains("ghcr.io/officefloor/officeai-gemini:local"), runs.get(1));
+		assertFalse(runs.get(1).contains("officeai-claude"), runs.get(1));
+		assertEquals("gemini", UserSettings.load(this.home).getChoice("ai"));
+	}
+
+	@Test
+	public void remembersTheChosenAiOnTheNextStart() {
+		this.person.choices.add(1); // Gemini first time
+		assertEquals(OfficeBootstrap.SUCCESS, this.run("--config", ConfigurationTest.LOCAL.toString()));
+
+		this.person.heard.clear();
+		this.computer.commands.clear();
+		assertEquals(OfficeBootstrap.SUCCESS, this.run("--config", ConfigurationTest.LOCAL.toString()));
+
+		assertFalse(this.person.heard().contains("CHOOSE: Which AI would you like to use?"),
+				"Should not ask again without setting up again");
+		List<String> runs = this.computer.commands.stream().map(Command::describe)
+				.filter((command) -> command.startsWith("docker run ")).toList();
+		assertEquals(2, runs.size(), runs.toString());
+		assertTrue(runs.get(1).contains("ghcr.io/officefloor/officeai-gemini:local"), runs.get(1));
+	}
+
+	@Test
+	public void theChosenAiMustBeAvailable() {
+		this.person.choices.add(1); // Gemini, whose image is not built
+		this.computer.answer("docker image inspect --format {{.Id}} ghcr.io/officefloor/officeai-gemini:local",
+				() -> new Result(1, "", "No such image"));
+
+		assertEquals(OfficeBootstrap.FAILED, this.run("--config", ConfigurationTest.LOCAL.toString()));
+		assertHeard("Something went wrong while trying to start Gemini.");
+	}
+
+	@Test
+	public void keepsTheChosenAiWhenSettingUpAgain() {
+		this.person.choices.add(1); // Gemini first time
+		assertEquals(OfficeBootstrap.SUCCESS, this.run("--config", ConfigurationTest.LOCAL.toString()));
+
+		this.person.choices.add(1); // Gemini again
+		this.person.choices.add(0); // Docker, shown again when setting up again
+		assertEquals(OfficeBootstrap.SUCCESS, this.run("--setup", "--config", ConfigurationTest.LOCAL.toString()));
+
+		assertHeard("OPTION: Gemini. Your AI, from Google. Free to try with a Google AI Studio API key."
+				+ " Currently selected.");
+	}
+
+	@Test
 	public void startsDockerWhenInstalledButNotRunning() {
 		AtomicBoolean isRunning = new AtomicBoolean(false);
 		this.computer.answer("docker version", () -> isRunning.get() ? Result.success("") : Result.NOT_RUN);

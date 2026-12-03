@@ -16,7 +16,7 @@ Public repository: https://github.com/officefloor/OfficeBootstrap. Licence: Apac
 ## Where this fits
 
 * OfficeAssistant, `~/OfficeAssistant`, builds the container image with the web interface and browser, containing OfficeBuild's MCP server and command line tools.
-* Each AI provider, `~/OfficeAI_Claude`, `~/OfficeAI_Antigravity` and `~/OfficeAI_Copilot`, builds an image that implements the agent interface.
+* Each AI provider, `~/OfficeAI_Claude`, `~/OfficeAI_Gemini`, `~/OfficeAI_Antigravity` and `~/OfficeAI_Copilot`, builds an image that implements the agent interface.
 * OfficeBootstrap starts both, from the image versions its configuration names.
 * OfficeBootstrap depends on OfficeAssistant's documented way of starting its image. OfficeAssistant never depends on OfficeBootstrap.
 * People see the name OfficeAssistant, never OfficeBootstrap.
@@ -33,7 +33,7 @@ Publishing it needs no release of the program.
 | `folders` | Further folders to create, such as the AI's home, `{home}/.officefloor/ai/<provider>/home` |
 | `network` | The Docker network joining the containers, so they reach each other by name |
 | `tools` | Groups where one tool is needed, such as the container engine and xpra. Each option says how to detect, install and start it, for each system and architecture |
-| `containers` | The images to run, in order. Each names its pinned image, ports, volumes, and the address answering when ready. `required` false lets an image not yet published be skipped |
+| `containers` | The images to run, in order. Each names its pinned image, ports, volumes, and the address answering when ready. `required` false lets an image not yet published be skipped. A `choice` group makes the person choose one, such as the AI, and only the chosen one starts |
 | `display` | The xpra command showing OfficeAssistant's testing window, and the address and xpra command that answer once its xpra server is ready |
 | `aiDisplay` | The same for the AI's own browser, naming the container it belongs to. It is skipped when that container is not running |
 | `handover` | The address opened in the person's browser |
@@ -82,7 +82,7 @@ The rules of OfficeCloud apply here too: see `~/OfficeCloud/CLAUDE.md`. In parti
 * GraalVM Community Edition 25, pinned in `.sdkmanrc`. Run `sdk env` first.
 * Java 25 is the compile level, as the program is only ever built by GraalVM 25. This differs from OfficeFloor's Java 17 on purpose.
 * `mvn package` builds and tests on the JVM. `mvn -Pnative package` also builds the native program, `target/officebootstrap`.
-* `./try.sh` builds natively with the pinned GraalVM and runs the program, for trying it by hand on Linux. `./try.sh --jvm` runs on the JVM instead, skipping the tests so the setup page opens in seconds. `--local` follows `local/configuration.json`, which starts the image built by `~/OfficeAssistant/build-image.sh` without pulling, and mounts `~/.m2/repository`. `--config <file>` follows any configuration. `--setup` shows every choice again, marking what is installed.
+* `./try.sh` builds natively with the pinned GraalVM and runs the program, for trying it by hand on Linux. `./try.sh --jvm` runs on the JVM instead, skipping the tests so the setup page opens in seconds. `--local` follows `local/configuration.json`, which starts the image built by `~/OfficeAssistant/build-image.sh` without pulling, mounts `~/.m2/repository`, and offers Claude and Gemini from their locally built images. `--config <file>` follows any configuration. `--setup` shows every choice again, marking what is installed.
 * `local/configuration.json` must differ from `site/configuration.json` only in its `container`. `ConfigurationTest` checks this.
 * How OfficeAssistant's container is started, in the configuration's `containers`, must match OfficeAssistant's `README.md` and `run-image.sh`: both folders, ports 7878 and 14500 on `127.0.0.1` only, and the `:local` image for local development.
 * Trying the program for real changes the person's settings. Give it another home with `-Duser.home=<folder>`, and stand ins on the `PATH`, so a real setup is left alone.
@@ -93,8 +93,8 @@ The rules of OfficeCloud apply here too: see `~/OfficeCloud/CLAUDE.md`. In parti
 ## Status
 
 Follows the configuration: Docker, installed and started if needed, then xpra, installed if needed, then the Docker network, then the OfficeAssistant container from its pinned image with both folders mounted, then the xpra client showing a short testing window, then OfficeAssistant's page in the person's browser.
-The local configuration starts `OfficeAI_Claude`, with its own home folder and xpra display. The published configuration adds it when the image is published.
-Remembers tool choices in `~/.officeassistant/`.
+The local configuration starts `OfficeAI_Claude` and `OfficeAI_Gemini`, each with its own home folder and the shared xpra display. The first start asks the person which to use, then remembers it, so a normal start does not ask again. Pressing Set up again asks all the choices again, with the current AI marked. The published configuration adds them when the images are published.
+Remembers tool and AI choices in `~/.officeassistant/`.
 Shows plain messages and a progress bar that keeps moving, and offers Set up again from the moment the page opens until OfficeAssistant opens.
 The page is shown for at least 3 seconds, so a quick setup still leaves time to see it and to press Set up again.
 On failure, shows a message for the person's AI.

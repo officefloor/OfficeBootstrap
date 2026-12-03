@@ -48,6 +48,7 @@ public class ConfigurationTest {
 		Configuration.Container officeAssistant = configuration.containers().get(0);
 		assertTrue(officeAssistant.enabled());
 		assertTrue(officeAssistant.required());
+		assertTrue(officeAssistant.choice().isBlank(), "OfficeAssistant is always started");
 		assertEquals("ghcr.io/officefloor/officeassistant:0.1.0", officeAssistant.image());
 		assertTrue(officeAssistant.pull(), "People get the image the configuration names");
 		assertTrue(officeAssistant.runArguments().contains("127.0.0.1:7878:7878"),
@@ -82,9 +83,10 @@ public class ConfigurationTest {
 		assertEquals(published.handover(), local.handover());
 		assertTrue(published.folders().isEmpty(), "The published setup has no further folders yet");
 
-		// The AI joins locally, before its image is published
-		assertEquals(List.of("{home}/.officefloor/ai/claude/home"), local.folders());
-		assertEquals(published.containers().size() + 1, local.containers().size());
+		// The AIs join locally, before their images are published
+		assertEquals(List.of("{home}/.officefloor/ai/claude/home", "{home}/.officefloor/ai/gemini/home"),
+				local.folders());
+		assertEquals(published.containers().size() + 2, local.containers().size());
 		assertNull(published.aiDisplay());
 		assertNotNull(local.aiDisplay());
 		assertEquals("officeassistant-ai", local.aiDisplay().container());
@@ -100,17 +102,37 @@ public class ConfigurationTest {
 		assertEquals(publishedContainer.name(), localContainer.name());
 		assertEquals(publishedContainer.ready(), localContainer.ready());
 
-		// The AI is optional until its image is published, and keeps its own home
-		Configuration.Container ai = local.containers().get(1);
-		assertEquals("officeassistant-ai", ai.name());
-		assertEquals("ghcr.io/officefloor/officeai-claude:local", ai.image());
-		assertFalse(ai.pull());
-		assertFalse(ai.required());
-		assertTrue(ai.runArguments().contains("127.0.0.1:14501:14500"));
-		assertTrue(ai.runArguments().contains("OFFICEAI_SIGN_IN=account"), "Development signs in with the Claude account");
-		assertTrue(ai.runArguments().contains("{home}/.officefloor/ai/claude/home:/home/assistant"));
-		assertTrue(ai.runArguments().contains("{dev}:/work"));
-		assertTrue(ai.runArguments().contains("OFFICEBUILD_MCP_URL=http://officeassistant:7879/mcp"));
+		// The AIs are optional until their images are published, keep their own
+		// home, and the person chooses between them
+		Configuration.Container claude = local.containers().get(1);
+		assertEquals("claude", claude.id());
+		assertEquals("ai", claude.choice());
+		assertEquals("Claude", claude.title());
+		assertEquals("officeassistant-ai", claude.name());
+		assertEquals("ghcr.io/officefloor/officeai-claude:local", claude.image());
+		assertFalse(claude.pull());
+		assertFalse(claude.required());
+		assertTrue(claude.runArguments().contains("127.0.0.1:14501:14500"));
+		assertTrue(claude.runArguments().contains("OFFICEAI_SIGN_IN=account"), "Development signs in with the Claude account");
+		assertTrue(claude.runArguments().contains("{home}/.officefloor/ai/claude/home:/home/assistant"));
+		assertTrue(claude.runArguments().contains("{dev}:/work"));
+		assertTrue(claude.runArguments().contains("OFFICEBUILD_MCP_URL=http://officeassistant:7879/mcp"));
+
+		Configuration.Container gemini = local.containers().get(2);
+		assertEquals("gemini", gemini.id());
+		assertEquals("ai", gemini.choice());
+		assertEquals("Gemini", gemini.title());
+		assertTrue(gemini.description().contains("Free to try"), gemini.description());
+		assertEquals("officeassistant-ai", gemini.name());
+		assertEquals("ghcr.io/officefloor/officeai-gemini:local", gemini.image());
+		assertFalse(gemini.pull());
+		assertFalse(gemini.required());
+		assertTrue(gemini.runArguments().contains("127.0.0.1:14501:14500"));
+		assertTrue(gemini.runArguments().contains("OFFICEASSISTANT_AI_NAME=Gemini"));
+		assertTrue(gemini.runArguments().contains("{home}/.officefloor/ai/gemini/home:/home/assistant"));
+		assertTrue(gemini.runArguments().contains("{dev}:/work"));
+		assertTrue(gemini.runArguments().contains("OFFICEBUILD_MCP_URL=http://officeassistant:7879/mcp"));
+		assertFalse(gemini.runArguments().stream().anyMatch((argument) -> argument.startsWith("OFFICEAI_SIGN_IN=")));
 	}
 
 	private static String tool(String install, String start) {

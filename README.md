@@ -5,7 +5,7 @@ The program you download to start [OfficeAssistant](https://github.com/officeflo
 Download it for your computer, and run it. That is all.
 
 It installs Docker if Docker is missing, starts Docker if it is not running, and installs xpra on Mac and Windows.
-Then it starts OfficeAssistant and your AI, each in a container of its own, and shows OfficeAssistant's browser window on your screen.
+The first time, it asks which AI you would like to use, then remembers your choice. It starts OfficeAssistant and that AI, each in a container of its own, and shows OfficeAssistant's browser window on your screen.
 It asks you before installing anything.
 
 You will see it called OfficeAssistant. OfficeBootstrap is only the name of this repository.
@@ -54,7 +54,7 @@ Add `--console` to use the terminal instead.
 Add `--setup` to set up again: every choice is shown, marking what is already installed, and whatever you choose that is missing is installed.
 For example, `./try.sh --local --setup`.
 To follow a configuration from a file, give `--config <file>`.
-`./try.sh --local` follows `local/configuration.json`, which starts the OfficeAssistant image you built with `~/OfficeAssistant/build-image.sh` without pulling, and mounts your `~/.m2/repository`.
+`./try.sh --local` follows `local/configuration.json`, which starts the OfficeAssistant image you built with `~/OfficeAssistant/build-image.sh` without pulling, mounts your `~/.m2/repository`, and offers Claude and Gemini from the images built by `~/OfficeAI_Claude/build-image.sh` and `~/OfficeAI_Gemini/build-image.sh`.
 So nothing needs publishing: `./try.sh --local`, or `./try.sh --jvm --local`.
 
 ## Releasing

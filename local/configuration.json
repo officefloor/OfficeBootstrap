@@ -4,7 +4,8 @@
 	"user": "{home}/.officefloor/user",
 	"dev": "{home}/.officefloor/dev",
 	"folders": [
-		"{home}/.officefloor/ai/claude/home"
+		"{home}/.officefloor/ai/claude/home",
+		"{home}/.officefloor/ai/gemini/home"
 	],
 	"network": "officeassistant",
 	"tools": [
@@ -339,8 +340,10 @@
 			"timeoutSeconds": 120
 		},
 		{
-			"id": "ai",
-			"title": "Claude, your AI",
+			"id": "claude",
+			"title": "Claude",
+			"description": "Your AI, from Anthropic. Sign in with a Claude account or an Anthropic API key.",
+			"choice": "ai",
 			"name": "officeassistant-ai",
 			"image": "ghcr.io/officefloor/officeai-claude:local",
 			"pull": false,
@@ -360,6 +363,34 @@
 				"OFFICEAI_SIGN_IN=account",
 				"--volume",
 				"{home}/.officefloor/ai/claude/home:/home/assistant",
+				"--volume",
+				"{dev}:/work",
+				"{engineRunArguments...}"
+			],
+			"timeoutSeconds": 60
+		},
+		{
+			"id": "gemini",
+			"title": "Gemini",
+			"description": "Your AI, from Google. Free to try with a Google AI Studio API key.",
+			"choice": "ai",
+			"name": "officeassistant-ai",
+			"image": "ghcr.io/officefloor/officeai-gemini:local",
+			"pull": false,
+			"required": false,
+			"runArguments": [
+				"--restart",
+				"unless-stopped",
+				"--publish",
+				"127.0.0.1:14501:14500",
+				"--env",
+				"OFFICEBUILD_MCP_URL=http://officeassistant:7879/mcp",
+				"--env",
+				"OFFICEASSISTANT_WORK=/work",
+				"--env",
+				"OFFICEASSISTANT_AI_NAME=Gemini",
+				"--volume",
+				"{home}/.officefloor/ai/gemini/home:/home/assistant",
 				"--volume",
 				"{dev}:/work",
 				"{engineRunArguments...}"

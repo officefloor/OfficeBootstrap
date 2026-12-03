@@ -117,6 +117,35 @@ public class UserSettings {
 	}
 
 	/**
+	 * Obtains the container chosen for a group.
+	 *
+	 * @param group Identifier of the group, such as <code>ai</code>.
+	 * @return Identifier of the container, or <code>null</code> if not yet
+	 *         chosen.
+	 */
+	public String getChoice(String group) {
+		Object choices = this.values.get("choices");
+		Object choice = (choices instanceof Map<?, ?> map) ? map.get(group) : null;
+		return (choice instanceof String text) ? text : null;
+	}
+
+	/**
+	 * Keeps the container chosen for a group.
+	 *
+	 * @param group Identifier of the group, such as <code>ai</code>.
+	 * @param choice Identifier of the container.
+	 */
+	public void setChoice(String group, String choice) {
+		Map<String, Object> choices = new LinkedHashMap<>();
+		if (this.values.get("choices") instanceof Map<?, ?> map) {
+			map.forEach((key, value) -> choices.put(String.valueOf(key), value));
+		}
+		choices.put(group, choice);
+		this.values.put("choices", choices);
+		this.save();
+	}
+
+	/**
 	 * Determines whether the person said no to an optional tool.
 	 *
 	 * @param group Identifier of the group of tools.

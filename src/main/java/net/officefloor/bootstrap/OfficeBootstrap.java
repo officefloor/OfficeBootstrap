@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -370,6 +371,99 @@ public class OfficeBootstrap {
 	}
 
 	/**
+	 * Asks the person which container to start from each group, such as which AI.
+	 *
+	 * @param configuration Configuration.
+	 * @param settings      {@link UserSettings}.
+	 * @param placeholders  {@link Placeholders}.
+	 * @return Identifier chosen for each group.
+	 * @throws StepFailure If the configuration can not be read.
+	 * @throws SetUpAgain  If the person asked to set up again.
+	 */
+	private Map<String, String> chooseContainers(Configuration configuration, UserSettings settings,
+			Placeholders placeholders) throws StepFailure, SetUpAgain {
+		Map<String, List<Configuration.Container>> groups = new LinkedHashMap<>();
+		for (Configuration.Container container : configuration.containers()) {
+			if (container.enabled() && !container.choice().isBlank()) {
+				groups.computeIfAbsent(container.choice(), (key) -> new ArrayList<>()).add(container);
+			}
+		}
+		Map<String, String> chosen = new LinkedHashMap<>();
+		for (Map.Entry<String, List<Configuration.Container>> group : groups.entrySet()) {
+			List<Configuration.Container> options = group.getValue();
+			String previous = settings.getChoice(group.getKey());
+			int previousIndex = indexOf(options, previous);
+			boolean chooseAgain = this.isSetUpAgain || (previousIndex < 0);
+			Configuration.Container selection;
+			if (chooseAgain && (options.size() > 1)) {
+				List<String> labels = new ArrayList<>();
+				for (Configuration.Container option : options) {
+					String label = this.label(option, placeholders);
+					if (option.id().equals(previous)) {
+						label += " Currently selected.";
+					}
+					labels.add(label);
+				}
+				int index = this.person.choose(choiceTitle(group.getKey()), labels);
+				if (index < 0) {
+					this.checkSetUpAgain();
+					index = previousIndex;
+					if (index < 0) {
+						index = 0;
+					}
+				}
+				selection = options.get(index);
+			} else {
+				selection = options.get((previousIndex >= 0) ? previousIndex : 0);
+			}
+			settings.setChoice(group.getKey(), selection.id());
+			chosen.put(group.getKey(), selection.id());
+		}
+		return chosen;
+	}
+
+	/**
+	 * Obtains the containers to start, being one from each choice group.
+	 *
+	 * @param configuration Configuration.
+	 * @param chosen        Container chosen for each group.
+	 * @return Containers to start, in the configured order.
+	 */
+	private static List<Configuration.Container> selectedContainers(Configuration configuration,
+			Map<String, String> chosen) {
+		List<Configuration.Container> selected = new ArrayList<>();
+		for (Configuration.Container container : configuration.containers()) {
+			if (!container.enabled()) {
+				continue;
+			}
+			if (container.choice().isBlank() || container.id().equals(chosen.get(container.choice()))) {
+				selected.add(container);
+			}
+		}
+		return selected;
+	}
+
+	private String label(Configuration.Container container, Placeholders placeholders) throws StepFailure {
+		String label = this.expand(placeholders, container.title());
+		String description = this.expand(placeholders, container.description());
+		return description.isBlank() ? label : label + ". " + description;
+	}
+
+	private static String choiceTitle(String group) {
+		return "ai".equals(group) ? "Which AI would you like to use?"
+				: "Which " + group + " would you like to use?";
+	}
+
+	private static int indexOf(List<Configuration.Container> options, String id) {
+		for (int i = 0; i < options.size(); i++) {
+			if (options.get(i).id().equals(id)) {
+				return i;
+			}
+		}
+		return -1;
+	}
+
+	/**
 	 * Tells the person what is happening now.
 	 *
 	 * @param activity What is happening, in plain words.
@@ -458,10 +552,15 @@ public class OfficeBootstrap {
 		placeholders.put("user", this.expand(placeholders, configuration.user()));
 		placeholders.put("dev", this.expand(placeholders, configuration.dev()));
 
+		// The person chooses which AI to use, now so a change of mind starts
+		// only the chosen one
+		Map<String, String> chosenContainers = this.chooseContainers(configuration, settings, placeholders);
+		List<Configuration.Container> containers = selectedContainers(configuration, chosenContainers);
+
 		// Count what is to be done, so the page shows how far along it is. The
 		// folders, the network, the window and the handover are always done.
-		this.partsTotal = 4 + configuration.tools().size() + (int) configuration.containers().stream()
-				.filter(Configuration.Container::enabled).count();
+		this.partsTotal = 4 + configuration.tools().size()
+				+ (int) containers.stream().filter(Configuration.Container::enabled).count();
 		this.partsDone = 0;
 
 		// The folders the person's settings and applications are kept in
@@ -503,7 +602,7 @@ public class OfficeBootstrap {
 		// Start the containers, OfficeAssistant first
 		this.person.heading("Starting OfficeAssistant");
 		Set<String> started = new HashSet<>();
-		for (Configuration.Container container : configuration.containers()) {
+		for (Configuration.Container container : containers) {
 			this.checkSetUpAgain();
 			if (this.startContainer(container, network, placeholders)) {
 				started.add(this.expand(placeholders, container.name()));
@@ -517,7 +616,9 @@ public class OfficeBootstrap {
 		// Show the windows, then hand over
 		this.progress("Showing OfficeAssistant on your screen");
 		boolean isDisplayShown = this.showDisplay(configuration.display(), started, placeholders, "OfficeAssistant");
-		this.showDisplay(configuration.aiDisplay(), started, placeholders, "Claude");
+		Configuration.Container ai = containers.stream().filter((container) -> !container.choice().isBlank())
+				.findFirst().orElse(null);
+		this.showDisplay(configuration.aiDisplay(), started, placeholders, (ai != null) ? ai.title() : "your AI");
 		this.partDone();
 		this.progress("Opening OfficeAssistant");
 		this.handOver(configuration, isDisplayShown, placeholders);
@@ -859,6 +960,7 @@ public class OfficeBootstrap {
 		}
 		String title = this.expand(placeholders, container.title());
 		String what = "Start " + title;
+		boolean required = container.required() || !container.choice().isBlank();
 		String engine = this.expand(placeholders, "{engine}");
 		ContainerRunner running = new ContainerRunner(engine, this.environment.commands(),
 				this.expand(placeholders, container.name()), this.expand(placeholders, container.image()),
@@ -871,7 +973,7 @@ public class OfficeBootstrap {
 			CommandRunner.Result pulled = running.pull();
 			if (!pulled.isSuccess()) {
 				if (running.getImageId().isEmpty()) {
-					if (!container.required()) {
+					if (!required) {
 						this.person.tell(title + " is not available yet, so carrying on without it.");
 						return false;
 					}
@@ -883,7 +985,7 @@ public class OfficeBootstrap {
 		}
 		Optional<String> imageId = running.getImageId();
 		if (imageId.isEmpty()) {
-			if (!container.required()) {
+			if (!required) {
 				this.person.tell(title + " is not available yet, so carrying on without it.");
 				return false;
 			}
