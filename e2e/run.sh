@@ -33,6 +33,8 @@ CONFIG="$TMP/configuration.json"
 SETTINGS="$HOME/.officeassistant"
 BACKUP="$TMP/officeassistant-settings"
 mkdir -p "$USER_FOLDER" "$DEV_FOLDER"
+# The containers run as their own user, which is not the user running this script
+chmod 0777 "$USER_FOLDER" "$DEV_FOLDER"
 if [[ -d "$SETTINGS" ]]; then
 	cp -a "$SETTINGS" "$BACKUP"
 fi
