@@ -334,6 +334,10 @@
 				"{dev}:/work",
 				"--volume",
 				"{home}/.m2/repository:/home/assistant/.m2/repository",
+				"--env",
+				"pnpm_config_registry=http://officeassistant-registry:4873/",
+				"--env",
+				"pnpm_config_minimum_release_age_exclude=[\"@officefloor/*\"]",
 				"{engineRunArguments...}"
 			],
 			"ready": "http://localhost:7878/api/status",

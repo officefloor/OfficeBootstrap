@@ -7,6 +7,11 @@
 #
 # Builds the images locally by default, from ~/OfficeAssistant and
 # ~/OfficeAI_Mock, or the folders in OFFICEASSISTANT_REPO and OFFICEAI_MOCK_REPO.
+# A local OfficeAssistant image uses what is built on this computer, as
+# local/configuration.json does: the Maven repository, ~/.m2/repository, and
+# the local registry of npm packages, which must be running, as OfficeCloud's
+# frontend/vite-plugin/install-local.sh starts it. So everything is proven
+# together before anything is published.
 # Set these to use other images, already in the local container cache, as CI
 # puts them with fetch-image.sh, or else pulled:
 #
@@ -32,6 +37,16 @@ if [[ ! -x "$OFFICEBOOTSTRAP" ]]; then
 	exit 1
 fi
 
+REGISTRY="officeassistant-registry"
+LOCAL=false
+if [[ "$ASSISTANT_IMAGE" == *:local ]]; then
+	LOCAL=true
+	if ! curl --fail --silent --output /dev/null http://127.0.0.1:4873/-/ping; then
+		echo "The local registry is not running. Start it with ~/OfficeCloud/frontend/vite-plugin/install-local.sh" >&2
+		exit 1
+	fi
+fi
+
 TMP="$(mktemp -d)"
 USER_FOLDER="$TMP/user"
 DEV_FOLDER="$TMP/dev"
@@ -54,6 +69,7 @@ cleanup() {
 		docker logs --tail 80 officeassistant-ai-e2e 2>&1 || true
 	fi
 	docker rm --force officeassistant-e2e officeassistant-ai-e2e > /dev/null 2>&1 || true
+	docker network disconnect officeassistant-e2e "$REGISTRY" > /dev/null 2>&1 || true
 	docker network rm officeassistant-e2e > /dev/null 2>&1 || true
 	rm -rf "$SETTINGS"
 	if [[ -d "$BACKUP" ]]; then
@@ -92,8 +108,32 @@ sed \
 	-e "s|__MOCK_IMAGE__|$MOCK_IMAGE|g" \
 	e2e/build/configuration.template.json > "$CONFIG"
 
+# Locally, what is built on this computer, as in local/configuration.json
+if [[ "$LOCAL" == true ]]; then
+	node -e '
+		const fs = require("fs");
+		const [file, repository, registry] = process.argv.slice(1);
+		const configuration = JSON.parse(fs.readFileSync(file, "utf8"));
+		const assistant = configuration.containers.find((container) => container.name === "officeassistant-e2e");
+		assistant.runArguments.push(
+			"--volume", repository + ":/home/assistant/.m2/repository",
+			"--env", "pnpm_config_registry=http://" + registry + ":4873/",
+			"--env", "pnpm_config_minimum_release_age_exclude=[\"@officefloor/*\"]");
+		fs.writeFileSync(file, JSON.stringify(configuration, null, "\t"));
+	' "$CONFIG" "$HOME/.m2/repository" "$REGISTRY"
+fi
+
 # Start OfficeAssistant and the mock through the native program
 "$OFFICEBOOTSTRAP" --config "$CONFIG" --console
+
+# The local registry joins this test's network, so OfficeAssistant reaches it by name
+if [[ "$LOCAL" == true ]]; then
+	docker network connect officeassistant-e2e "$REGISTRY"
+	docker exec officeassistant-e2e pnpm view @officefloor/officecloud-vite version > /dev/null || {
+		echo "OfficeAssistant can not find @officefloor/officecloud-vite in the local registry" >&2
+		exit 1
+	}
+fi
 
 # Wait for both to answer
 for _ in $(seq 1 60); do

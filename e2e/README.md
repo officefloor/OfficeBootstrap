@@ -73,6 +73,8 @@ It uses its own network, container names, folders and ports, so it does not touc
 
 It builds both images locally first, from `~/OfficeAssistant` and `~/OfficeAI_Mock`. Set `OFFICEASSISTANT_REPO` or `OFFICEAI_MOCK_REPO` to use other folders.
 
+With the local OfficeAssistant image, it uses what is built on this computer, as `local/configuration.json` does. It mounts `~/.m2/repository`, and OfficeAssistant takes npm packages from the local registry, `officeassistant-registry`, which joins the test's network while it runs. The registry must be running: OfficeCloud's `frontend/vite-plugin/install-local.sh` starts it. So the whole solution is proven together with nothing published.
+
 CI uses the images pinned instead: OfficeAssistant's in `site/configuration.json`, and the mock's in `build/mock-image`. `fetch-image.sh` puts each in the container cache. A released image is pulled. One not yet released, as while developing its next version, is loaded from the artifact its repository's build of `main` keeps, which needs the secret `IMAGE_ARTIFACTS_TOKEN`. With neither, it fails, saying which repository's Image workflow to run by hand on `main`. The same works locally, with `GH_TOKEN` set, such as from `gh auth token`:
 
 ```bash

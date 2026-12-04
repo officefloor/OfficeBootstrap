@@ -105,6 +105,12 @@ public class ConfigurationTest {
 				"This computer's own Maven repository, never the one people get");
 		assertEquals(publishedContainer.name(), localContainer.name());
 		assertEquals(publishedContainer.ready(), localContainer.ready());
+		assertTrue(localContainer.runArguments().contains("pnpm_config_registry=http://officeassistant-registry:4873/"),
+				"Packages built on this computer, from the local registry by its name");
+		assertTrue(localContainer.runArguments().contains("pnpm_config_minimum_release_age_exclude=[\"@officefloor/*\"]"),
+				"Packages just built on this computer are let through");
+		assertFalse(String.join(" ", publishedContainer.runArguments()).contains("pnpm_config_"),
+				"People get packages from npm");
 
 		// The AIs are optional until their images are published, keep their own
 		// home, and the person chooses between them
