@@ -59,7 +59,12 @@ cleanup() {
 	if [[ -d "$BACKUP" ]]; then
 		cp -a "$BACKUP" "$SETTINGS"
 	fi
-	rm -rf "$TMP"
+	# The containers' own user wrote into the folders, so a container removes them
+	docker run --rm --user 0 --entrypoint rm --volume "$TMP:/e2e" "$ASSISTANT_IMAGE" \
+		-rf /e2e/user /e2e/dev > /dev/null 2>&1 || true
+	rm -rf "$TMP" || true
+	# The result is the tests', not the cleanup's
+	exit "$status"
 }
 trap cleanup EXIT
 
