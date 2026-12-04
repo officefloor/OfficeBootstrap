@@ -88,7 +88,7 @@ public class ConfigurationTest {
 		// The AIs join locally, before their images are published
 		assertEquals(List.of("{home}/.officefloor/ai/claude/home", "{home}/.officefloor/ai/gemini/home"),
 				local.folders());
-		assertEquals(published.containers().size() + 2, local.containers().size());
+		assertEquals(published.containers().size() + 3, local.containers().size());
 		assertNull(published.aiDisplay());
 		assertNotNull(local.aiDisplay());
 		assertEquals("officeassistant-ai", local.aiDisplay().container());
@@ -137,6 +137,21 @@ public class ConfigurationTest {
 		assertTrue(gemini.runArguments().contains("{dev}:/work"));
 		assertTrue(gemini.runArguments().contains("OFFICEBUILD_MCP_URL=http://officeassistant:7879/mcp"));
 		assertFalse(gemini.runArguments().stream().anyMatch((argument) -> argument.startsWith("OFFICEAI_SIGN_IN=")));
+
+		// The registry of packages built on this computer, such as OfficeCloud's
+		// Vite plugin, until they are published. Its install-local.sh starts the
+		// same container when publishing to it.
+		Configuration.Container registry = local.containers().get(3);
+		assertEquals("registry", registry.id());
+		assertEquals("officeassistant-registry", registry.name());
+		assertTrue(registry.image().startsWith("verdaccio/verdaccio:"), registry.image());
+		assertTrue(registry.choice().isBlank(), "Always started locally");
+		assertTrue(registry.runArguments().contains("127.0.0.1:4873:4873"), "Published on this computer only");
+		assertTrue(registry.runArguments().contains("officeassistant-registry:/verdaccio/storage"),
+				"Its packages are kept when started again");
+		assertEquals("http://127.0.0.1:4873/-/ping", registry.ready());
+		assertTrue(published.containers().stream().noneMatch((container) -> "registry".equals(container.id())),
+				"People get packages from npm");
 	}
 
 	@Test

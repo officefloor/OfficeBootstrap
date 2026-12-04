@@ -226,7 +226,8 @@ OfficeAssistant's browser profile is in its user folder.
 Everything builds and runs locally with nothing published.
 
 * `--config <file>` follows a configuration from a file instead of the published one.
-* `local/configuration.json` is the published one, except that it starts the local OfficeAssistant image without pulling, mounts this computer's `~/.m2/repository` in place of `~/.officefloor/m2`, so components built with `mvn install` are used without publishing them, and adds the local Claude and Gemini images with their own home folders, the shared xpra display, and the AI choice. A test checks the two differ only there.
+* `local/configuration.json` is the published one, except that it starts the local OfficeAssistant image without pulling, mounts this computer's `~/.m2/repository` in place of `~/.officefloor/m2`, so components built with `mvn install` are used without publishing them, adds the local Claude and Gemini images with their own home folders, the shared xpra display, and the AI choice, and starts the local registry. A test checks the two differ only there.
+* The local registry is Verdaccio, in the container `officeassistant-registry`, on `127.0.0.1:4873` and to the other containers by name. It holds npm packages built on this computer, such as `@officefloor/officecloud-vite`, as `~/.m2/repository` holds Maven's, so they are used without publishing them. Its packages are kept in the volume `officeassistant-registry`. OfficeCloud's `frontend/vite-plugin/install-local.sh` publishes to it, starting it when not running.
 * `./try.sh --local` builds the program and follows `local/configuration.json`.
 
 The local images are built by `~/OfficeAssistant/build-image.sh`, `~/OfficeAI_Claude/build-image.sh` and `~/OfficeAI_Gemini/build-image.sh`.

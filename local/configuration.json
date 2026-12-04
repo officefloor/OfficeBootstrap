@@ -396,6 +396,24 @@
 				"{engineRunArguments...}"
 			],
 			"timeoutSeconds": 60
+		},
+		{
+			"id": "registry",
+			"title": "The registry of packages built on this computer",
+			"name": "officeassistant-registry",
+			"image": "verdaccio/verdaccio:6.11.4",
+			"pull": true,
+			"required": true,
+			"runArguments": [
+				"--restart",
+				"unless-stopped",
+				"--publish",
+				"127.0.0.1:4873:4873",
+				"--volume",
+				"officeassistant-registry:/verdaccio/storage"
+			],
+			"ready": "http://127.0.0.1:4873/-/ping",
+			"timeoutSeconds": 60
 		}
 	],
 	"display": {
