@@ -1,15 +1,16 @@
 # Publishes site/ to https://bootstrap.officefloor.net, including the configuration
 # the program follows, so what is installed changes without a new release.
 #
-# Runs on pushes to main that change site/, and by hand.
-# The configuration is checked by the program's own tests before it is published.
+# Run by hand from the Actions page, on main. Publishing the configuration
+# upgrades every person on their next start, so it is a planned upgrade, monthly
+# or quarterly, never every merge. See Upgrading people in docs/design.md.
+#
+# The configuration is checked by the program's own tests, and every image it
+# pins must be released, before it is published.
 
 name: Site
 
 on:
-  push:
-    branches: [ main ]
-    paths: [ 'site/**', '.github/workflows/site.yml' ]
   workflow_dispatch:
 
 permissions:
@@ -33,6 +34,23 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: maven
+
+      - name: Only from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "Publish from main, not ${GITHUB_REF_NAME}"
+          exit 1
+
+      # Development pins the next versions before they are released
+      - name: Every image is released
+        run: |
+          for IMAGE in $(jq -r '.containers[] | select(.pull) | .image' site/configuration.json); do
+            if ! docker manifest inspect "$IMAGE" > /dev/null 2>&1; then
+              echo "$IMAGE is not released. Release it before publishing the configuration."
+              exit 1
+            fi
+            echo "$IMAGE is released"
+          done
 
       # ConfigurationTest reads site/configuration.json, and OfficeBootstrapTest follows it
       - name: Test the program against it

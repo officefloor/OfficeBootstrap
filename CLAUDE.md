@@ -39,7 +39,7 @@ Publishing it needs no release of the program.
 | `aiDisplay` | The same for the AI's own browser, naming the container it belongs to. It is skipped when that container is not running |
 | `handover` | The address opened in the person's browser |
 
-Image tags are pinned, so every person gets the same versions. Moving to a new version is a change to the configuration.
+Image tags are pinned, so every person gets the same versions. Moving to a new version is a change to the configuration, which reaches people when `site.yml` publishes it.
 
 **Steps are data, never scripts.** Installing and starting use only the steps the program knows:
 
@@ -88,7 +88,9 @@ The rules of OfficeCloud apply here too: see `~/OfficeCloud/CLAUDE.md`. In parti
 * `local/configuration.json` must differ from `site/configuration.json` only in its `container`. `ConfigurationTest` checks this.
 * How OfficeAssistant's container is started, in the configuration's `containers`, must match OfficeAssistant's `README.md` and `run-image.sh`: both folders, the Maven repository `{home}/.officefloor/m2` at `/home/assistant/.m2`, ports 7878 and 14500 on `127.0.0.1` only, and for local development the `:local` image with this computer's `~/.m2/repository` instead, so locally built components are used without publishing them.
 * Trying the program for real changes the person's settings. Give it another home with `-Duser.home=<folder>`, and stand ins on the `PATH`, so a real setup is left alone.
-* `.github/workflows/site.yml` publishes `site/` to `https://bootstrap.officefloor.net` after the tests pass against it.
+* `.github/workflows/site.yml`, run by hand on `main`, publishes `site/` to `https://bootstrap.officefloor.net` after the tests pass against it and every image it pins is released.
+* Publishing `site/configuration.json` upgrades every person on their next start. Upgrades are planned, monthly or quarterly, so merging only moves `main` forward: see Upgrading people in [docs/design.md](docs/design.md).
+* While developing, the configuration may pin an image's next version before it is released. CI's end to end test then loads it from the artifact its repository's build of `main` keeps, with `e2e/fetch-image.sh`, which needs the secret `IMAGE_ARTIFACTS_TOKEN`. The mock's version is pinned in `e2e/build/mock-image`.
 * Resources the native program reads must be listed in `src/main/resources/META-INF/native-image/net.officefloor.bootstrap/officebootstrap/reachability-metadata.json`.
 * CI is `.github/workflows/build.yml`. A tag `v*` releases to GitHub Releases. Mac and Windows signing are written there, commented out until the certificates are registered.
 

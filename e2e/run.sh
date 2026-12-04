@@ -5,10 +5,13 @@
 #
 #   ./e2e/run.sh
 #
-# Uses the locally built images by default. Set these to use published images:
+# Builds the images locally by default, from ~/OfficeAssistant and
+# ~/OfficeAI_Mock, or the folders in OFFICEASSISTANT_REPO and OFFICEAI_MOCK_REPO.
+# Set these to use other images, already in the local container cache, as CI
+# puts them with fetch-image.sh, or else pulled:
 #
-#   OFFICEASSISTANT_IMAGE=ghcr.io/officefloor/officeassistant:edge \
-#   OFFICEAI_MOCK_IMAGE=ghcr.io/officefloor/officeai-mock:edge ./e2e/run.sh
+#   OFFICEASSISTANT_IMAGE=ghcr.io/officefloor/officeassistant:0.1.0 \
+#   OFFICEAI_MOCK_IMAGE=ghcr.io/officefloor/officeai-mock:0.1.0 ./e2e/run.sh
 #
 # Needs Docker, Node, and the native OfficeBootstrap program at
 # target/officebootstrap.
@@ -20,6 +23,7 @@ cd "$(dirname "$0")/.."
 
 ASSISTANT_IMAGE="${OFFICEASSISTANT_IMAGE:-ghcr.io/officefloor/officeassistant:local}"
 MOCK_IMAGE="${OFFICEAI_MOCK_IMAGE:-ghcr.io/officefloor/officeai-mock:local}"
+ASSISTANT_REPO="${OFFICEASSISTANT_REPO:-$HOME/OfficeAssistant}"
 MOCK_REPO="${OFFICEAI_MOCK_REPO:-$HOME/OfficeAI_Mock}"
 OFFICEBOOTSTRAP="${OFFICEBOOTSTRAP:-./target/officebootstrap}"
 
@@ -61,13 +65,13 @@ trap cleanup EXIT
 
 # Images
 if [[ "$ASSISTANT_IMAGE" == *:local ]]; then
-	"$HOME/OfficeAssistant/build-image.sh"
-else
+	"$ASSISTANT_REPO/build-image.sh" -DskipTests # tested in its own repository
+elif ! docker image inspect "$ASSISTANT_IMAGE" > /dev/null 2>&1; then
 	docker pull "$ASSISTANT_IMAGE"
 fi
 if [[ "$MOCK_IMAGE" == *:local ]]; then
 	"$MOCK_REPO/build-image.sh"
-else
+elif ! docker image inspect "$MOCK_IMAGE" > /dev/null 2>&1; then
 	docker pull "$MOCK_IMAGE"
 fi
 

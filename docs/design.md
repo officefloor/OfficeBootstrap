@@ -249,6 +249,7 @@ Playwright types prompts on OfficeAssistant's page. The mock writes a small Mave
 The page shows the build passing, then a change that fails its test, a question answered with a button, and the fix passing again.
 The mock has no AI provider. Its control port records the turns and is published only on `127.0.0.1`.
 OfficeAssistant and the mock run as Linux containers, so the build test runs in the Linux job, after the native jobs.
+Locally it builds both images from their repositories. In CI it uses the images pinned: OfficeAssistant's in `site/configuration.json`, and the mock's in `e2e/build/mock-image`, each released or from its repository's build of `main`. See [Upgrading people](#upgrading-people).
 
 ## Releases
 
@@ -307,7 +308,33 @@ Not built yet, as there is nothing to update until a second release. Suggested d
 * No internet means starting what is already there.
 * The check sends nothing that identifies the person or the computer.
 
-OfficeAssistant's image is updated separately. The configuration pins the image version, so moving everyone to a new version is a change to `site/configuration.json`.
+OfficeAssistant's image is updated separately. The configuration pins the image version, so moving everyone to a new version is a change to `site/configuration.json`. See [Upgrading people](#upgrading-people).
+
+## Upgrading people
+
+Each upgrade means a download for the person, and the people OfficeAssistant serves are small businesses. Upgrading them with every change would tire them, so upgrades are planned, monthly or quarterly.
+Changes are merged all the time. Merging only moves `main` forward. Nothing a person runs changes.
+
+A release moves through three steps, each its own deliberate act:
+
+| Step | Repositories | How | Who gets it |
+| --- | --- | --- | --- |
+| 1. Release the components and tools | OfficeCloud, OfficePayment, OfficeBuild with its platform BOM | Each repository's release job, run by hand, tags the version and uploads to Maven Central | Developers who choose the new version. People get it only through step 2 |
+| 2. Release the images | OfficeAssistant, each `OfficeAI_<provider>` | Each repository's `release.yml`, run by hand, publishes the image as that version and `latest`, tags it, and moves `VERSION` to the next patch | Only people running the image by hand with `latest`. People using OfficeBootstrap get it only through step 3 |
+| 3. Upgrade people | OfficeBootstrap's `site/configuration.json` | `site.yml`, run by hand, checks every pinned image is released, then publishes the configuration | Everyone, on their next start |
+
+* **Every release job works the same way, as a Maven release does.** It is run by hand on `main`, releases the version in development, tags the code with it, then moves development to the next patch, such as `0.1.0` to `0.1.1`. A version given, such as `0.2.0` or `1.0.0`, makes a minor or major release instead. A version must come after the last release. Nobody pushes a `v*` tag by hand. For an image, the version in development is in the repository's `VERSION` file.
+* **Step 3 is the upgrade people feel.** Steps 1 and 2 can happen as often as useful, to try a release candidate or gather changes. Step 3 is monthly or quarterly.
+* **What people get is pinned.** OfficeAssistant's image contains OfficeBuild, whose version is the platform BOM's version, so the configuration's pinned image also pins the components applications start from. See OfficeBuild's design.
+* **Only releases are published to the registry.** To try a change on this computer, build the image locally into the container cache, with each repository's `build-image.sh`.
+* **Each build of `main` keeps its image as an artifact**, for Intel, named with the version in development, such as `officeassistant-0.1.1`, for 90 days. Running a repository's Image workflow by hand on `main` builds it again, quickly when its tests are skipped. The release job builds the next version's artifact itself, as a push by a workflow starts no other workflow.
+* **Development pins the next versions.** OfficeBootstrap's configuration names the version each image is developing, such as `officeassistant:0.1.1`, as soon as work needs it. Its end to end tests in CI put each pinned image into the container cache with `e2e/fetch-image.sh`: a released image is pulled from the registry, and one not yet released is loaded from the newest artifact of its repository's builds of `main`. Released comes first, as an artifact built before the release may still be kept. With neither, the tests fail, saying which Image workflow to run. Images not being changed stay at their released versions, so they are pulled.
+* **Reading another repository's artifacts needs a token.** A workflow's own token reads only its own repository's. OfficeBootstrap keeps a fine-grained token with read access to the Actions of the image repositories as the secret `IMAGE_ARTIFACTS_TOKEN`.
+* **A version with a hyphen**, such as `0.2.0-rc1`, is a release candidate. It never becomes `latest`.
+* **A security fix** may be a step 3 of its own, outside the plan.
+* **Everything in the configuration is part of the upgrade.** A change to `site/configuration.json` that keeps the same images, such as a new folder or mount, still changes what people run. It goes out with the next upgrade, never on its own.
+
+`site.yml` publishes the configuration only when run by hand on `main`, so merging a change to `site/` only moves `main` forward. It first checks every image the configuration pins is released, so people are never pointed at an image they cannot pull. So an upgrade is: release each image being changed, then publish the configuration.
 
 ## Download page
 

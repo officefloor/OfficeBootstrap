@@ -70,15 +70,21 @@ The first build downloads what Maven needs into the test's own user folder, so i
 
 It uses its own network, container names, folders and ports, so it does not touch a running OfficeAssistant.
 
-To use published images:
+It builds both images locally first, from `~/OfficeAssistant` and `~/OfficeAI_Mock`. Set `OFFICEASSISTANT_REPO` or `OFFICEAI_MOCK_REPO` to use other folders.
+
+CI uses the images pinned instead: OfficeAssistant's in `site/configuration.json`, and the mock's in `build/mock-image`. `fetch-image.sh` puts each in the container cache. A released image is pulled. One not yet released, as while developing its next version, is loaded from the artifact its repository's build of `main` keeps, which needs the secret `IMAGE_ARTIFACTS_TOKEN`. With neither, it fails, saying which repository's Image workflow to run by hand on `main`. The same works locally, with `GH_TOKEN` set, such as from `gh auth token`:
 
 ```bash
-OFFICEASSISTANT_IMAGE=ghcr.io/officefloor/officeassistant:edge \
-OFFICEAI_MOCK_IMAGE=ghcr.io/officefloor/officeai-mock:edge \
-./e2e/run.sh
+GH_TOKEN=$(gh auth token) ./e2e/fetch-image.sh ghcr.io/officefloor/officeassistant:0.1.1 officefloor/OfficeAssistant
 ```
 
-The mock lives in `~/OfficeAI_Mock` by default. Set `OFFICEAI_MOCK_REPO` to another folder.
+To test other images, already in the container cache or else pulled:
+
+```bash
+OFFICEASSISTANT_IMAGE=ghcr.io/officefloor/officeassistant:0.1.0 \
+OFFICEAI_MOCK_IMAGE=ghcr.io/officefloor/officeai-mock:0.1.0 \
+./e2e/run.sh
+```
 
 ## When a test fails
 

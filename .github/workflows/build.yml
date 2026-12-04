@@ -142,11 +142,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/checkout@v7
-        with:
-          repository: officefloor/OfficeAI_Mock
-          path: OfficeAI_Mock
-
       - uses: actions/download-artifact@v8
         with:
           name: officebootstrap-linux-x64
@@ -167,17 +162,22 @@ jobs:
           npm ci
           npx playwright install --with-deps chromium
 
-      - uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+      # The images pinned: OfficeAssistant's in the published configuration, the
+      # mock's in e2e/build/mock-image. Each released one is pulled, and one
+      # not yet released is loaded from its repository's build of main.
+      - name: Images
+        env:
+          GH_TOKEN: ${{ secrets.IMAGE_ARTIFACTS_TOKEN }}
+        run: |
+          ASSISTANT=$(jq -r '.containers[] | select(.id == "officeassistant") | .image' site/configuration.json)
+          MOCK=$(tr -d '[:space:]' < e2e/build/mock-image)
+          ./e2e/fetch-image.sh "$ASSISTANT" officefloor/OfficeAssistant
+          ./e2e/fetch-image.sh "$MOCK" officefloor/OfficeAI_Mock
+          echo "OFFICEASSISTANT_IMAGE=$ASSISTANT" >> "$GITHUB_ENV"
+          echo "OFFICEAI_MOCK_IMAGE=$MOCK" >> "$GITHUB_ENV"
 
       - name: Run end to end
         env:
-          OFFICEASSISTANT_IMAGE: ghcr.io/officefloor/officeassistant:edge
-          OFFICEAI_MOCK_IMAGE: ghcr.io/officefloor/officeai-mock:local
-          OFFICEAI_MOCK_REPO: ${{ github.workspace }}/OfficeAI_Mock
           OFFICEBOOTSTRAP: ${{ github.workspace }}/target/officebootstrap
         run: ./e2e/run.sh
 
