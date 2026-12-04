@@ -15,7 +15,7 @@ In order, OfficeBootstrap:
 
 1. **Obtains Docker.** It uses Docker already on the computer, starts it when it is installed but not running, or installs it with the person's approval.
 2. **Obtains xpra.** On Mac and Windows, and on Linux where it is missing, it installs xpra, which shows a short testing window from inside a container on the host's display.
-3. **Creates the two folders.** `~/.officefloor/user` holds settings, sign ins and the browser profile. `~/.officefloor/dev` holds one folder for each application.
+3. **Creates the folders.** `~/.officefloor/user` holds settings, sign ins and the browser profile. `~/.officefloor/dev` holds one folder for each application. `~/.officefloor/m2` holds the Maven repository, so components are downloaded from Maven Central once.
 4. **Creates the Docker network,** so the containers reach each other by name.
 5. **Starts the containers.** OfficeAssistant first, then the chosen AI provider, from the pinned image versions in the configuration.
 6. **Starts the xpra client,** which shows a short testing window on the person's screen.
@@ -121,7 +121,7 @@ Published at `https://bootstrap.officefloor.net/configuration.json`, from `site/
 | `version`, `minimumBootstrap` | The format, and the oldest program able to follow it. An older program asks the person to download the newest |
 | `user` | The folder for OfficeAssistant's settings, sign ins and browser profile, `{home}/.officefloor/user`, mounted at `/home/assistant` |
 | `dev` | The folder for the applications, `{home}/.officefloor/dev`, mounted at `/work` |
-| `folders` | Further folders to create, such as the AI's home at `{home}/.officefloor/ai/<provider>/home` |
+| `folders` | Further folders to create, such as the Maven repository at `{home}/.officefloor/m2`, mounted at `/home/assistant/.m2`, and the AI's home at `{home}/.officefloor/ai/<provider>/home` |
 | `network` | The Docker network joining the containers, such as `officeassistant` |
 | `tools` | Groups where one tool is needed, such as the container engine and xpra. The first already installed is used, otherwise one is installed. A group can be optional |
 | `containers` | The images to run, in order. Each names its title, container name, pinned image, whether to pull, whether it is required, its run arguments, the address answering when ready, its timeout, and an optional `choice` group with a description for the person. Only the chosen container of a group starts |
@@ -226,7 +226,7 @@ OfficeAssistant's browser profile is in its user folder.
 Everything builds and runs locally with nothing published.
 
 * `--config <file>` follows a configuration from a file instead of the published one.
-* `local/configuration.json` is the published one, except that it starts the local OfficeAssistant image without pulling, mounts this computer's `~/.m2/repository`, and adds the local Claude and Gemini images with their own home folders, the shared xpra display, and the AI choice. A test checks the two differ only there.
+* `local/configuration.json` is the published one, except that it starts the local OfficeAssistant image without pulling, mounts this computer's `~/.m2/repository` in place of `~/.officefloor/m2`, so components built with `mvn install` are used without publishing them, and adds the local Claude and Gemini images with their own home folders, the shared xpra display, and the AI choice. A test checks the two differ only there.
 * `./try.sh --local` builds the program and follows `local/configuration.json`.
 
 The local images are built by `~/OfficeAssistant/build-image.sh`, `~/OfficeAI_Claude/build-image.sh` and `~/OfficeAI_Gemini/build-image.sh`.

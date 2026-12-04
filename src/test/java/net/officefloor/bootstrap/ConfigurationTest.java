@@ -55,6 +55,9 @@ public class ConfigurationTest {
 				"Only this computer may reach OfficeAssistant");
 		assertTrue(officeAssistant.runArguments().contains("127.0.0.1:14500:14500"),
 				"Only this computer may reach the browser's display");
+		assertEquals(List.of("{home}/.officefloor/m2"), configuration.folders());
+		assertTrue(officeAssistant.runArguments().contains("{home}/.officefloor/m2:/home/assistant/.m2"),
+				"Components are downloaded once, into a folder of their own");
 
 		// Docker first, and xpra to show the browser
 		Configuration.Component docker = configuration.tools().get(0).options().get(0);
@@ -81,7 +84,6 @@ public class ConfigurationTest {
 		assertEquals(published.tools(), local.tools());
 		assertEquals(published.display(), local.display());
 		assertEquals(published.handover(), local.handover());
-		assertTrue(published.folders().isEmpty(), "The published setup has no further folders yet");
 
 		// The AIs join locally, before their images are published
 		assertEquals(List.of("{home}/.officefloor/ai/claude/home", "{home}/.officefloor/ai/gemini/home"),
@@ -99,6 +101,8 @@ public class ConfigurationTest {
 		assertFalse(localContainer.pull(), "The local image is never pulled");
 		assertTrue(localContainer.runArguments()
 				.contains("{home}/.m2/repository:/home/assistant/.m2/repository"), "Locally built components are used");
+		assertFalse(String.join(" ", localContainer.runArguments()).contains(".officefloor/m2"),
+				"This computer's own Maven repository, never the one people get");
 		assertEquals(publishedContainer.name(), localContainer.name());
 		assertEquals(publishedContainer.ready(), localContainer.ready());
 

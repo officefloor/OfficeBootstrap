@@ -3,6 +3,9 @@
 	"minimumBootstrap": "0.2.0",
 	"user": "{home}/.officefloor/user",
 	"dev": "{home}/.officefloor/dev",
+	"folders": [
+		"{home}/.officefloor/m2"
+	],
 	"network": "officeassistant",
 	"tools": [
 		{
@@ -328,6 +331,8 @@
 				"{user}:/home/assistant",
 				"--volume",
 				"{dev}:/work",
+				"--volume",
+				"{home}/.officefloor/m2:/home/assistant/.m2",
 				"{engineRunArguments...}"
 			],
 			"ready": "http://localhost:7878/api/status",

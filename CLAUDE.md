@@ -31,7 +31,7 @@ Publishing it needs no release of the program.
 | --- | --- |
 | `version`, `minimumBootstrap` | The format, and the oldest program able to follow it |
 | `user`, `dev` | The folders for OfficeAssistant's settings and for the applications, `{home}/.officefloor/user` and `{home}/.officefloor/dev` |
-| `folders` | Further folders to create, such as the AI's home, `{home}/.officefloor/ai/<provider>/home` |
+| `folders` | Further folders to create, such as the Maven repository, `{home}/.officefloor/m2`, and the AI's home, `{home}/.officefloor/ai/<provider>/home` |
 | `network` | The Docker network joining the containers, so they reach each other by name |
 | `tools` | Groups where one tool is needed, such as the container engine and xpra. Each option says how to detect, install and start it, for each system and architecture |
 | `containers` | The images to run, in order. Each names its pinned image, ports, volumes, and the address answering when ready. `required` false lets an image not yet published be skipped. A `choice` group makes the person choose one, such as the AI, and only the chosen one starts |
@@ -86,7 +86,7 @@ The rules of OfficeCloud apply here too: see `~/OfficeCloud/CLAUDE.md`. In parti
 * `./try.sh` builds natively with the pinned GraalVM and runs the program, for trying it by hand on Linux. `./try.sh --jvm` runs on the JVM instead, skipping the tests so the setup page opens in seconds. `--local` follows `local/configuration.json`, which starts the image built by `~/OfficeAssistant/build-image.sh` without pulling, mounts `~/.m2/repository`, and offers Claude and Gemini from their locally built images. `--config <file>` follows any configuration. `--setup` shows every choice again, marking what is installed.
 * The end to end tests are Playwright, in `e2e`. `npx playwright test --project=setup` runs the native program with stand ins for Docker and xpra, and drives its setup page. It runs on every system in CI. `./e2e/run.sh` starts OfficeAssistant and the mock AI with the native program, then builds an application through OfficeAssistant's page with OfficeBuild's MCP server. It needs Docker, so runs on Linux. Each uses its own folders and ports. See `e2e/README.md`.
 * `local/configuration.json` must differ from `site/configuration.json` only in its `container`. `ConfigurationTest` checks this.
-* How OfficeAssistant's container is started, in the configuration's `containers`, must match OfficeAssistant's `README.md` and `run-image.sh`: both folders, ports 7878 and 14500 on `127.0.0.1` only, and the `:local` image for local development.
+* How OfficeAssistant's container is started, in the configuration's `containers`, must match OfficeAssistant's `README.md` and `run-image.sh`: both folders, the Maven repository `{home}/.officefloor/m2` at `/home/assistant/.m2`, ports 7878 and 14500 on `127.0.0.1` only, and for local development the `:local` image with this computer's `~/.m2/repository` instead, so locally built components are used without publishing them.
 * Trying the program for real changes the person's settings. Give it another home with `-Duser.home=<folder>`, and stand ins on the `PATH`, so a real setup is left alone.
 * `.github/workflows/site.yml` publishes `site/` to `https://bootstrap.officefloor.net` after the tests pass against it.
 * Resources the native program reads must be listed in `src/main/resources/META-INF/native-image/net.officefloor.bootstrap/officebootstrap/reachability-metadata.json`.
@@ -94,7 +94,7 @@ The rules of OfficeCloud apply here too: see `~/OfficeCloud/CLAUDE.md`. In parti
 
 ## Status
 
-Follows the configuration: Docker, installed and started if needed, then xpra, installed if needed, then the Docker network, then the OfficeAssistant container from its pinned image with both folders mounted, then the xpra client showing a short testing window, then OfficeAssistant's page in the person's browser.
+Follows the configuration: Docker, installed and started if needed, then xpra, installed if needed, then the Docker network, then the OfficeAssistant container from its pinned image with both folders and its Maven repository mounted, then the xpra client showing a short testing window, then OfficeAssistant's page in the person's browser.
 The local configuration starts `OfficeAI_Claude` and `OfficeAI_Gemini`, each with its own home folder and the shared xpra display. The first start asks the person which to use, then remembers it, so a normal start does not ask again. Pressing Set up again asks all the choices again, with the current AI marked. The published configuration adds them when the images are published.
 The Playwright setup test runs the native program on Linux, Windows and both Macs in CI, following a configuration of stand ins, so every kind of step, the setup page, the AI choice, Set up again, declining and failing are proven on each system.
 The Playwright build test in `e2e` starts OfficeAssistant and `OfficeAI_Mock` with the native program, and builds a small Maven application through OfficeAssistant's page: passing, failing its test, a question, then fixed. Linux runs it in CI.
