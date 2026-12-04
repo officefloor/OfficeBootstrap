@@ -110,13 +110,13 @@ curl --fail --silent http://127.0.0.1:14502/health > /dev/null
 (
 	cd e2e
 	if [[ ! -d node_modules ]]; then
-		npm ci
+		pnpm install --frozen-lockfile
 	fi
-	npx playwright install chromium
+	pnpm exec playwright install chromium
 	OFFICEASSISTANT_URL=http://127.0.0.1:17878 \
 	OFFICEAI_MOCK_CONTROL_URL=http://127.0.0.1:14502 \
 	OFFICEASSISTANT_DEV="$DEV_FOLDER" \
-		npx playwright test --project=build
+		pnpm exec playwright test --project=build
 )
 
 echo

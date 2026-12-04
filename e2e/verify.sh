@@ -148,4 +148,4 @@ VERIFY_AI_URL="http://127.0.0.1:$AI_PORT" \
 	VERIFY_CONTAINER="$AI_CONTAINER" \
 	VERIFY_WORK="$WORK" \
 	VERIFY_DISPLAY="tcp://127.0.0.1:$DISPLAY_PORT" \
-	npx playwright test --project=verify ${VERIFY_GREP:+--grep "$VERIFY_GREP"}
+	pnpm exec playwright test --project=verify ${VERIFY_GREP:+--grep "$VERIFY_GREP"}

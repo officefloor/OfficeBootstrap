@@ -4,9 +4,9 @@ Playwright drives the whole solution, as a person would, in two parts.
 
 | Project | Proves | Needs | Runs in CI on |
 | --- | --- | --- | --- |
-| `setup` | The native program follows a configuration on this system, and its setup page works | Node | Linux, Windows, Mac on Apple silicon and Intel, and the universal Mac program |
-| `build` | An application is built through OfficeAssistant's page, with the mock AI and OfficeBuild | Docker and Node | Linux |
-| `verify` | An AI image meets [OfficeAssistant's AI interface](https://github.com/officefloor/OfficeAssistant/blob/main/docs/ai-interface.md) | Docker, Node, xpra, and a person to sign in | Never. Run by hand |
+| `setup` | The native program follows a configuration on this system, and its setup page works | Node and pnpm | Linux, Windows, Mac on Apple silicon and Intel, and the universal Mac program |
+| `build` | An application is built through OfficeAssistant's page, with the mock AI and OfficeBuild | Docker, Node and pnpm | Linux |
+| `verify` | An AI image meets [OfficeAssistant's AI interface](https://github.com/officefloor/OfficeAssistant/blob/main/docs/ai-interface.md) | Docker, Node, pnpm, xpra, and a person to sign in | Never. Run by hand |
 
 GitHub's Windows and Mac runners can not run Linux containers. So the `setup` test uses stand ins for Docker and xpra, proving the parts of OfficeBootstrap that differ on each system. OfficeAssistant and the mock run as Linux containers everywhere, so the `build` test runs once, on Linux.
 
@@ -15,14 +15,14 @@ Both use the native program, `target/officebootstrap`, or the one named by `OFFI
 ```bash
 mvn -Pnative package
 cd e2e
-npm ci
-npx playwright install chromium
+pnpm install --frozen-lockfile
+pnpm exec playwright install chromium
 ```
 
 ## Setup
 
 ```bash
-npx playwright test --project=setup
+pnpm exec playwright test --project=setup
 ```
 
 Each test gives the program a home folder of its own, with `-Duser.home`, so a real setup is left alone.
@@ -56,7 +56,7 @@ The script:
 
 1. Builds the local OfficeAssistant and mock AI images, unless published images are named.
 2. Starts both through the native program.
-3. Runs `npx playwright test --project=build` against OfficeAssistant's page.
+3. Runs `pnpm exec playwright test --project=build` against OfficeAssistant's page.
 4. Clears everything it created, showing the containers' logs if it failed.
 
 The test tells the mock what to answer, which files to write and which of OfficeBuild's MCP tools to call. The mock writes `build/application`, a small Maven application, and OfficeBuild builds it with its tests inside OfficeAssistant's container. The mock puts OfficeBuild's answer in its reply, so the page shows what really happened:
@@ -125,4 +125,4 @@ Verifies every AI image `site/configuration.json` offers, in turn, on the releas
 
 ## When a test fails
 
-Playwright keeps a trace, a screenshot and a video of each failed test in `test-results`, and a report in `playwright-report`. CI keeps the report as an artifact. Open a trace with `npx playwright show-trace <trace.zip>`.
+Playwright keeps a trace, a screenshot and a video of each failed test in `test-results`, and a report in `playwright-report`. CI keeps the report as an artifact. Open a trace with `pnpm exec playwright show-trace <trace.zip>`.

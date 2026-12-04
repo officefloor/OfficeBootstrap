@@ -74,11 +74,16 @@ jobs:
       # The program follows a configuration on this system, with stand ins for
       # Docker and xpra, while Playwright drives its setup page in a browser.
       # Proves every kind of step runs natively here. See e2e/README.md.
+      # pnpm rather than npm, as it runs no package's install scripts unless allowed
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: e2e/package.json
+
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: e2e/package-lock.json
+          cache: pnpm
+          cache-dependency-path: e2e/pnpm-lock.yaml
 
       - name: Setup end to end
         shell: bash
@@ -86,9 +91,9 @@ jobs:
         env:
           OFFICEBOOTSTRAP: ${{ github.workspace }}/target/${{ matrix.program }}
         run: |
-          npm ci
-          npx playwright install --with-deps chromium
-          npx playwright test --project=setup
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+          pnpm exec playwright test --project=setup
 
       - name: Keep the setup report
         if: failure()
@@ -150,17 +155,22 @@ jobs:
       - name: Make the program runnable
         run: chmod +x target/officebootstrap
 
+      # pnpm rather than npm, as it runs no package's install scripts unless allowed
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: e2e/package.json
+
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: e2e/package-lock.json
+          cache: pnpm
+          cache-dependency-path: e2e/pnpm-lock.yaml
 
       - name: Install Playwright
         working-directory: e2e
         run: |
-          npm ci
-          npx playwright install --with-deps chromium
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
 
       # The images pinned: OfficeAssistant's in the published configuration, the
       # mock's in e2e/build/mock-image. Each released one is pulled, and one
@@ -212,20 +222,25 @@ jobs:
           ./officebootstrap --version
 
       # The program people download, following the stand in configuration
+      # pnpm rather than npm, as it runs no package's install scripts unless allowed
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: e2e/package.json
+
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: e2e/package-lock.json
+          cache: pnpm
+          cache-dependency-path: e2e/pnpm-lock.yaml
 
       - name: Setup end to end
         working-directory: e2e
         env:
           OFFICEBOOTSTRAP: ${{ github.workspace }}/officebootstrap
         run: |
-          npm ci
-          npx playwright install chromium
-          npx playwright test --project=setup
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install chromium
+          pnpm exec playwright test --project=setup
 
       # ---------------------------------------------------------------
       # Mac signing and notarising, commented out until the Apple

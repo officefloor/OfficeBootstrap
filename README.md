@@ -61,7 +61,7 @@ The end to end tests are driven by Playwright, in two parts:
 
 ```bash
 mvn -Pnative package
-(cd e2e && npm ci && npx playwright install chromium && npx playwright test --project=setup)
+(cd e2e && pnpm install --frozen-lockfile && pnpm exec playwright install chromium && pnpm exec playwright test --project=setup)
 ./e2e/run.sh
 ```
 
