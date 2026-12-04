@@ -6,6 +6,7 @@ Playwright drives the whole solution, as a person would, in two parts.
 | --- | --- | --- | --- |
 | `setup` | The native program follows a configuration on this system, and its setup page works | Node | Linux, Windows, Mac on Apple silicon and Intel, and the universal Mac program |
 | `build` | An application is built through OfficeAssistant's page, with the mock AI and OfficeBuild | Docker and Node | Linux |
+| `verify` | An AI image meets [OfficeAssistant's AI interface](https://github.com/officefloor/OfficeAssistant/blob/main/docs/ai-interface.md) | Docker, Node, xpra, and a person to sign in | Never. Run by hand |
 
 GitHub's Windows and Mac runners can not run Linux containers. So the `setup` test uses stand ins for Docker and xpra, proving the parts of OfficeBootstrap that differ on each system. OfficeAssistant and the mock run as Linux containers everywhere, so the `build` test runs once, on Linux.
 
@@ -85,6 +86,42 @@ OFFICEASSISTANT_IMAGE=ghcr.io/officefloor/officeassistant:0.1.0 \
 OFFICEAI_MOCK_IMAGE=ghcr.io/officefloor/officeai-mock:0.1.0 \
 ./e2e/run.sh
 ```
+
+## Verifying an AI
+
+Each AI is its own image, such as `OfficeAI_Claude` or `OfficeAI_Gemini`. Verifying one proves it does what the AI interface says, before people are given it. A real AI needs a person to sign in, so this is run by hand, never in CI.
+
+```bash
+./e2e/verify.sh ghcr.io/officefloor/officeai-claude:local
+```
+
+Name the image in the local container cache. The AI repository's `build-image.sh` ends by naming the image it built, ready to copy. Each `--env NAME=VALUE` after the image is given to the AI's container, as the configuration gives it, such as `--env OFFICEAI_SIGN_IN=account`.
+
+The AI runs in a sandbox of its own:
+
+* A new, empty home and work folder, so it starts signed out. Both are removed at the end, the sign in with them.
+* A stand in for OfficeBuild, `verify/standin-mcp.mjs`. It answers MCP's `build` tool and records each call, so nothing is really built.
+* Names and ports of its own, so a running OfficeAssistant is left alone.
+
+The checks, in `verify/interface.spec.ts`, call the AI directly:
+
+1. **Signed out.** The status, the bare statuses `400`, `403`, `404`, `409` and `415` with no body, sessions and their events, and choosing a model.
+2. **Sign in.** The AI opens its login page in its own window, shown with xpra. The script says to sign in there, and carries on once the AI says it is ready.
+3. **Signed in.** Short prompts: answer, create a file holding a given line, call OfficeBuild's build tool, ask a question and carry on with the answer, write nothing outside the application, and show no secret from its home. Every `error` event must carry only a fixed reason, and every turn must end once.
+
+The signed in checks look at what happened, never the wording, and each is tried once more before it fails, as a model may answer differently.
+
+Against the mock, rules answer the prompts and its control port marks it signed out, so the checks are proven without a person.
+
+`VERIFY_GREP="Signed out"` runs only the checks named, such as to try the signed out checks without signing in.
+
+### Before publishing the configuration
+
+```bash
+./e2e/verify_ai_release.sh
+```
+
+Verifies every AI image `site/configuration.json` offers, in turn, on the release coordinator's computer. Name another configuration to verify it instead, such as `local/configuration.json`. Each image is run with the `--env` settings the configuration gives it. A released image is pulled, and one not yet released is loaded from its repository's artifact with `fetch-image.sh`, using the GitHub command line's sign in. A `:local` image must already be built. Every image is verified, even after one fails, and a summary says whether the configuration may be published.
 
 ## When a test fails
 

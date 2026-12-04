@@ -5,6 +5,8 @@
 //   build  The whole solution: OfficeAssistant and the mock AI started by the
 //          native program, building an application through OfficeAssistant's
 //          page. Needs Docker, so runs on Linux. Started by run.sh.
+//   verify An AI image meets OfficeAssistant's AI interface, called directly
+//          with a stand in OfficeBuild. Run by hand with verify.sh.
 
 import { defineConfig } from '@playwright/test';
 
@@ -30,6 +32,12 @@ export default defineConfig({
 			// Maven downloads what the application needs the first time
 			timeout: 900_000,
 			expect: { timeout: 30_000 }
+		},
+		{
+			// Run by hand with verify.sh, as a real AI needs a person to sign in
+			name: 'verify',
+			testDir: './verify',
+			timeout: 600_000
 		}
 	]
 });
