@@ -1,0 +1,316 @@
+{
+	"version": 2,
+	"minimumBootstrap": "0.2.0",
+	"user": "{home}/officefloor/user",
+	"dev": "{home}/officefloor/dev",
+	"folders": [
+		"{home}/officefloor/ai/first/home",
+		"{home}/officefloor/ai/second/home"
+	],
+	"network": "standin-network",
+	"tools": [
+		{
+			"id": "engine",
+			"title": "A stand in container engine",
+			"options": [
+				{
+					"id": "standin",
+					"name": "Stand in engine",
+					"description": "Stands in for Docker in the setup test.",
+					"cost": "Free.",
+					"free": true,
+					"programs": [
+						"{home}/bin/engine",
+						"{home}/bin/engine.cmd"
+					],
+					"installed": [
+						"--version"
+					],
+					"detect": [
+						"version"
+					],
+					"allowedHosts": [
+						"raw.githubusercontent.com"
+					],
+					"provides": {
+						"engine": "{program}",
+						"engineRunArguments": [
+							"--env",
+							"STANDIN_SYSTEM={system}-{arch}"
+						]
+					},
+					"install": {
+						"linux": [
+							{
+								"tell": "Installing the stand in engine for {system}."
+							},
+							{
+								"download": "https://raw.githubusercontent.com/officefloor/OfficeBootstrap/4336e7ac688add8b26fa50677785dbd1c6df9cc8/LICENSE.txt",
+								"sha256": "__SHA256__"
+							},
+							{
+								"run": [
+									"{home}/standins/install",
+									"{download}",
+									"{home}/bin"
+								],
+								"interactive": true
+							},
+							{
+								"mergeJson": {
+									"file": "{home}/standin-settings.json",
+									"path": [
+										"engine",
+										"installedFor"
+									],
+									"value": "{system}-{arch}"
+								}
+							}
+						],
+						"mac": [
+							{
+								"tell": "Installing the stand in engine for {system}."
+							},
+							{
+								"download": "https://raw.githubusercontent.com/officefloor/OfficeBootstrap/4336e7ac688add8b26fa50677785dbd1c6df9cc8/LICENSE.txt",
+								"sha256": "__SHA256__"
+							},
+							{
+								"run": [
+									"{home}/standins/install",
+									"{download}",
+									"{home}/bin"
+								],
+								"interactive": true
+							},
+							{
+								"mergeJson": {
+									"file": "{home}/standin-settings.json",
+									"path": [
+										"engine",
+										"installedFor"
+									],
+									"value": "{system}-{arch}"
+								}
+							}
+						],
+						"windows": [
+							{
+								"tell": "Installing the stand in engine for {system}."
+							},
+							{
+								"download": "https://raw.githubusercontent.com/officefloor/OfficeBootstrap/4336e7ac688add8b26fa50677785dbd1c6df9cc8/LICENSE.txt",
+								"sha256": "__SHA256__"
+							},
+							{
+								"run": [
+									"{home}/standins/install.cmd",
+									"{download}",
+									"{home}/bin"
+								],
+								"interactive": true
+							},
+							{
+								"mergeJson": {
+									"file": "{home}/standin-settings.json",
+									"path": [
+										"engine",
+										"installedFor"
+									],
+									"value": "{system}-{arch}"
+								}
+							}
+						]
+					},
+					"start": {
+						"linux": [
+							{
+								"run": [
+									"{program}",
+									"daemon"
+								],
+								"detached": true
+							},
+							{
+								"wait": {
+									"command": [
+										"{program}",
+										"version"
+									],
+									"timeoutSeconds": 60
+								}
+							}
+						],
+						"mac": [
+							{
+								"run": [
+									"{program}",
+									"daemon"
+								],
+								"detached": true
+							},
+							{
+								"wait": {
+									"command": [
+										"{program}",
+										"version"
+									],
+									"timeoutSeconds": 60
+								}
+							}
+						],
+						"windows": [
+							{
+								"run": [
+									"{program}",
+									"daemon"
+								],
+								"detached": true
+							},
+							{
+								"wait": {
+									"command": [
+										"{program}",
+										"version"
+									],
+									"timeoutSeconds": 60
+								}
+							}
+						]
+					},
+					"knownCauses": [
+						"The stand in engine needs Node on the PATH."
+					]
+				}
+			]
+		},
+		{
+			"id": "display",
+			"title": "A stand in xpra",
+			"options": [
+				{
+					"id": "xpra",
+					"name": "Stand in xpra",
+					"description": "Stands in for xpra in the setup test.",
+					"free": true,
+					"programs": [
+						"{home}/bin/xpra",
+						"{home}/bin/xpra.cmd"
+					],
+					"detect": [
+						"--version"
+					],
+					"provides": {
+						"xpra": "{program}"
+					}
+				}
+			]
+		}
+	],
+	"containers": [
+		{
+			"id": "officeassistant",
+			"title": "OfficeAssistant",
+			"name": "standin-officeassistant",
+			"image": "standin/officeassistant:1",
+			"pull": false,
+			"required": true,
+			"runArguments": [
+				"--restart",
+				"unless-stopped",
+				"--publish",
+				"127.0.0.1:__ASSISTANT_PORT__:7878",
+				"--publish",
+				"127.0.0.1:__XPRA_PORT__:14500",
+				"--volume",
+				"{user}:/home/assistant",
+				"--volume",
+				"{dev}:/work",
+				"{engineRunArguments...}"
+			],
+			"ready": "http://localhost:__ASSISTANT_PORT__/api/status",
+			"timeoutSeconds": 60
+		},
+		{
+			"id": "first",
+			"title": "First AI",
+			"description": "The first stand in AI.",
+			"choice": "ai",
+			"name": "standin-ai",
+			"image": "standin/first-ai:1",
+			"pull": false,
+			"required": false,
+			"runArguments": [
+				"--publish",
+				"127.0.0.1:__AI_XPRA_PORT__:14500",
+				"--volume",
+				"{home}/officefloor/ai/first/home:/home/assistant",
+				"--volume",
+				"{dev}:/work",
+				"{engineRunArguments...}"
+			],
+			"timeoutSeconds": 60
+		},
+		{
+			"id": "second",
+			"title": "Second AI",
+			"description": "The second stand in AI.",
+			"choice": "ai",
+			"name": "standin-ai",
+			"image": "standin/second-ai:1",
+			"pull": false,
+			"required": false,
+			"runArguments": [
+				"--publish",
+				"127.0.0.1:__AI_XPRA_PORT__:14500",
+				"--volume",
+				"{home}/officefloor/ai/second/home:/home/assistant",
+				"--volume",
+				"{dev}:/work",
+				"{engineRunArguments...}"
+			],
+			"timeoutSeconds": 60
+		},
+		{
+			"id": "later",
+			"title": "Not yet published",
+			"name": "standin-later",
+			"image": "unpublished/later:1",
+			"pull": false,
+			"required": false,
+			"runArguments": [
+				"--restart",
+				"unless-stopped"
+			],
+			"timeoutSeconds": 60
+		}
+	],
+	"display": {
+		"attach": [
+			"{xpra}",
+			"attach",
+			"tcp://127.0.0.1:__XPRA_PORT__"
+		],
+		"ready": "tcp://127.0.0.1:__XPRA_PORT__",
+		"readyCommand": [
+			"{engine}",
+			"exec",
+			"standin-officeassistant",
+			"check-display"
+		],
+		"timeoutSeconds": 60
+	},
+	"aiDisplay": {
+		"container": "standin-ai",
+		"attach": [
+			"{xpra}",
+			"attach",
+			"tcp://127.0.0.1:__AI_XPRA_PORT__"
+		],
+		"ready": "tcp://127.0.0.1:__AI_XPRA_PORT__",
+		"timeoutSeconds": 60
+	},
+	"handover": {
+		"open": "http://localhost:__ASSISTANT_PORT__"
+	}
+}

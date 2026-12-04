@@ -1,0 +1,173 @@
+// Builds an application through OfficeAssistant's page, as a person would.
+//
+// run.sh starts OfficeAssistant and the mock AI with the native program first.
+// The mock is told what to answer, which files to write and which of
+// OfficeBuild's MCP tools to call. OfficeBuild really builds and tests the
+// application, inside OfficeAssistant's container, and the mock tells the
+// person what OfficeBuild answered.
+
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ASSISTANT = process.env.OFFICEASSISTANT_URL ?? 'http://127.0.0.1:17878';
+const CONTROL = process.env.OFFICEAI_MOCK_CONTROL_URL ?? 'http://127.0.0.1:14502';
+const DEV = process.env.OFFICEASSISTANT_DEV;
+
+const here = dirname(fileURLToPath(import.meta.url));
+const applicationFolder = join(here, 'application');
+
+/** Every file of the application, as the mock writes them. */
+function applicationFiles(): { path: string; content: string }[] {
+	const files: { path: string; content: string }[] = [];
+	const walk = (folder: string) => {
+		for (const name of readdirSync(folder)) {
+			const path = join(folder, name);
+			if (statSync(path).isDirectory()) {
+				walk(path);
+			} else {
+				files.push({ path: relative(applicationFolder, path).replaceAll('\\', '/'), content: readFileSync(path, 'utf8') });
+			}
+		}
+	};
+	walk(applicationFolder);
+	return files;
+}
+
+const WELCOME = 'src/main/java/shop/Welcome.java';
+const WELCOME_TEST = 'src/test/java/shop/WelcomeTest.java';
+
+function fileOf(path: string): string {
+	return readFileSync(join(applicationFolder, path), 'utf8');
+}
+
+const GOOD_MORNING = fileOf(WELCOME).replace('"Welcome to the shop, "', '"Good morning, "').replace('" + customer + "."', '" + customer + ". Welcome to the shop."');
+const GOOD_MORNING_TEST = fileOf(WELCOME_TEST).replace('"Welcome to the shop, Sam."', '"Good morning, Sam. Welcome to the shop."');
+
+const BUILD_WITH_TESTS = [{ name: 'build', arguments: { tests: true } }];
+
+const RULES = [
+	{
+		name: 'make',
+		match: 'welcomes my customers',
+		reply: 'I made your welcome page, then built and checked it. {mcp}',
+		writeFiles: applicationFiles(),
+		mcp: BUILD_WITH_TESTS
+	},
+	{
+		name: 'change',
+		match: 'say good morning',
+		// The AI changes the page but forgets its test, so the check fails
+		reply: 'I changed the welcome, but it did not pass its checks. {mcp}',
+		writeFiles: [{ path: WELCOME, content: GOOD_MORNING }],
+		mcp: BUILD_WITH_TESTS
+	},
+	{
+		name: 'colour',
+		match: 'what colour',
+		question: { text: 'Which colour would you like for the page?', options: ['Blue', 'Green'] },
+		reply: 'I will make the page {answer}.'
+	},
+	{
+		name: 'fix',
+		match: 'fix it',
+		reply: 'I fixed the check. {mcp}',
+		writeFiles: [{ path: WELCOME_TEST, content: GOOD_MORNING_TEST }],
+		mcp: BUILD_WITH_TESTS
+	}
+];
+
+async function control(request: APIRequestContext, path: string, data?: unknown) {
+	const response = await request.post(`${CONTROL}${path}`, { data });
+	expect(response.ok(), `${path} answered ${response.status()}`).toBe(true);
+}
+
+/** Sends a prompt, confirming the page shows it is working until the answer comes. */
+async function send(page: Page, text: string) {
+	const prompt = page.getByRole('textbox', { name: 'Your prompt' });
+	await prompt.fill(text);
+	await page.getByRole('button', { name: 'Send' }).click();
+
+	// The prompt stays, where it cannot be changed, while OfficeAssistant works
+	await expect(prompt).toBeDisabled();
+	await expect(prompt).toHaveValue(text);
+	await expect(page.getByRole('progressbar', { name: 'OfficeAssistant is working' })).toBeVisible();
+}
+
+/** Waits for the answer, after which the box is cleared for the next prompt. */
+async function answered(page: Page, text: string | RegExp) {
+	// Building downloads what the application needs the first time
+	await expect(page.locator('.ai-answer').last()).toHaveText(text, { timeout: 600_000 });
+	const prompt = page.getByRole('textbox', { name: 'Your prompt' });
+	await expect(prompt).toBeEnabled();
+	await expect(prompt).toHaveValue('');
+	await expect(page.getByRole('progressbar', { name: 'OfficeAssistant is working' })).toBeHidden();
+}
+
+test.describe.configure({ mode: 'serial' });
+
+test.beforeAll(async ({ request }) => {
+	await control(request, '/reset');
+	await control(request, '/rules', { rules: RULES });
+});
+
+test('builds an application, finds its mistake, asks a question, then fixes it', async ({ page, request }) => {
+	await page.goto(ASSISTANT);
+
+	// Signed in, so straight to the workspace
+	await expect(page.getByRole('heading', { name: 'What would you like to build?' })).toBeVisible();
+	await expect(page.getByText("OfficeAssistant's answers will appear here.")).toBeVisible();
+
+	// Make it: written, then built and tested by OfficeBuild
+	await send(page, 'Make a page that welcomes my customers');
+	await answered(page, 'I made your welcome page, then built and checked it. Built welcome-page, with its tests passing');
+
+	// A change that breaks its test is caught, and the person is told
+	await send(page, 'Please say good morning first');
+	await answered(page, /^I changed the welcome, but it did not pass its checks\. Building welcome-page failed: [\s\S]*WelcomeTest/);
+
+	// A question waits for the person
+	await send(page, 'Ask me what colour the page should be');
+	await expect(page.locator('.ai-question')).toContainText('Which colour would you like for the page?');
+	await expect(page.getByText('OfficeAssistant is waiting for your answer.')).toBeVisible();
+	await page.locator('.ai-question').getByRole('button', { name: 'Blue' }).click();
+	await answered(page, 'I will make the page Blue.');
+
+	// Fixed, and the build passes again
+	await send(page, 'Please fix it');
+	await answered(page, 'I fixed the check. Built welcome-page, with its tests passing');
+
+	// Every answer is still shown, oldest first
+	await expect(page.locator('.ai-answer')).toHaveCount(4);
+	await expect(page.locator('.ai-error')).toHaveCount(0);
+
+	// What the mock received and did
+	const record = await (await request.get(`${CONTROL}/record`)).json();
+	const builds = record.turns.flatMap((turn: { mcp: { name: string; isError: boolean }[] }) => turn.mcp);
+	expect(builds.map((call: { name: string; isError: boolean }) => [call.name, call.isError]))
+		.toEqual([['build', false], ['build', true], ['build', false]]);
+
+	// What was built, in the person's own folder
+	if (DEV) {
+		const application = join(DEV, 'default');
+		expect(readFileSync(join(application, WELCOME), 'utf8')).toContain('Good morning, ');
+		expect(existsSync(join(application, 'target', 'welcome-page-1.0.0-SNAPSHOT.jar'))).toBe(true);
+		expect(readFileSync(join(application, 'target', 'surefire-reports', 'shop.WelcomeTest.txt'), 'utf8'))
+			.toContain('Tests run: 1, Failures: 0');
+	}
+});
+
+test('asks the person to sign in while the AI is signed out', async ({ page, request }) => {
+	await page.goto(ASSISTANT);
+	await expect(page.getByRole('heading', { name: 'What would you like to build?' })).toBeVisible();
+	try {
+		await control(request, '/ready', { ready: false });
+		await expect(page.getByText('Requires sign in')).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+		await expect(page.getByText('Nothing can be built until you are signed in.')).toBeVisible();
+	} finally {
+		await control(request, '/ready', { ready: true });
+	}
+	await expect(page.getByRole('heading', { name: 'What would you like to build?' })).toBeVisible();
+});

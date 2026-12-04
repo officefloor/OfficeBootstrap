@@ -1,0 +1,35 @@
+// End to end tests, driven by Playwright.
+//
+//   setup  The native program follows a configuration on this system, with stand
+//          ins for Docker and xpra. Runs on Linux, Windows and Mac.
+//   build  The whole solution: OfficeAssistant and the mock AI started by the
+//          native program, building an application through OfficeAssistant's
+//          page. Needs Docker, so runs on Linux. Started by run.sh.
+
+import { defineConfig } from '@playwright/test';
+
+export default defineConfig({
+	// One at a time, as each run of the program is a whole setup
+	workers: 1,
+	forbidOnly: !!process.env.CI,
+	reporter: [['list'], ['html', { open: 'never' }]],
+	use: {
+		trace: 'retain-on-failure',
+		screenshot: 'only-on-failure',
+		video: 'retain-on-failure'
+	},
+	projects: [
+		{
+			name: 'setup',
+			testDir: './setup',
+			timeout: 300_000
+		},
+		{
+			name: 'build',
+			testDir: './build',
+			// Maven downloads what the application needs the first time
+			timeout: 900_000,
+			expect: { timeout: 30_000 }
+		}
+	]
+});

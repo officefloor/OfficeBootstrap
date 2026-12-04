@@ -57,15 +57,16 @@ To follow a configuration from a file, give `--config <file>`.
 `./try.sh --local` follows `local/configuration.json`, which starts the OfficeAssistant image you built with `~/OfficeAssistant/build-image.sh` without pulling, mounts your `~/.m2/repository`, and offers Claude and Gemini from the images built by `~/OfficeAI_Claude/build-image.sh` and `~/OfficeAI_Gemini/build-image.sh`.
 So nothing needs publishing: `./try.sh --local`, or `./try.sh --jvm --local`.
 
-The end to end test starts OfficeAssistant and the deterministic mock AI through the native program:
+The end to end tests are driven by Playwright, in two parts:
 
 ```bash
 mvn -Pnative package
+(cd e2e && npm ci && npx playwright install chromium && npx playwright test --project=setup)
 ./e2e/run.sh
 ```
 
-It checks prompts, files, OfficeBuild MCP calls and questions, using its own network, containers, folders and ports.
-It runs in the Linux pipeline. The native build and tests on Windows and Mac cover the operating system specific parts.
+The setup test runs the native program with a configuration of stand ins for Docker and xpra, and drives its setup page. It runs on Linux, Windows and Mac.
+`./e2e/run.sh` starts OfficeAssistant and the deterministic mock AI through the native program, then builds an application through OfficeAssistant's page. It needs Docker, so it runs on Linux.
 See [e2e/README.md](e2e/README.md).
 
 ## Releasing

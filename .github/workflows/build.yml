@@ -71,6 +71,33 @@ jobs:
         shell: bash
         run: ./target/${{ matrix.program }} --version
 
+      # The program follows a configuration on this system, with stand ins for
+      # Docker and xpra, while Playwright drives its setup page in a browser.
+      # Proves every kind of step runs natively here. See e2e/README.md.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      - name: Setup end to end
+        shell: bash
+        working-directory: e2e
+        env:
+          OFFICEBOOTSTRAP: ${{ github.workspace }}/target/${{ matrix.program }}
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npx playwright test --project=setup
+
+      - name: Keep the setup report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: setup-report-${{ matrix.name }}
+          path: e2e/playwright-report
+          if-no-files-found: ignore
+
       # ---------------------------------------------------------------
       # Windows signing, commented out until the certificate is registered.
       #
@@ -104,8 +131,10 @@ jobs:
           path: target/${{ matrix.program }}
           if-no-files-found: error
 
-  # The containers run Linux on every system, so one end to end job is enough.
-  # The native jobs above cover the operating system specific parts.
+  # The containers run Linux on every system, and GitHub's Windows and Mac
+  # runners can not run Linux containers, so building through OfficeAssistant
+  # is tested here. The native jobs above cover the operating system specific
+  # parts, with their setup end to end test.
   end-to-end:
     name: End to end
     needs: native
@@ -126,6 +155,18 @@ jobs:
       - name: Make the program runnable
         run: chmod +x target/officebootstrap
 
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      - name: Install Playwright
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -140,12 +181,22 @@ jobs:
           OFFICEBOOTSTRAP: ${{ github.workspace }}/target/officebootstrap
         run: ./e2e/run.sh
 
+      - name: Keep the build report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-report
+          path: e2e/playwright-report
+          if-no-files-found: ignore
+
   # One program for both Apple silicon and Intel Macs, so there is one download
   macos-universal:
     name: Native macos-universal
     needs: native
     runs-on: macos-15
     steps:
+      - uses: actions/checkout@v7
+
       - uses: actions/download-artifact@v8
         with:
           pattern: officebootstrap-macos-*
@@ -159,6 +210,22 @@ jobs:
           chmod +x officebootstrap
           lipo -info officebootstrap
           ./officebootstrap --version
+
+      # The program people download, following the stand in configuration
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      - name: Setup end to end
+        working-directory: e2e
+        env:
+          OFFICEBOOTSTRAP: ${{ github.workspace }}/officebootstrap
+        run: |
+          npm ci
+          npx playwright install chromium
+          npx playwright test --project=setup
 
       # ---------------------------------------------------------------
       # Mac signing and notarising, commented out until the Apple

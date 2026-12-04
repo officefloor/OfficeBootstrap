@@ -1,0 +1,15 @@
+{
+	"name": "officebootstrap-e2e",
+	"private": true,
+	"description": "End to end tests of OfficeBootstrap and OfficeAssistant, driven by Playwright",
+	"license": "Apache-2.0",
+	"type": "module",
+	"scripts": {
+		"setup": "playwright test --project=setup",
+		"build": "playwright test --project=build"
+	},
+	"devDependencies": {
+		"@playwright/test": "1.65.2",
+		"@types/node": "22.20.7"
+	}
+}

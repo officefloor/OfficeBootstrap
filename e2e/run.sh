@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# Runs OfficeAssistant end to end with the deterministic mock AI.
+# Runs OfficeAssistant end to end with the deterministic mock AI, building an
+# application through OfficeAssistant's page with Playwright.
 #
 #   ./e2e/run.sh
 #
@@ -9,7 +10,8 @@
 #   OFFICEASSISTANT_IMAGE=ghcr.io/officefloor/officeassistant:edge \
 #   OFFICEAI_MOCK_IMAGE=ghcr.io/officefloor/officeai-mock:edge ./e2e/run.sh
 #
-# Needs Docker and the native OfficeBootstrap program at target/officebootstrap.
+# Needs Docker, Node, and the native OfficeBootstrap program at
+# target/officebootstrap.
 # The test uses its own network, containers, folders and ports, so it does not
 # touch a running OfficeAssistant.
 
@@ -79,7 +81,7 @@ sed \
 	-e "s|__DEV__|$DEV_FOLDER|g" \
 	-e "s|__ASSISTANT_IMAGE__|$ASSISTANT_IMAGE|g" \
 	-e "s|__MOCK_IMAGE__|$MOCK_IMAGE|g" \
-	e2e/configuration.template.json > "$CONFIG"
+	e2e/build/configuration.template.json > "$CONFIG"
 
 # Start OfficeAssistant and the mock through the native program
 "$OFFICEBOOTSTRAP" --config "$CONFIG" --console
@@ -95,8 +97,18 @@ done
 curl --fail --silent http://127.0.0.1:17878/api/status > /dev/null
 curl --fail --silent http://127.0.0.1:14502/health > /dev/null
 
-# Drive the solution
-python3 e2e/test.py --assistant http://127.0.0.1:17878 --control http://127.0.0.1:14502 --dev "$DEV_FOLDER"
+# Build an application through OfficeAssistant's page
+(
+	cd e2e
+	if [[ ! -d node_modules ]]; then
+		npm ci
+	fi
+	npx playwright install chromium
+	OFFICEASSISTANT_URL=http://127.0.0.1:17878 \
+	OFFICEAI_MOCK_CONTROL_URL=http://127.0.0.1:14502 \
+	OFFICEASSISTANT_DEV="$DEV_FOLDER" \
+		npx playwright test --project=build
+)
 
 echo
 echo "End to end test passed."

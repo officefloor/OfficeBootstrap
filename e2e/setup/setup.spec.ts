@@ -1,0 +1,271 @@
+// Confirms the native program follows a configuration on this system: Linux,
+// Windows or Mac.
+//
+// Docker is not needed. The configuration installs and starts a stand in
+// container engine, and shows windows with a stand in xpra, using every kind of
+// step: tell, a download over HTTPS checked by its SHA 256, run (kept, detached
+// and interactive), wait and mergeJson. The person's setup page is driven in a
+// real browser, as a person would.
+
+import { expect, test } from '@playwright/test';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ARCH, freePort, ProgramRun, SYSTEM } from '../support/program';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const standins = join(here, 'standins');
+
+// LICENSE.txt at the commit the configuration downloads it from
+const LICENSE_SHA256 = 'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30';
+
+// The program ends once no page asks for its state. On Windows and Mac the
+// system's own browser also opened the page, and moves on in its own time.
+const BROWSER_ENDS = 150_000;
+
+interface Ports {
+	assistant: number;
+	xpra: number;
+	aiXpra: number;
+}
+
+/**
+ * A home folder of its own, with the stand ins ready to install, xpra already
+ * installed, and a configuration to follow.
+ */
+class Home {
+
+	readonly folder = mkdtempSync(join(tmpdir(), 'officebootstrap-setup-'));
+
+	readonly config = join(this.folder, 'configuration.json');
+
+	constructor(readonly ports: Ports, sha256 = LICENSE_SHA256) {
+
+		// The stand ins the configuration installs from
+		mkdirSync(join(this.folder, 'standins'));
+		for (const file of readdirSync(standins)) {
+			copyFileSync(join(standins, file), join(this.folder, 'standins', file));
+		}
+
+		// xpra is already on this computer
+		mkdirSync(join(this.folder, 'bin'));
+		for (const file of ['xpra', 'xpra.cmd', 'xpra.mjs']) {
+			copyFileSync(join(standins, file), join(this.folder, 'bin', file));
+		}
+
+		// Linux CI has no desktop for xdg-open, so the test's browser opens the page
+		mkdirSync(join(this.folder, 'path'));
+		copyFileSync(join(standins, 'xdg-open'), join(this.folder, 'path', 'xdg-open'));
+
+		if (process.platform !== 'win32') {
+			for (const file of ['install', 'engine', 'xpra', 'xdg-open']) {
+				chmodSync(join(this.folder, 'standins', file), 0o755);
+			}
+			chmodSync(join(this.folder, 'bin', 'xpra'), 0o755);
+			chmodSync(join(this.folder, 'path', 'xdg-open'), 0o755);
+		}
+
+		// A settings file the configuration merges into, keeping what is there
+		writeFileSync(join(this.folder, 'standin-settings.json'), JSON.stringify({ kept: 'yes' }));
+
+		const template = readFileSync(join(here, 'configuration.template.json'), 'utf8');
+		writeFileSync(this.config, template
+			.replaceAll('__ASSISTANT_PORT__', String(ports.assistant))
+			.replaceAll('__XPRA_PORT__', String(ports.xpra))
+			.replaceAll('__AI_XPRA_PORT__', String(ports.aiXpra))
+			.replaceAll('__SHA256__', sha256));
+	}
+
+	/** Runs the program in this home, following this home's configuration. */
+	run(args: string[] = [], input?: string): ProgramRun {
+		const env = { ...process.env };
+		if (process.platform === 'linux') {
+			env.PATH = join(this.folder, 'path') + delimiter + (env.PATH ?? '');
+		}
+		return new ProgramRun({ home: this.folder, args: ['--config', this.config, ...args], input, env });
+	}
+
+	/** Each command given to the stand in engine, newest last. */
+	engineCommands(): string[][] {
+		return lines(join(this.folder, 'standin', 'engine.log'));
+	}
+
+	/** Each command given to the stand in xpra, newest last. */
+	xpraCommands(): string[][] {
+		return lines(join(this.folder, 'standin', 'xpra.log'));
+	}
+
+	/** The images the stand in engine was asked to run, in order. */
+	started(): string[] {
+		return this.engineCommands().filter((command) => command[0] === 'run').map((command) => command[command.length - 1]);
+	}
+
+	/** Stops the stand in containers, then removes the home. */
+	remove(): void {
+		const containers = join(this.folder, 'standin', 'containers');
+		if (existsSync(containers)) {
+			for (const file of readdirSync(containers)) {
+				try {
+					process.kill(JSON.parse(readFileSync(join(containers, file), 'utf8')).pid);
+				} catch {
+					// Already stopped
+				}
+			}
+		}
+		try {
+			rmSync(this.folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+		} catch {
+			// Windows may still hold a file of a stopped process. It is in the temporary folder.
+		}
+	}
+}
+
+function lines(file: string): string[][] {
+	if (!existsSync(file)) {
+		return [];
+	}
+	return readFileSync(file, 'utf8').split('\n').filter((line) => line.trim()).map((line) => JSON.parse(line));
+}
+
+async function ports(): Promise<Ports> {
+	return { assistant: await freePort(), xpra: await freePort(), aiXpra: await freePort() };
+}
+
+test.describe('starting three times in one home', () => {
+	test.describe.configure({ mode: 'serial' });
+
+	let home: Home;
+
+	test.beforeAll(async () => {
+		home = new Home(await ports());
+	});
+
+	test.afterAll(() => home?.remove());
+
+	test('first start installs the engine, asks which AI, then opens OfficeAssistant', async ({ page }) => {
+		const run = home.run();
+		const setup = await run.setupPage();
+		const opened = Date.now();
+		await page.goto(setup);
+
+		// What is happening, with a progress bar and Set up again from the start
+		await expect(page.locator('#heading')).not.toBeEmpty();
+		await expect(page.getByRole('progressbar', { name: 'Setup progress' })).toBeVisible();
+		await expect(page.locator('#activity')).not.toBeEmpty();
+		await expect(page.getByRole('button', { name: 'Set up again' })).toBeVisible();
+
+		// Which AI, asked before anything starts
+		await expect(page.locator('#question-text')).toHaveText('Which AI would you like to use?');
+		await page.locator('#choices button', { hasText: 'Second AI' }).click();
+
+		// Installing needs the person's approval
+		await expect(page.locator('#question-text')).toContainText('Install Stand in engine now?');
+		await page.getByRole('button', { name: 'Yes' }).click();
+
+		// Handed over to OfficeAssistant, after the page was shown at least 3 seconds
+		await page.waitForURL(`http://localhost:${home.ports.assistant}/**`, { timeout: 120_000 });
+		await expect(page.locator('h1')).toHaveText('Stand in standin-officeassistant');
+		expect(Date.now() - opened).toBeGreaterThanOrEqual(3_000);
+		expect(await run.ended(BROWSER_ENDS)).toBe(0);
+
+		// Downloaded over HTTPS, checked, and given to the installer
+		const download = JSON.parse(readFileSync(join(home.folder, 'standin', 'install.log'), 'utf8')).download;
+		expect(existsSync(download)).toBe(true);
+
+		// Merged into the settings file, keeping what was there
+		expect(JSON.parse(readFileSync(join(home.folder, 'standin-settings.json'), 'utf8')))
+			.toEqual({ kept: 'yes', engine: { installedFor: `${SYSTEM}-${ARCH}` } });
+
+		// The folders
+		for (const folder of ['user', 'dev', 'ai/first/home', 'ai/second/home']) {
+			expect(existsSync(join(home.folder, 'officefloor', folder)), folder).toBe(true);
+		}
+
+		// The network, then OfficeAssistant, then only the chosen AI
+		const commands = home.engineCommands();
+		expect(commands).toContainEqual(['network', 'create', 'standin-network']);
+		expect(home.started()).toEqual(['standin/officeassistant:1', 'standin/second-ai:1']);
+		const assistant = commands.find((command) => command[0] === 'run' && command.includes('standin/officeassistant:1'))!;
+		expect(assistant).toEqual(expect.arrayContaining([
+			'--network', 'standin-network',
+			'--publish', `127.0.0.1:${home.ports.assistant}:7878`,
+			'--env', `STANDIN_SYSTEM=${SYSTEM}-${ARCH}`
+		]));
+		const slashed = (path: string) => path.replaceAll('\\', '/');
+		const volumes = assistant.filter((argument) => /:\/(home\/assistant|work)$/.test(argument)).map(slashed);
+		expect(volumes).toEqual([
+			`${slashed(home.folder)}/officefloor/user:/home/assistant`,
+			`${slashed(home.folder)}/officefloor/dev:/work`
+		]);
+
+		// Both windows shown with xpra
+		expect(home.xpraCommands()).toEqual(expect.arrayContaining([
+			['attach', `tcp://127.0.0.1:${home.ports.xpra}`],
+			['attach', `tcp://127.0.0.1:${home.ports.aiXpra}`]
+		]));
+
+		// The choice is remembered
+		const settings = JSON.parse(readFileSync(join(home.folder, '.officeassistant', 'settings.json'), 'utf8'));
+		expect(JSON.stringify(settings)).toContain('second');
+
+		// On Linux the stand in opened the page
+		if (process.platform === 'linux') {
+			expect(readFileSync(join(home.folder, 'standin', 'opened.log'), 'utf8')).toContain(setup);
+		}
+	});
+
+	test('next start asks nothing, using what was chosen', async () => {
+		const run = home.run(['--console']);
+		expect(await run.ended()).toBe(0);
+		expect(run.output).not.toContain('Which AI would you like to use?');
+		expect(run.output).not.toContain('(yes or no)');
+		expect(run.output).toContain('Not yet published is not available yet, so carrying on without it.');
+		expect(run.output).toContain(`OfficeAssistant is ready at http://localhost:${home.ports.assistant}`);
+		expect(home.started()).not.toContain('standin/first-ai:1');
+	});
+
+	test('set up again shows every choice, marking the current one', async ({ page }) => {
+		const run = home.run();
+		await page.goto(await run.setupPage());
+		await page.getByRole('button', { name: 'Set up again' }).click();
+
+		await expect(page.locator('#question-text')).toHaveText('Which AI would you like to use?');
+		await expect(page.locator('#choices button', { hasText: 'Second AI' })).toContainText('Currently selected.');
+		await page.locator('#choices button', { hasText: 'First AI' }).click();
+
+		await page.waitForURL(`http://localhost:${home.ports.assistant}/**`, { timeout: 120_000 });
+		expect(await run.ended(BROWSER_ENDS)).toBe(0);
+		expect(home.started().at(-1)).toBe('standin/first-ai:1');
+	});
+});
+
+test.describe('setting up in the console', () => {
+
+	let home: Home | undefined;
+
+	test.afterEach(() => home?.remove());
+
+	test('nothing is installed without the person approving it', async () => {
+		home = new Home(await ports());
+		const run = home.run(['--console'], '2\nno\n');
+		expect(await run.ended()).toBe(2);
+		expect(run.output).toContain('Install Stand in engine now?');
+		expect(run.output).toContain('OfficeAssistant was not set up');
+		expect(run.output).toContain('Stand in engine was not installed.');
+		expect(existsSync(join(home.folder, 'bin', 'engine.mjs'))).toBe(false);
+		expect(home.started()).toEqual([]);
+	});
+
+	test('a failed step gives a message for the AI, without personal details', async () => {
+		home = new Home(await ports(), '0'.repeat(64));
+		const run = home.run(['--console'], '1\nyes\n');
+		expect(await run.ended()).toBe(1);
+		expect(run.output).toContain('Something went wrong while trying to install Stand in engine.');
+		expect(run.output).toContain('Paste the message below into your AI');
+		expect(run.output).toContain('its SHA 256 differs');
+		expect(run.output).toContain('The stand in engine needs Node on the PATH.');
+		expect(run.output).not.toContain(home.folder);
+		expect(existsSync(join(home.folder, 'bin', 'engine.mjs'))).toBe(false);
+	});
+});

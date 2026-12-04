@@ -234,14 +234,21 @@ On this computer's own Linux, the xpra client shows the testing window, and `htt
 
 ## End to end tests
 
-`e2e/run.sh` starts OfficeAssistant and `OfficeAI_Mock` through the native program.
-It uses its own Docker network, container names, folders and ports, so it does not touch a running OfficeAssistant.
-The test sends prompts through OfficeAssistant and confirms the mock's replies, a written application file, an OfficeBuild MCP call and a question.
-The mock has no AI provider. Its control port records the turns and is published only on `127.0.0.1`.
+The end to end tests are driven by Playwright, in `e2e`, in two parts.
 
-OfficeAssistant and the mock run as Linux containers in every environment, so one Linux pipeline runs the end to end test.
-The native build and tests run on Linux, Windows and Mac, covering the operating system specific parts of OfficeBootstrap.
-The end to end job is in `.github/workflows/build.yml`, after the native jobs.
+The setup test confirms the native program follows a configuration on each system.
+GitHub's Windows and Mac runners can not run Linux containers, so its configuration installs and starts a stand in container engine, and shows windows with a stand in xpra.
+It uses every kind of step: a download over HTTPS checked by its SHA 256, commands kept, detached and interactive, a wait and a JSON merge.
+Playwright drives the setup page in a browser: choosing the AI, approving the install, being handed over, then starting again, and Set up again.
+In the console it confirms nothing is installed without approval, and that a failure gives a message for the AI without personal details.
+Each native job runs it with the program it built, and the Mac universal program is run too.
+
+The build test, `e2e/run.sh`, starts OfficeAssistant and `OfficeAI_Mock` through the native program.
+It uses its own Docker network, container names, folders and ports, so it does not touch a running OfficeAssistant.
+Playwright types prompts on OfficeAssistant's page. The mock writes a small Maven application, and OfficeBuild's MCP server builds it with its tests inside OfficeAssistant's container.
+The page shows the build passing, then a change that fails its test, a question answered with a button, and the fix passing again.
+The mock has no AI provider. Its control port records the turns and is published only on `127.0.0.1`.
+OfficeAssistant and the mock run as Linux containers, so the build test runs in the Linux job, after the native jobs.
 
 ## Releases
 

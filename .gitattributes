@@ -1,0 +1,7 @@
+# The stand ins for the end to end setup test run on every system
+*.cmd text eol=crlf
+*.sh text eol=lf
+e2e/setup/standins/engine text eol=lf
+e2e/setup/standins/xpra text eol=lf
+e2e/setup/standins/install text eol=lf
+e2e/setup/standins/xdg-open text eol=lf

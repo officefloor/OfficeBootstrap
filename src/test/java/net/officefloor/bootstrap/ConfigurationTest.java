@@ -137,7 +137,7 @@ public class ConfigurationTest {
 
 	@Test
 	public void endToEndConfigurationIsValid() throws Exception {
-		Configuration configuration = read(Path.of("e2e/configuration.template.json"));
+		Configuration configuration = read(Path.of("e2e/build/configuration.template.json"));
 
 		assertEquals("officeassistant-e2e", configuration.containers().get(0).name());
 		assertEquals("officeassistant-ai-e2e", configuration.containers().get(1).name());

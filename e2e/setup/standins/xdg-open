@@ -1,0 +1,6 @@
+#!/bin/sh
+# Stand in for xdg-open on Linux, which needs a desktop the CI runner lacks, so the
+# test's own browser shows the setup page. Records the address in opened.log.
+state="$(dirname "$0")/../standin"
+mkdir -p "$state"
+echo "$1" >> "$state/opened.log"

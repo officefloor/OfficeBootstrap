@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stand in, run by OfficeBootstrap on Linux and Mac. See install.mjs.
+exec node "$(dirname "$0")/install.mjs" "$@"
