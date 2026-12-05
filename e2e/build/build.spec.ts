@@ -20,6 +20,15 @@ const DEV = process.env.OFFICEASSISTANT_DEV;
 /** The first project, seeded from the template with its default name. */
 const PROJECT = 'my-application';
 
+/** The name the person gives the first project, when asked. */
+const NAMED = 'welcome-shop';
+
+/** The questions OfficeAssistant is given, as run.sh mounts them. */
+const QUESTIONS = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'questions.json'), 'utf8'));
+
+/** The container OfficeAssistant runs in, as the configuration names it. */
+const CONTAINER = 'officeassistant-e2e';
+
 /** A change's identifier: when it started. */
 const CHANGE_ID = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z$/;
 
@@ -99,6 +108,34 @@ const RULES = [
 	}
 ];
 
+/** The requirements the AI writes once every question of a new project is answered. */
+function requirements(): string {
+	const answers = QUESTIONS.sets.project.questions.map((question: { id: string; text: string }) => ({
+		id: question.id,
+		question: question.text,
+		answer: question.id === 'name' ? 'Welcome Shop' : `The person's answer to ${question.id}.`
+	}));
+	return JSON.stringify({ version: 1, set: 'project', summary: 'A page that welcomes the shop\'s customers.', answers }, null, 2);
+}
+
+/** The projects, as the page is told them. */
+async function projects(request: APIRequestContext) {
+	return (await request.get(`${ASSISTANT}/api/projects`)).json();
+}
+
+/**
+ * Releases the change, as the release run will: what is left is committed, then
+ * merged into main. Run in OfficeAssistant's container, as its user owns the files.
+ */
+function release(project: string, branch: string) {
+	const git = (...args: string[]) => execFileSync('docker', ['exec', '--workdir', `/work/${project}`, CONTAINER,
+		'git', '-c', 'user.name=Release', '-c', 'user.email=release@officefloor', ...args], { encoding: 'utf8' });
+	git('add', '--all');
+	git('commit', '--quiet', '--allow-empty', '--message', 'The change, as built');
+	git('switch', '--quiet', 'main');
+	git('merge', '--quiet', '--no-ff', '--message', 'Release', branch);
+}
+
 async function control(request: APIRequestContext, path: string, data?: unknown) {
 	const response = await request.post(`${CONTROL}${path}`, { data });
 	expect(response.ok(), `${path} answered ${response.status()}`).toBe(true);
@@ -154,14 +191,14 @@ test.afterEach(async ({ request }) => {
 	await noMockFailures(request);
 });
 
-test('builds an application, finds its mistake, asks a question, then fixes it', async ({ page, request }) => {
+test('works through the questions, builds an application, fixes its mistake, then starts the next change', async ({ page, request }) => {
 	await page.goto(ASSISTANT);
 
 	// Signed in, so straight to the workspace once the first project is set up from the template
 	await expect(page.getByRole('heading', { name: 'What would you like to build?' })).toBeVisible({ timeout: 180_000 });
 	await expect(page.getByText("OfficeAssistant's answers will appear here.")).toBeVisible();
-	const projects = await (await request.get(`${ASSISTANT}/api/projects`)).json();
-	expect(projects).toEqual({
+	const first = await projects(request);
+	expect(first).toEqual({
 		state: 'ready', reason: null, active: PROJECT, projects: [PROJECT], named: false,
 		// Its first change started, with its questions
 		change: { stage: 'new', id: expect.stringMatching(CHANGE_ID) }
@@ -174,31 +211,78 @@ test('builds an application, finds its mistake, asks a question, then fixes it',
 
 		// A Git repository: the template on main, then the change on its own branch,
 		// with its questions and their guidance, all made for the person
-		expect(git(seeded, 'branch', '--show-current')).toEqual([`change/${projects.change.id}`]);
+		expect(git(seeded, 'branch', '--show-current')).toEqual([`change/${first.change.id}`]);
 		expect(git(seeded, 'log', '--format=%s')).toEqual([
-			`Start the change ${projects.change.id}, with its questions`,
+			`Start the change ${first.change.id}, with its questions`,
 			`Set up ${PROJECT} from the template`
 		]);
 		expect(new Set(git(seeded, 'log', '--format=%ae'))).toEqual(new Set([`${LOGIN}-officeassistant@officefloor`]));
-		expect(readFileSync(join(seeded, 'changes', projects.change.id, 'questions.json'), 'utf8'))
+		expect(readFileSync(join(seeded, 'changes', first.change.id, 'questions.json'), 'utf8'))
 			.toContain('What would you like to call it?');
 		// Written in the place the template marks for it, once
 		const agents = readFileSync(join(seeded, 'AGENTS.md'), 'utf8');
-		expect(agents).toContain(`changes/${projects.change.id}/requirements.json`);
+		expect(agents).toContain(`changes/${first.change.id}/requirements.json`);
 		expect(agents.split('<!-- officeassistant:change -->')).toHaveLength(2);
 		expect(agents).not.toContain('OfficeAssistant writes this section when each change starts');
 	}
 
 	// Only the first project, with its default name, so no projects are listed yet
 	await expect(page.getByRole('button', { name: PROJECT })).toHaveCount(0);
+	// No release while the questions are worked through
+	await expect(page.getByRole('button', { name: 'Release' })).toHaveCount(0);
+
+	// The questions, worked through with the person, then the requirements written
+	await control(request, '/rules', {
+		rules: [
+			{ name: 'business', match: 'we run a shop', reply: 'What would you like to call your application?' },
+			{
+				name: 'requirements',
+				match: 'call it welcome shop',
+				reply: 'Thank you. I have what I need to start building.',
+				writeFiles: [{ path: `changes/${first.change.id}/requirements.json`, content: requirements() }]
+			},
+			...RULES
+		]
+	});
+	await send(page, 'We run a shop, and want to welcome our customers');
+	await answered(page, request, 'What would you like to call your application?');
+	await send(page, 'Call it Welcome Shop');
+	await answered(page, request, 'Thank you. I have what I need to start building.');
+
+	// Renamed from the answer, and building starts in a new conversation, with
+	// what was said still shown, so the page reads as one conversation
+	await expect(page.getByRole('button', { name: NAMED, exact: true })).toBeVisible();
+	await expect(page.locator('.ai-answer')).toHaveText([
+		'What would you like to call your application?',
+		'Thank you. I have what I need to start building.'
+	]);
+	expect(await projects(request)).toEqual({
+		state: 'ready', reason: null, active: NAMED, projects: [NAMED], named: true,
+		change: { stage: 'prototyping', id: first.change.id }
+	});
+	// The release button is there, greyed until the release run
+	await expect(page.getByRole('button', { name: 'Release' })).toBeDisabled();
+	if (DEV) {
+		const named = join(DEV, NAMED);
+		expect(existsSync(join(DEV, PROJECT))).toBe(false);
+		expect(git(named, 'branch', '--show-current')).toEqual([`change/${first.change.id}`]);
+		// Made by the AI, for the person
+		expect(git(named, 'log', '-1', '--format=%s|%ae')).toEqual([
+			`Write the requirements of the change ${first.change.id}|${LOGIN}-mock@officefloor`
+		]);
+		const written = JSON.parse(readFileSync(join(named, 'changes', first.change.id, 'requirements.json'), 'utf8'));
+		expect(written.by.login).toBe(LOGIN);
+		expect(written.answers).toHaveLength(QUESTIONS.sets.project.questions.length);
+		expect(readFileSync(join(named, 'AGENTS.md'), 'utf8')).toContain('Build what they ask for');
+	}
 
 	// Make it: written, then built and tested by OfficeBuild
 	await send(page, 'Make a page that welcomes my customers');
-	await answered(page, request, `I made your welcome page, then built and checked it. Built ${PROJECT}, with its tests passing`);
+	await answered(page, request, `I made your welcome page, then built and checked it. Built ${NAMED}, with its tests passing`);
 
 	// A change that breaks its test is caught, and the person is told
 	await send(page, 'Please say good morning first');
-	await answered(page, request, /^I changed the welcome, but it did not pass its checks\. Building my-application failed: [\s\S]*WelcomeTest/);
+	await answered(page, request, /^I changed the welcome, but it did not pass its checks\. Building welcome-shop failed: [\s\S]*WelcomeTest/);
 
 	// A question waits for the person
 	await send(page, 'Ask me what colour the page should be');
@@ -209,26 +293,57 @@ test('builds an application, finds its mistake, asks a question, then fixes it',
 
 	// Fixed, and the build passes again
 	await send(page, 'Please fix it');
-	await answered(page, request, `I fixed the check. Built ${PROJECT}, with its tests passing`);
+	await answered(page, request, `I fixed the check. Built ${NAMED}, with its tests passing`);
 
-	// Every answer is still shown, oldest first
-	await expect(page.locator('.ai-answer')).toHaveCount(4);
+	// Every answer is still shown, oldest first, including the questions'
+	await expect(page.locator('.ai-answer')).toHaveCount(6);
 	await expect(page.locator('.ai-error')).toHaveCount(0);
 
 	// What the mock received and did
 	const record = await (await request.get(`${CONTROL}/record`)).json();
+	// The questions in one conversation, the building in another
+	const sessions = record.turns.map((turn: { session: string }) => turn.session);
+	expect(sessions[1]).toBe(sessions[0]);
+	expect(sessions[2]).not.toBe(sessions[1]);
+	expect(new Set(sessions.slice(2)).size).toBe(1);
 	const builds = record.turns.flatMap((turn: { mcp: { name: string; isError: boolean }[] }) => turn.mcp);
 	expect(builds.map((call: { name: string; isError: boolean }) => [call.name, call.isError]))
 		.toEqual([['build', false], ['build', true], ['build', false]]);
 
 	// What was built, in the person's own folder
 	if (DEV) {
-		const application = join(DEV, PROJECT);
+		const application = join(DEV, NAMED);
 		expect(readFileSync(join(application, WELCOME), 'utf8')).toContain('Good morning, ');
 		expect(existsSync(join(application, 'target', 'welcome-page-1.0.0-SNAPSHOT.jar'))).toBe(true);
 		expect(readFileSync(join(application, 'target', 'surefire-reports', 'shop.WelcomeTest.txt'), 'utf8'))
 			.toContain('Tests run: 1, Failures: 0');
 	}
+
+	// Released, as the release run will, so the page is ready for the next change
+	release(NAMED, `change/${first.change.id}`);
+	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
+		.toEqual({ stage: 'released', id: null });
+	await expect(page.getByRole('button', { name: 'Release' })).toHaveCount(0);
+
+	// Asking for more starts a change, with the lighter questions, in a new
+	// conversation the request is carried into
+	await control(request, '/rules', {
+		rules: [{ name: 'more', match: 'opening hours', reply: 'Which days should the opening hours show?' }, ...RULES]
+	});
+	await send(page, 'Please show our opening hours');
+	await answered(page, request, 'Which days should the opening hours show?');
+	await expect(page.locator('.ai-answer')).toHaveCount(7);
+	const next = (await projects(request)).change;
+	expect(next).toEqual({ stage: 'gathering', id: expect.stringMatching(CHANGE_ID) });
+	expect(next.id).not.toBe(first.change.id);
+	if (DEV) {
+		const named = join(DEV, NAMED);
+		expect(git(named, 'branch', '--show-current')).toEqual([`change/${next.id}`]);
+		expect(JSON.parse(readFileSync(join(named, 'changes', next.id, 'questions.json'), 'utf8')).set).toBe('change');
+	}
+	const turns = (await (await request.get(`${CONTROL}/record`)).json()).turns;
+	expect(turns[turns.length - 1].text).toBe('Please show our opening hours');
+	expect(turns[turns.length - 1].session, 'In the new change\'s conversation').not.toBe(turns[turns.length - 2].session);
 });
 
 test('asks the person to sign in while the AI is signed out', async ({ page, request }) => {
@@ -256,9 +371,10 @@ test('starts a new project, named by the person, from the projects menu', async 
 
 	await page.goto(ASSISTANT);
 	await expect(page.getByRole('heading', { name: 'What would you like to build?' })).toBeVisible();
-	await page.getByRole('button', { name: PROJECT, exact: true }).click();
+	// The first project, named by the person's answer
+	await page.getByRole('button', { name: NAMED, exact: true }).click({ timeout: 30_000 });
 	const menu = page.getByRole('dialog', { name: 'Your projects' });
-	await expect(menu.getByRole('button', { name: PROJECT, exact: true })).toHaveAttribute('aria-current', 'true');
+	await expect(menu.getByRole('button', { name: NAMED, exact: true })).toHaveAttribute('aria-current', 'true');
 	await expect(menu.getByRole('button', { name: 'flower-shop', exact: true })).toBeVisible();
 
 	// The person names it in their own words
