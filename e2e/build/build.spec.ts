@@ -2,9 +2,11 @@
 //
 // run.sh starts OfficeAssistant and the mock AI with the native program first.
 // The mock is told what to answer, which files to write and which of
-// OfficeBuild's MCP tools to call. OfficeBuild really builds and tests the
-// application, inside OfficeAssistant's container, and the mock tells the
-// person what OfficeBuild answered.
+// OfficeBuild's MCP tools to call. It changes the template's own application,
+// as it runs. OfficeBuild really builds and tests it, inside OfficeAssistant's
+// container, and the mock tells the person what OfficeBuild answered. After
+// each turn OfficeAssistant runs the application, on AWS Emulator in its
+// container, in a window of its own.
 
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -65,15 +67,20 @@ function applicationFiles(): { path: string; content: string }[] {
 	return files;
 }
 
-const WELCOME = 'src/main/java/shop/Welcome.java';
-const WELCOME_TEST = 'src/test/java/shop/WelcomeTest.java';
+const GREETING = 'app/src/main/java/app/GreetingApi.java';
+const GREETING_DATA = 'tests/data/greeting.json';
 
 function fileOf(path: string): string {
 	return readFileSync(join(applicationFolder, path), 'utf8');
 }
 
-const GOOD_MORNING = fileOf(WELCOME).replace('"Welcome to the shop, "', '"Good morning, "').replace('" + customer + "."', '" + customer + ". Welcome to the shop."');
-const GOOD_MORNING_TEST = fileOf(WELCOME_TEST).replace('"Welcome to the shop, Sam."', '"Good morning, Sam. Welcome to the shop."');
+const WELCOME = 'Welcome to the shop';
+const GOOD_MORNING = 'Good morning, welcome to the shop';
+const GOOD_MORNING_GREETING = fileOf(GREETING).replace(`"${WELCOME}"`, `"${GOOD_MORNING}"`);
+const GOOD_MORNING_DATA = fileOf(GREETING_DATA).replace(WELCOME, GOOD_MORNING);
+
+/** What the person tried, by kind and prompt, as the AI asks OfficeBuild's usage tool. */
+const USAGE_QUERY = 'filter ispresent(usage) | stats count(*) by usage, prompt';
 
 const BUILD_WITH_TESTS = [{ name: 'build', arguments: { tests: true } }];
 
@@ -88,9 +95,9 @@ const RULES = [
 	{
 		name: 'change',
 		match: 'say good morning',
-		// The AI changes the page but forgets its test, so the check fails
+		// The AI changes the greeting but forgets the tests' data, so the check fails
 		reply: 'I changed the welcome, but it did not pass its checks. {mcp}',
-		writeFiles: [{ path: WELCOME, content: GOOD_MORNING }],
+		writeFiles: [{ path: GREETING, content: GOOD_MORNING_GREETING }],
 		mcp: BUILD_WITH_TESTS
 	},
 	{
@@ -103,8 +110,14 @@ const RULES = [
 		name: 'fix',
 		match: 'fix it',
 		reply: 'I fixed the check. {mcp}',
-		writeFiles: [{ path: WELCOME_TEST, content: GOOD_MORNING_TEST }],
+		writeFiles: [{ path: GREETING_DATA, content: GOOD_MORNING_DATA }],
 		mcp: BUILD_WITH_TESTS
+	},
+	{
+		name: 'usage',
+		match: 'what did i try',
+		reply: '{mcp}',
+		mcp: [{ name: 'usage', arguments: { query: USAGE_QUERY } }]
 	}
 ];
 
@@ -134,6 +147,50 @@ function release(project: string, branch: string) {
 	git('commit', '--quiet', '--allow-empty', '--message', 'The change, as built');
 	git('switch', '--quiet', 'main');
 	git('merge', '--quiet', '--no-ff', '--message', 'Release', branch);
+}
+
+/** Runs a command in OfficeAssistant's container, giving what it wrote. */
+function inContainer(...command: string[]): string {
+	return execFileSync('docker', ['exec', CONTAINER, ...command], { encoding: 'utf8' });
+}
+
+/** Whether the application's window is shown on the display the person sees. */
+function windowShown(): boolean {
+	const tree = inContainer('sh', '-c', 'DISPLAY=:100 xwininfo -root -tree');
+	return [...tree.matchAll(/"OfficeAssistantApplication"\)\s+(\d+)x(\d+)/g)]
+		.some((shown) => Number(shown[1]) > 50 && Number(shown[2]) > 50);
+}
+
+/** The application's state, as the page is told it. */
+async function application(request: APIRequestContext) {
+	return (await request.get(`${ASSISTANT}/api/application`)).json();
+}
+
+/**
+ * Waits for the application to run once the AI has answered, then checks it
+ * answers inside the container with the greeting, and its window is open.
+ */
+async function tried(page: Page, request: APIRequestContext, greeting: string) {
+	await expect(page.getByText('Your application is open in its own window.')).toBeVisible({ timeout: 600_000 });
+	expect(await application(request)).toEqual({ state: 'running', reason: null });
+	expect(JSON.parse(inContainer('curl', '--silent', '--insecure', 'https://localhost:8443/api/greeting')))
+		.toEqual({ message: greeting });
+	await expect.poll(windowShown, { timeout: 30_000 }).toBe(true);
+}
+
+/** The usage lines kept of a prompt, in the project's history. */
+function usageLines(project: string, change: string, prompt: string): { usage: string; change: string; prompt: string }[] {
+	const file = join(DEV as string, project, 'changes', change, `${prompt}.usage.jsonl`);
+	return existsSync(file)
+		? readFileSync(file, 'utf8').split('\n').filter((line) => line.length > 0).map((line) => JSON.parse(line))
+		: [];
+}
+
+/** Sends a prompt while trying the application, which is stopped and its window closed. */
+async function sendWhileTrying(page: Page, request: APIRequestContext, text: string) {
+	await send(page, text);
+	await expect.poll(async () => (await application(request)).state, { timeout: 10_000 }).not.toBe('running');
+	await expect.poll(windowShown, { timeout: 10_000 }).toBe(false);
 }
 
 async function control(request: APIRequestContext, path: string, data?: unknown) {
@@ -262,6 +319,14 @@ test('works through the questions, builds an application, fixes its mistake, the
 	});
 	// The release button is there, greyed until the release run
 	await expect(page.getByRole('button', { name: 'Release' })).toBeDisabled();
+
+	// The application, as the template made it, run for the person to try
+	await tried(page, request, 'Hello, from your new application');
+	if (DEV) {
+		// What the person did in it is kept with the prompt being tried, naming it
+		await expect.poll(() => usageLines(NAMED, first.change.id, '0000').map((line) => [line.usage, line.change, line.prompt]),
+			{ timeout: 60_000 }).toContainEqual(['page', first.change.id, '0000']);
+	}
 	if (DEV) {
 		const named = join(DEV, NAMED);
 		expect(existsSync(join(DEV, PROJECT))).toBe(false);
@@ -276,27 +341,36 @@ test('works through the questions, builds an application, fixes its mistake, the
 		expect(readFileSync(join(named, 'AGENTS.md'), 'utf8')).toContain('Build what they ask for');
 	}
 
-	// Make it: written, then built and tested by OfficeBuild
-	await send(page, 'Make a page that welcomes my customers');
+	// Make it: written, then built and tested by OfficeBuild, then tried
+	await sendWhileTrying(page, request, 'Make a page that welcomes my customers');
 	await answered(page, request, `I made your welcome page, then built and checked it. Built ${NAMED}, with its tests passing`);
+	await tried(page, request, WELCOME);
 
-	// A change that breaks its test is caught, and the person is told
-	await send(page, 'Please say good morning first');
-	await answered(page, request, /^I changed the welcome, but it did not pass its checks\. Building welcome-shop failed: [\s\S]*WelcomeTest/);
+	// A change that breaks its test is caught, and the person is told. It still
+	// runs, as only its test fails, so the person can try it.
+	await sendWhileTrying(page, request, 'Please say good morning first');
+	await answered(page, request, /^I changed the welcome, but it did not pass its checks\. Building welcome-shop failed: [\s\S]*BlackBoxTest/);
+	await tried(page, request, GOOD_MORNING);
 
 	// A question waits for the person
-	await send(page, 'Ask me what colour the page should be');
+	await sendWhileTrying(page, request, 'Ask me what colour the page should be');
 	await expect(page.locator('.ai-question')).toContainText('Which colour would you like for the page?');
 	await expect(page.getByText('OfficeAssistant is waiting for your answer.')).toBeVisible();
 	await page.locator('.ai-question').getByRole('button', { name: 'Blue' }).click();
 	await answered(page, request, 'I will make the page Blue.');
 
 	// Fixed, and the build passes again
-	await send(page, 'Please fix it');
+	await sendWhileTrying(page, request, 'Please fix it');
 	await answered(page, request, `I fixed the check. Built ${NAMED}, with its tests passing`);
+	await tried(page, request, GOOD_MORNING);
+
+	// The AI asks what the person tried, from the usage lines in the emulator's log group
+	await sendWhileTrying(page, request, 'What did I try?');
+	await answered(page, request, /"usage":"page"[^}]*"prompt":"0000"|"prompt":"0000"[^}]*"usage":"page"/);
+	await tried(page, request, GOOD_MORNING);
 
 	// Every answer is still shown, oldest first, including the questions'
-	await expect(page.locator('.ai-answer')).toHaveCount(6);
+	await expect(page.locator('.ai-answer')).toHaveCount(7);
 	await expect(page.locator('.ai-error')).toHaveCount(0);
 
 	// What the mock received and did
@@ -308,14 +382,13 @@ test('works through the questions, builds an application, fixes its mistake, the
 	expect(new Set(sessions.slice(2)).size).toBe(1);
 	const builds = record.turns.flatMap((turn: { mcp: { name: string; isError: boolean }[] }) => turn.mcp);
 	expect(builds.map((call: { name: string; isError: boolean }) => [call.name, call.isError]))
-		.toEqual([['build', false], ['build', true], ['build', false]]);
+		.toEqual([['build', false], ['build', true], ['build', false], ['usage', false]]);
 
 	// What was built, in the person's own folder
 	if (DEV) {
-		const application = join(DEV, NAMED);
-		expect(readFileSync(join(application, WELCOME), 'utf8')).toContain('Good morning, ');
-		expect(existsSync(join(application, 'target', 'welcome-page-1.0.0-SNAPSHOT.jar'))).toBe(true);
-		expect(readFileSync(join(application, 'target', 'surefire-reports', 'shop.WelcomeTest.txt'), 'utf8'))
+		const built = join(DEV, NAMED);
+		expect(readFileSync(join(built, GREETING), 'utf8')).toContain(GOOD_MORNING);
+		expect(readFileSync(join(built, 'app', 'target', 'surefire-reports', 'app.BlackBoxTest.txt'), 'utf8'))
 			.toContain('Tests run: 1, Failures: 0');
 	}
 
@@ -324,15 +397,26 @@ test('works through the questions, builds an application, fixes its mistake, the
 	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
 		.toEqual({ stage: 'released', id: null });
 	await expect(page.getByRole('button', { name: 'Release' })).toHaveCount(0);
+	const keptBefore = DEV ? usageLines(NAMED, first.change.id, '0000').length : 0;
 
 	// Asking for more starts a change, with the lighter questions, in a new
 	// conversation the request is carried into
 	await control(request, '/rules', {
 		rules: [{ name: 'more', match: 'opening hours', reply: 'Which days should the opening hours show?' }, ...RULES]
 	});
-	await send(page, 'Please show our opening hours');
+	await sendWhileTrying(page, request, 'Please show our opening hours');
 	await answered(page, request, 'Which days should the opening hours show?');
-	await expect(page.locator('.ai-answer')).toHaveCount(7);
+	await expect(page.locator('.ai-answer')).toHaveCount(8);
+
+	// Tried again, as released, so what the person does before the next
+	// change's first prompt belongs to the released change's last prompt
+	await tried(page, request, GOOD_MORNING);
+	if (DEV) {
+		await expect.poll(() => usageLines(NAMED, first.change.id, '0000').length, { timeout: 60_000 })
+			.toBeGreaterThan(keptBefore);
+		const last = usageLines(NAMED, first.change.id, '0000').at(-1)!;
+		expect([last.change, last.prompt]).toEqual([first.change.id, '0000']);
+	}
 	const next = (await projects(request)).change;
 	expect(next).toEqual({ stage: 'gathering', id: expect.stringMatching(CHANGE_ID) });
 	expect(next.id).not.toBe(first.change.id);

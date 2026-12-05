@@ -18,9 +18,11 @@
 #   OFFICEASSISTANT_IMAGE=ghcr.io/officefloor/officeassistant:0.1.0 \
 #   OFFICEAI_MOCK_IMAGE=ghcr.io/officefloor/officeai-mock:0.1.0 ./e2e/run.sh
 #
-# Such an image seeds the first project from the template on Maven Central.
-# Until it is published, OFFICEASSISTANT_TEMPLATE_REPOSITORY names a Maven
-# repository holding it, as CI does.
+# Such an image seeds the first project from the template on Maven Central,
+# and builds it with OfficeBuild and OfficeCloud from there. Until they are
+# published, OFFICEASSISTANT_UNPUBLISHED_REPOSITORY names a Maven repository
+# holding them, and the local registry gives OfficeCloud's Vite plugin, as CI
+# does. The registry is used whenever it is running.
 #
 # Set E2E_IMAGES_BUILT=true to use the local images as they are, without
 # building them again, as build-all.sh does once it has built them.
@@ -48,10 +50,13 @@ REGISTRY="officeassistant-registry"
 LOCAL=false
 if [[ "$ASSISTANT_IMAGE" == *:local ]]; then
 	LOCAL=true
-	if ! curl --fail --silent --output /dev/null http://127.0.0.1:4873/-/ping; then
-		echo "The local registry is not running. Start it with ~/OfficeCloud/frontend/vite-plugin/install-local.sh" >&2
-		exit 1
-	fi
+fi
+USE_REGISTRY=false
+if curl --fail --silent --output /dev/null http://127.0.0.1:4873/-/ping; then
+	USE_REGISTRY=true
+elif [[ "$LOCAL" == true ]]; then
+	echo "The local registry is not running. Start it with ~/OfficeCloud/frontend/vite-plugin/install-local.sh" >&2
+	exit 1
 fi
 
 TMP="$(mktemp -d)"
@@ -120,27 +125,37 @@ sed \
 	-e "s|__QUESTIONS__|$PWD/e2e/build/questions.json|g" \
 	e2e/build/configuration.template.json > "$CONFIG"
 
-# Locally, what is built on this computer, as in local/configuration.json
-if [[ "$LOCAL" == true ]]; then
+# Gives OfficeAssistant's container more arguments
+add_arguments() {
 	node -e '
 		const fs = require("fs");
-		const [file, repository, registry] = process.argv.slice(1);
+		const [file, ...added] = process.argv.slice(1);
 		const configuration = JSON.parse(fs.readFileSync(file, "utf8"));
 		const assistant = configuration.containers.find((container) => container.name === "officeassistant-e2e");
-		assistant.runArguments.push(
-			"--volume", repository + ":/home/assistant/.m2/repository",
-			"--env", "pnpm_config_registry=http://" + registry + ":4873/",
-			"--env", "pnpm_config_minimum_release_age_exclude=[\"@officefloor/*\"]");
+		assistant.runArguments.push(...added);
 		fs.writeFileSync(file, JSON.stringify(configuration, null, "\t"));
-	' "$CONFIG" "$HOME/.m2/repository" "$REGISTRY"
+	' "$CONFIG" "$@"
+}
+
+# Locally, what is built on this computer, as in local/configuration.json
+if [[ "$LOCAL" == true ]]; then
+	add_arguments --volume "$HOME/.m2/repository:/home/assistant/.m2/repository"
 fi
 
-# Otherwise the template the first project is seeded from, while it is not
-# published, from the Maven repository named, as CI packages it
-if [[ "$LOCAL" != true && -n "${OFFICEASSISTANT_TEMPLATE_REPOSITORY:-}" ]]; then
-	mkdir -p "$USER_FOLDER/.m2/repository/net/officefloor/build"
-	cp -r "$OFFICEASSISTANT_TEMPLATE_REPOSITORY/net/officefloor/build/template" \
-		"$USER_FOLDER/.m2/repository/net/officefloor/build/"
+# The local registry, for the npm packages not yet published
+if [[ "$USE_REGISTRY" == true ]]; then
+	add_arguments --env "pnpm_config_registry=http://$REGISTRY:4873/" \
+		--env 'pnpm_config_minimum_release_age_exclude=["@officefloor/*"]'
+fi
+
+# Otherwise what is not yet published, from the Maven repository named, as CI
+# builds it: the template the first project is seeded from, and OfficeBuild and
+# OfficeCloud, which build and run it
+if [[ "$LOCAL" != true && -n "${OFFICEASSISTANT_UNPUBLISHED_REPOSITORY:-}" ]]; then
+	mkdir -p "$USER_FOLDER/.m2/repository/net/officefloor"
+	cp -r "$OFFICEASSISTANT_UNPUBLISHED_REPOSITORY/net/officefloor/build" \
+		"$OFFICEASSISTANT_UNPUBLISHED_REPOSITORY/net/officefloor/cloud" \
+		"$USER_FOLDER/.m2/repository/net/officefloor/"
 	chmod -R a+rwX "$USER_FOLDER/.m2"
 fi
 
@@ -162,7 +177,9 @@ if ! grep --quiet --line-regexp "http://localhost:17878" "$TMP/opened" 2> /dev/n
 fi
 
 # The local registry joins this test's network, so OfficeAssistant reaches it by name
-if [[ "$LOCAL" == true ]]; then
+if [[ "$USE_REGISTRY" == true ]]; then
+	# Forced, so an entry left by a run that was stopped part way is cleared
+	docker network disconnect --force officeassistant-e2e "$REGISTRY" > /dev/null 2>&1 || true
 	docker network connect officeassistant-e2e "$REGISTRY"
 	docker exec officeassistant-e2e pnpm view @officefloor/officecloud-vite version > /dev/null || {
 		echo "OfficeAssistant can not find @officefloor/officecloud-vite in the local registry" >&2

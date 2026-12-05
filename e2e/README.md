@@ -61,14 +61,17 @@ The script:
 
 When the page opens, OfficeAssistant seeds the first project, `my-application`, from OfficeBuild's template, showing a progress bar. The test checks the template's files are there, with OfficeBuild's version and the project's name written in.
 
-The test tells the mock what to answer, which files to write and which of OfficeBuild's MCP tools to call. The mock writes `build/application` into that project, a small Maven application, and OfficeBuild builds it with its tests inside OfficeAssistant's container. The mock puts OfficeBuild's answer in its reply, so the page shows what really happened:
+The test tells the mock what to answer, which files to write and which of OfficeBuild's MCP tools to call. The mock changes the template's own application with the files in `build/application`, its greeting and the tests' data, and OfficeBuild builds it with its black box tests inside OfficeAssistant's container. The mock puts OfficeBuild's answer in its reply, so the page shows what really happened:
 
-1. The application is made, and its tests pass.
-2. A change that breaks its test is caught, and the page says why.
-3. A question waits for the person, who answers with a button.
-4. The fix passes again.
-5. While the AI is signed out, the page asks the person to sign in.
-6. Once there is a second project, the menu at the top right lists them, and the person starts a new one in their own words. It is seeded, and the conversation moves to it.
+1. Once the questions are answered, the application runs for the person to try: on AWS Emulator in the container, answering there, with its window open on the xpra display.
+2. The application is made, and its tests pass. Each prompt sent stops it and closes its window, and it runs again once the AI answers.
+3. A change that breaks its test is caught, and the page says why. It still runs, as only its test fails.
+4. A question waits for the person, who answers with a button.
+5. The fix passes again.
+6. What the person did in the window, its page loaded, is kept in the usage file of the prompt tried, naming it, and the mock's call of `usage` answers it from the emulator's log group.
+7. Once released, asking for more starts the next change, and what is done before its first prompt is kept with the released change's last prompt.
+8. While the AI is signed out, the page asks the person to sign in.
+9. Once there is a second project, the menu at the top right lists them, and the person starts a new one in their own words. It is seeded, and the conversation moves to it.
 
 The first build downloads what Maven needs into the test's own user folder, so it takes a minute or two.
 
@@ -78,7 +81,7 @@ It builds both images locally first, from `~/OfficeAssistant` and `~/OfficeAI_Mo
 
 With the local OfficeAssistant image, it uses what is built on this computer, as `local/configuration.json` does. It mounts `~/.m2/repository`, and OfficeAssistant takes npm packages from the local registry, `officeassistant-registry`, which joins the test's network while it runs. The registry must be running: OfficeCloud's `frontend/vite-plugin/install-local.sh` starts it. So the whole solution is proven together with nothing published.
 
-CI uses the images pinned instead: OfficeAssistant's in `site/configuration.json`, and the mock's in `build/mock-image`. `fetch-image.sh` puts each in the container cache. A released image is pulled. One not yet released, as while developing its next version, is loaded from the artifact its repository's build of `main` keeps, which needs the secret `IMAGE_ARTIFACTS_TOKEN`. With neither, it fails, saying which repository's Image workflow to run by hand on `main`. The template is not published either, so CI packages it from OfficeTemplate, and `run.sh` copies it into the test's Maven repository from the folder `OFFICEASSISTANT_TEMPLATE_REPOSITORY` names. The same works locally, with `GH_TOKEN` set, such as from `gh auth token`:
+CI uses the images pinned instead: OfficeAssistant's in `site/configuration.json`, and the mock's in `build/mock-image`. `fetch-image.sh` puts each in the container cache. A released image is pulled. One not yet released, as while developing its next version, is loaded from the artifact its repository's build of `main` keeps, which needs the secret `IMAGE_ARTIFACTS_TOKEN`. With neither, it fails, saying which repository's Image workflow to run by hand on `main`. The template, OfficeCloud, OfficeBuild and the Vite plugin are not published either, and the application is built and run with them. So CI builds each from its repository into a Maven repository, and `run.sh` copies them into the test's own from the folder `OFFICEASSISTANT_UNPUBLISHED_REPOSITORY` names. CI starts the local registry with OfficeCloud's `install-local.sh`, and `run.sh` gives it to OfficeAssistant whenever it is running. The same works locally, with `GH_TOKEN` set, such as from `gh auth token`:
 
 ```bash
 GH_TOKEN=$(gh auth token) ./e2e/fetch-image.sh ghcr.io/officefloor/officeassistant:0.1.1 officefloor/OfficeAssistant

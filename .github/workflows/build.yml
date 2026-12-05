@@ -186,22 +186,44 @@ jobs:
           echo "OFFICEASSISTANT_IMAGE=$ASSISTANT" >> "$GITHUB_ENV"
           echo "OFFICEAI_MOCK_IMAGE=$MOCK" >> "$GITHUB_ENV"
 
-      # OfficeAssistant seeds the first project from the template. It is not
-      # published until step 12 of OfficeAssistant's lifecycle, so it is
-      # packaged from OfficeTemplate, which needs nothing else built.
+      # OfficeAssistant seeds the first project from the template, then builds
+      # and runs it, with OfficeCloud and OfficeBuild, and the front end with
+      # OfficeCloud's Vite plugin. None is published until step 12 of
+      # OfficeAssistant's lifecycle, so each is built from its repository, into
+      # a Maven repository run.sh gives OfficeAssistant, and the plugin into
+      # the local registry, as OfficeAssistant's own image build does.
+      - name: Check out OfficeCloud
+        uses: actions/checkout@v7
+        with:
+          repository: officefloor/OfficeCloud
+          path: .deps/OfficeCloud
+
+      - name: Check out OfficeBuild
+        uses: actions/checkout@v7
+        with:
+          repository: officefloor/OfficeBuild
+          path: .deps/OfficeBuild
+
       - name: Check out the template
         uses: actions/checkout@v7
         with:
           repository: officefloor/OfficeTemplate
           path: .deps/OfficeTemplate
 
-      - name: Package the template
-        run: mvn -B -ntp -f .deps/OfficeTemplate/release/pom.xml install -Dmaven.repo.local=${{ runner.temp }}/template-m2
+      - name: Build what is not yet published
+        run: |
+          REPOSITORY=${{ runner.temp }}/unpublished-m2
+          mvn -B -ntp -f .deps/OfficeCloud/bom/pom.xml install -DskipTests -Dmaven.repo.local=$REPOSITORY
+          mvn -B -ntp -f .deps/OfficeBuild/bom/pom.xml install -DskipTests -Dmaven.repo.local=$REPOSITORY
+          mvn -B -ntp -f .deps/OfficeTemplate/release/pom.xml install -Dmaven.repo.local=$REPOSITORY
+
+      - name: Start the local registry, with the Vite plugin
+        run: .deps/OfficeCloud/frontend/vite-plugin/install-local.sh --skip-tests
 
       - name: Run end to end
         env:
           OFFICEBOOTSTRAP: ${{ github.workspace }}/target/officebootstrap
-          OFFICEASSISTANT_TEMPLATE_REPOSITORY: ${{ runner.temp }}/template-m2
+          OFFICEASSISTANT_UNPUBLISHED_REPOSITORY: ${{ runner.temp }}/unpublished-m2
         run: ./e2e/run.sh
 
       - name: Keep the build report
