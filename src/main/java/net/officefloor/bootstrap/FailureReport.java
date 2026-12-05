@@ -54,22 +54,33 @@ public final class FailureReport {
 	/**
 	 * Removes personal details.
 	 *
-	 * @param text     Text.
-	 * @param home     Person's home folder.
-	 * @param userName Person's user name on the computer.
+	 * @param text  Text.
+	 * @param home  Person's home folder.
+	 * @param names Person's names, such as their full name and their login on
+	 *              the computer.
 	 * @return Text without personal details.
 	 */
-	public static String redact(String text, String home, String userName) {
+	public static String redact(String text, String home, String... names) {
 		String redacted = text;
 		if ((home != null) && (home.length() > 1)) {
 			redacted = redacted.replace(home, "~");
 		}
 		redacted = EMAIL.matcher(redacted).replaceAll("<email>");
 		redacted = TOKEN.matcher(redacted).replaceAll("<hidden>");
-		if ((userName != null) && (userName.length() >= 3)) {
-			redacted = redacted.replaceAll("\\b" + Pattern.quote(userName) + "\\b", "<you>");
+		// The longest first, so a full name is removed whole before its login
+		List<String> longestFirst = new ArrayList<>(Arrays.asList(names));
+		longestFirst.sort((a, b) -> Integer.compare(length(b), length(a)));
+		for (String name : longestFirst) {
+			if ((name != null) && (name.length() >= 3)) {
+				redacted = redacted.replaceAll("(?<![\\p{L}\\p{N}])" + Pattern.quote(name) + "(?![\\p{L}\\p{N}])",
+						"<you>");
+			}
 		}
 		return redacted;
+	}
+
+	private static int length(String name) {
+		return (name == null) ? 0 : name.length();
 	}
 
 	/**
@@ -78,10 +89,11 @@ public final class FailureReport {
 	 * @param failure  {@link StepFailure}.
 	 * @param computer Description of the computer.
 	 * @param home     Person's home folder.
-	 * @param userName Person's user name on the computer.
+	 * @param names    Person's names, such as their full name and their login on
+	 *                 the computer.
 	 * @return Message to paste into the AI.
 	 */
-	public static String create(StepFailure failure, String computer, String home, String userName) {
+	public static String create(StepFailure failure, String computer, String home, String... names) {
 		StringBuilder message = new StringBuilder();
 		message.append("I'm setting up OfficeAssistant and a step failed. Please help me fix it.\n");
 		message.append("I'm not technical, so explain each step plainly, and tell me before changing anything.\n\n");
@@ -118,7 +130,7 @@ public final class FailureReport {
 			}
 		}
 		message.append("When fixed, I'll run OfficeAssistant again. It carries on from this step.\n");
-		return redact(message.toString(), home, userName);
+		return redact(message.toString(), home, names);
 	}
 
 	/**

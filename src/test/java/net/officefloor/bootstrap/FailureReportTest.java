@@ -24,6 +24,20 @@ public class FailureReportTest {
 	}
 
 	@Test
+	public void redactsTheFullName() {
+		// As the command starting OfficeAssistant gives it to the container
+		String text = "docker run --env OFFICEASSISTANT_PERSON_LOGIN=jsmith --env OFFICEASSISTANT_PERSON_NAME=José Smith";
+		String redacted = FailureReport.redact(text, "/home/jsmith", "jsmith", "José Smith");
+		assertFalse(redacted.contains("jsmith"), redacted);
+		assertFalse(redacted.contains("José"), redacted);
+		assertFalse(redacted.contains("Smith"), redacted);
+
+		// The full name whole, wherever it is
+		assertEquals("Set up for <you>.", FailureReport.redact("Set up for José Smith.", "/home/jsmith", "jsmith",
+				"José Smith"));
+	}
+
+	@Test
 	public void shortUserNameNotReplaced() {
 		assertEquals("an ad", FailureReport.redact("an ad", "/home/an", "an"), "Too short to replace safely");
 	}

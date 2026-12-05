@@ -333,6 +333,12 @@
 				"{dev}:/work",
 				"--volume",
 				"{home}/.officefloor/m2:/home/assistant/.m2",
+				"--env",
+				"OFFICEASSISTANT_PERSON_LOGIN={userName}",
+				"--env",
+				"OFFICEASSISTANT_PERSON_NAME={userFullName}",
+				"--env",
+				"OFFICEASSISTANT_QUESTIONS=https://bootstrap.officefloor.net/questions.json",
 				"{engineRunArguments...}"
 			],
 			"ready": "http://localhost:7878/api/status",

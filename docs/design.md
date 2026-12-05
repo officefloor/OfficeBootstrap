@@ -141,6 +141,9 @@ Published at `https://bootstrap.officefloor.net/configuration.json`, from `site/
 
 Nothing is installed without the person approving it, with its cost shown.
 Values such as `{home}`, `{user}`, `{dev}`, `{program}`, `{arch}`, `{engine}` and `{xpra}` are filled in, and a list is spliced into a command with `{name...}`.
+`{userName}` and `{userFullName}` are the person's login and full name, which OfficeAssistant's container gets to say who asked for each change. `{configurationFolder}` is the folder of a configuration read from a file.
+
+The questions OfficeAssistant works through before building a change are published beside the configuration, from `site/questions.json`. See the Questions section in [CLAUDE.md](../CLAUDE.md).
 A system key can be `linux`, `mac` or `windows`, or name the architecture, such as `mac-arm64`, so a download matches the computer.
 
 **Kept between runs,** in `~/.officeassistant/`, never with secrets:

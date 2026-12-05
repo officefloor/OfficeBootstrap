@@ -257,6 +257,12 @@ public class OfficeBootstrap {
 	private boolean isSetUpAgain = false;
 
 	/**
+	 * Person's full name, once read, so it is removed from any message for the
+	 * person's AI.
+	 */
+	private String userFullName = null;
+
+	/**
 	 * What is happening now, in plain words.
 	 */
 	private String progressActivity = "Starting the checks.";
@@ -351,7 +357,7 @@ public class OfficeBootstrap {
 	 */
 	private void report(StepFailure failure) {
 		String message = FailureReport.create(failure, FailureReport.describeComputer(),
-				this.environment.home().toString(), this.environment.userName());
+				this.environment.home().toString(), this.environment.userName(), this.userFullName);
 		this.person.failed("Something went wrong while trying to " + lowerFirst(failure.getStep()) + ".", message);
 	}
 
@@ -546,9 +552,20 @@ public class OfficeBootstrap {
 					+ "current setup. Download the newest OfficeAssistant, then run it.");
 		}
 		UserSettings settings = UserSettings.load(this.environment.home());
+		// Who is running this, so OfficeAssistant can say who asked for each change
+		this.userFullName = FullName.read(this.environment.commands(), this.environment.osName(),
+				this.environment.userName());
 		Placeholders placeholders = new Placeholders().put("home", this.environment.home().toString())
 				.put("system", this.environment.system()).put("arch", this.environment.arch())
-				.put("userName", this.environment.userName());
+				.put("userName", this.environment.userName()).put("userFullName", this.userFullName);
+		// A configuration read from a file can name files beside it, such as the
+		// questions while trying them locally
+		if (!loaded.location().contains("://")) {
+			Path folder = Path.of(loaded.location()).toAbsolutePath().normalize().getParent();
+			if (folder != null) {
+				placeholders.put("configurationFolder", folder.toString());
+			}
+		}
 		placeholders.put("user", this.expand(placeholders, configuration.user()));
 		placeholders.put("dev", this.expand(placeholders, configuration.dev()));
 

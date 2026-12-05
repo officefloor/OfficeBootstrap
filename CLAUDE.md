@@ -52,6 +52,12 @@ Image tags are pinned, so every person gets the same versions. Moving to a new v
 | `mergeJson` | Merges an entry into a JSON settings file, keeping all else in it |
 
 Values such as `{home}`, `{user}`, `{dev}`, `{arch}`, `{program}` and `{engine}` are filled in, and a list is spliced into a command with `{name...}`.
+`{userName}` is the person's login, and `{userFullName}` their full name as the system gives it, or their login. OfficeAssistant's container gets both, so each change is made under the person who asked for it. Both are removed from any message for the person's AI.
+`{configurationFolder}` is the folder of a configuration read from a file, so it can name files beside it, as the local configuration names `site/questions.json`.
+
+### The questions
+
+`site/questions.json` holds the questions the AI works through before a change is built: a new project's set, and a lighter one for each change after. Each set has its guidance for the AI, as the two are changed together. It is published beside the configuration, at `https://bootstrap.officefloor.net/questions.json`, which the configuration gives OfficeAssistant. Locally, OfficeAssistant reads the file in this repository, so a change to the questions is tried unpublished. OfficeAssistant reads them, OfficeBootstrap only publishes them. `QuestionsTest` checks them. See Requirements gathering in OfficeAssistant's `docs/lifecycle.md`.
 
 ## The people it serves
 
@@ -88,7 +94,7 @@ The rules of OfficeCloud apply here too: see `~/OfficeCloud/CLAUDE.md`. In parti
 * The end to end tests are Playwright, in `e2e`. `pnpm exec playwright test --project=setup` runs the native program with stand ins for Docker and xpra, and drives its setup page. It runs on every system in CI. `./e2e/run.sh` starts OfficeAssistant and the mock AI with the native program, then builds an application through OfficeAssistant's page with OfficeBuild's MCP server. It needs Docker, so runs on Linux. Each uses its own folders and ports. See `e2e/README.md`.
 * `./e2e/verify.sh <image>` verifies an AI image meets OfficeAssistant's AI interface, calling it directly with a stand in OfficeBuild. A person signs in, in the AI's own window, so it is run by hand, never in CI. `./e2e/verify_ai_release.sh` verifies every AI image the configuration offers, before it is published.
 * `local/configuration.json` must differ from `site/configuration.json` only in its `container`. `ConfigurationTest` checks this.
-* How OfficeAssistant's container is started, in the configuration's `containers`, must match OfficeAssistant's `README.md` and `run-image.sh`: both folders, the Maven repository `{home}/.officefloor/m2` at `/home/assistant/.m2`, ports 7878 and 14500 on `127.0.0.1` only, and for local development the `:local` image with this computer's `~/.m2/repository` instead, so locally built components are used without publishing them.
+* How OfficeAssistant's container is started, in the configuration's `containers`, must match OfficeAssistant's `README.md` and `run-image.sh`: both folders, the Maven repository `{home}/.officefloor/m2` at `/home/assistant/.m2`, ports 7878 and 14500 on `127.0.0.1` only, the person in `OFFICEASSISTANT_PERSON_LOGIN` and `OFFICEASSISTANT_PERSON_NAME`, the questions' address in `OFFICEASSISTANT_QUESTIONS`, and for local development the `:local` image with this computer's `~/.m2/repository` instead, so locally built components are used without publishing them.
 * Trying the program for real changes the person's settings. Give it another home with `-Duser.home=<folder>`, and stand ins on the `PATH`, so a real setup is left alone.
 * `.github/workflows/site.yml`, run by hand on `main`, publishes `site/` to `https://bootstrap.officefloor.net` after the tests pass against it and every image it pins is released.
 * Publishing `site/configuration.json` upgrades every person on their next start. Upgrades are planned, monthly or quarterly, so merging only moves `main` forward: see Upgrading people in [docs/design.md](docs/design.md).
