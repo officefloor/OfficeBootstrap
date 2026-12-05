@@ -49,7 +49,15 @@
 				"--volume",
 				"__USER__:/home/assistant",
 				"--volume",
-				"__DEV__:/work"
+				"__DEV__:/work",
+				"--env",
+				"OFFICEASSISTANT_PERSON_LOGIN={userName}",
+				"--env",
+				"OFFICEASSISTANT_PERSON_NAME={userFullName}",
+				"--volume",
+				"__QUESTIONS__:/opt/officeassistant/questions.json:ro",
+				"--env",
+				"OFFICEASSISTANT_QUESTIONS=/opt/officeassistant/questions.json"
 			],
 			"ready": "http://localhost:17878/api/status",
 			"timeoutSeconds": 120

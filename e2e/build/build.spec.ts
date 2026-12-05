@@ -8,6 +8,8 @@
 
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { userInfo } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -17,6 +19,22 @@ const DEV = process.env.OFFICEASSISTANT_DEV;
 
 /** The first project, seeded from the template with its default name. */
 const PROJECT = 'my-application';
+
+/** A change's identifier: when it started. */
+const CHANGE_ID = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z$/;
+
+/** The person's login, as OfficeBootstrap gives it, made safe for an email. */
+const LOGIN = userInfo().username.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[.-]+|[.-]+$/g, '');
+
+/** Runs Git in a project, ignoring this computer's own Git settings, giving its lines. */
+function git(folder: string, ...args: string[]): string[] {
+	const output = execFileSync('git', ['-c', 'safe.directory=*', ...args], {
+		cwd: folder,
+		encoding: 'utf8',
+		env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+	});
+	return output.split('\n').filter((line) => line.length > 0);
+}
 
 const here = dirname(fileURLToPath(import.meta.url));
 const applicationFolder = join(here, 'application');
@@ -143,12 +161,28 @@ test('builds an application, finds its mistake, asks a question, then fixes it',
 	await expect(page.getByRole('heading', { name: 'What would you like to build?' })).toBeVisible({ timeout: 180_000 });
 	await expect(page.getByText("OfficeAssistant's answers will appear here.")).toBeVisible();
 	const projects = await (await request.get(`${ASSISTANT}/api/projects`)).json();
-	expect(projects).toEqual({ state: 'ready', reason: null, active: PROJECT, projects: [PROJECT], named: false });
+	expect(projects).toEqual({
+		state: 'ready', reason: null, active: PROJECT, projects: [PROJECT], named: false,
+		// Its first change started, with its questions
+		change: { stage: 'new', id: expect.stringMatching(CHANGE_ID) }
+	});
 	if (DEV) {
 		const seeded = join(DEV, PROJECT);
 		expect(existsSync(join(seeded, 'AGENTS.md'))).toBe(true);
 		expect(readFileSync(join(seeded, 'pom.xml'), 'utf8')).toMatch(/<officebuild-version>[0-9][^<]*<\/officebuild-version>/);
 		expect(readFileSync(join(seeded, 'app', 'pom.xml'), 'utf8')).toContain(`<application>${PROJECT}</application>`);
+
+		// A Git repository: the template on main, then the change on its own branch,
+		// with its questions and their guidance, all made for the person
+		expect(git(seeded, 'branch', '--show-current')).toEqual([`change/${projects.change.id}`]);
+		expect(git(seeded, 'log', '--format=%s')).toEqual([
+			`Start the change ${projects.change.id}, with its questions`,
+			`Set up ${PROJECT} from the template`
+		]);
+		expect(new Set(git(seeded, 'log', '--format=%ae'))).toEqual(new Set([`${LOGIN}-officeassistant@officefloor`]));
+		expect(readFileSync(join(seeded, 'changes', projects.change.id, 'questions.json'), 'utf8'))
+			.toContain('What would you like to call it?');
+		expect(readFileSync(join(seeded, 'AGENTS.md'), 'utf8')).toContain(`changes/${projects.change.id}/requirements.json`);
 	}
 
 	// Only the first project, with its default name, so no projects are listed yet

@@ -117,6 +117,7 @@ sed \
 	-e "s|__DEV__|$DEV_FOLDER|g" \
 	-e "s|__ASSISTANT_IMAGE__|$ASSISTANT_IMAGE|g" \
 	-e "s|__MOCK_IMAGE__|$MOCK_IMAGE|g" \
+	-e "s|__QUESTIONS__|$PWD/e2e/build/questions.json|g" \
 	e2e/build/configuration.template.json > "$CONFIG"
 
 # Locally, what is built on this computer, as in local/configuration.json

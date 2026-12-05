@@ -1,0 +1,71 @@
+{
+	"version": 1,
+	"sets": {
+		"project": {
+			"title": "A new project",
+			"guidance": [
+				"This is the person's first application, so start from nothing and draw out what the whole project needs.",
+				"The person is rarely technical. Use plain words, and never ask about technology, such as databases, frameworks or hosting.",
+				"Ask one question at a time, in your own words, and wait for the answer.",
+				"When an answer is vague, ask one short follow up, with an example to help, such as a cake shop taking orders for pick up. Never ask more than two follow ups for a question.",
+				"If an answer already answers a later question, do not ask that one again.",
+				"Keep it short. The person should be building within a few minutes, so a first version is enough. Prototyping fills in the rest.",
+				"Never start building while asking. Once every question is answered, write the requirements."
+			],
+			"questions": [
+				{
+					"id": "business",
+					"text": "What does your business do?"
+				},
+				{
+					"id": "people",
+					"text": "Who will use the application: your customers, your staff, or both?"
+				},
+				{
+					"id": "purpose",
+					"text": "What is the most important thing people should be able to do with it?"
+				},
+				{
+					"id": "more",
+					"text": "What else should they be able to do, in the first version?"
+				},
+				{
+					"id": "information",
+					"text": "What information does it need to keep, such as orders, bookings or products?"
+				},
+				{
+					"id": "look",
+					"text": "How should it look, such as your colours, your logo, or a web site you like?"
+				},
+				{
+					"id": "name",
+					"text": "What would you like to call it?"
+				}
+			]
+		},
+		"change": {
+			"title": "A change",
+			"guidance": [
+				"The application already exists, so read it first. It gives most of the context.",
+				"The person is rarely technical. Use plain words, and never ask about technology.",
+				"Ask only what the request and the application do not already answer. Skip every question that is already clear. For a small fix, that may be all of them.",
+				"Ask one question at a time, and wait for the answer.",
+				"Keep it short. The person wants the change, not an interview."
+			],
+			"questions": [
+				{
+					"id": "what",
+					"text": "What would you like added, changed or fixed?"
+				},
+				{
+					"id": "who",
+					"text": "Who is it for, and what should they be able to do afterwards?"
+				},
+				{
+					"id": "example",
+					"text": "Can you give an example, such as what you did and what happened?"
+				}
+			]
+		}
+	}
+}
