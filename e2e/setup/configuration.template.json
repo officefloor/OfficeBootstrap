@@ -286,11 +286,24 @@
 		}
 	],
 	"display": {
-		"attach": [
-			"{xpra}",
-			"attach",
-			"tcp://127.0.0.1:__XPRA_PORT__"
-		],
+		"attach": {
+			"linux": [
+				"{xpra}",
+				"attach",
+				"--env=GDK_BACKEND=x11",
+				"tcp://127.0.0.1:__XPRA_PORT__"
+			],
+			"mac": [
+				"{xpra}",
+				"attach",
+				"tcp://127.0.0.1:__XPRA_PORT__"
+			],
+			"windows": [
+				"{xpra}",
+				"attach",
+				"tcp://127.0.0.1:__XPRA_PORT__"
+			]
+		},
 		"ready": "tcp://127.0.0.1:__XPRA_PORT__",
 		"readyCommand": [
 			"{engine}",

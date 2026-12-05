@@ -66,7 +66,10 @@ public class ConfigurationTest {
 		assertFalse(docker.installed().isEmpty(), "Docker can be started when it is not running");
 		assertTrue(docker.installSteps("linux", "x64") != null, "Docker can be installed");
 		assertEquals("xpra", configuration.tools().get(1).options().get(0).id());
-		assertTrue(configuration.display().attach().contains("attach"));
+		assertTrue(configuration.display().attach("mac", "arm64").contains("attach"));
+		// On Linux through XWayland, so the application's window opens again in place
+		assertTrue(configuration.display().attach("linux", "x64").contains("--env=GDK_BACKEND=x11"));
+		assertFalse(configuration.display().attach("windows", "x64").contains("--env=GDK_BACKEND=x11"));
 		assertTrue(configuration.display().ready().startsWith("tcp://"), "Wait for the xpra server");
 		assertTrue(configuration.display().readyCommand().contains("exec"),
 				"Check the xpra server inside the container, not only the port Docker publishes");
@@ -92,7 +95,8 @@ public class ConfigurationTest {
 		assertNull(published.aiDisplay());
 		assertNotNull(local.aiDisplay());
 		assertEquals("officeassistant-ai", local.aiDisplay().container());
-		assertTrue(local.aiDisplay().attach().contains("tcp://127.0.0.1:14501"));
+		assertTrue(local.aiDisplay().attach("linux", "x64").contains("tcp://127.0.0.1:14501"));
+		assertTrue(local.aiDisplay().attach("linux", "x64").contains("--env=GDK_BACKEND=x11"));
 		assertTrue(local.aiDisplay().readyCommand().contains("exec"));
 
 		Configuration.Container publishedContainer = published.containers().get(0);
@@ -189,6 +193,35 @@ public class ConfigurationTest {
 				    "runArguments": ["x"], "ready": "http://r", "timeoutSeconds": 1 } ],
 				  "handover": { "open": "http://o" } }
 				""".formatted(tool);
+	}
+
+	private static Configuration withDisplay(String attach) {
+		return Configuration.read(minimal(tool("{ \"linux\": [ { \"tell\": \"hello\" } ] }", "{}"))
+				.replace("\"handover\"", "\"display\": { \"attach\": " + attach + " }, \"handover\""));
+	}
+
+	@Test
+	public void attachForEverySystem() {
+		Configuration.Display display = withDisplay("[\"{xpra}\", \"attach\"]").display();
+		assertEquals(List.of("{xpra}", "attach"), display.attach("linux", "x64"));
+		assertEquals(List.of("{xpra}", "attach"), display.attach("windows", "arm64"));
+	}
+
+	@Test
+	public void attachForEachSystem() {
+		Configuration.Display display = withDisplay(
+				"{ \"linux\": [\"linux\"], \"mac-arm64\": [\"mac-arm64\"], \"mac\": [\"mac\"] }").display();
+		assertEquals(List.of("linux"), display.attach("linux", "arm64"));
+		assertEquals(List.of("mac-arm64"), display.attach("mac", "arm64"), "The architecture's own first");
+		assertEquals(List.of("mac"), display.attach("mac", "x64"));
+		assertNull(display.attach("windows", "x64"), "None, so OfficeAssistant opens in the browser");
+	}
+
+	@Test
+	public void attachForUnknownSystemRefused() {
+		assertThrows(ConfigurationException.class, () -> withDisplay("{ \"beos\": [\"x\"] }"));
+		assertThrows(ConfigurationException.class, () -> withDisplay("{}"));
+		assertThrows(ConfigurationException.class, () -> withDisplay("{ \"linux\": [] }"));
 	}
 
 	@Test

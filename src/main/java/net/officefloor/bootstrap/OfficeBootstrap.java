@@ -1078,7 +1078,12 @@ public class OfficeBootstrap {
 		boolean isOfficeAssistant = "OfficeAssistant".equals(title);
 		this.progress(isOfficeAssistant ? "Showing OfficeAssistant on your screen"
 				: "Preparing " + title + "'s sign in window");
-		List<String> attach = this.expand(placeholders, display.attach());
+		List<String> command = display.attach(this.environment.system(), this.environment.arch());
+		if (command == null) {
+			// None for this system, so OfficeAssistant is opened in the browser
+			return false;
+		}
+		List<String> attach = this.expand(placeholders, command);
 		CommandRunner.Result result = this.environment.commands()
 				.run(new Command(attach, null, Duration.ofSeconds(30), Mode.DETACHED));
 		if (result.isSuccess()) {

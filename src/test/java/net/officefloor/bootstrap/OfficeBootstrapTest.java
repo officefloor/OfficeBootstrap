@@ -199,7 +199,8 @@ public class OfficeBootstrapTest {
 		assertTrue(started.endsWith(" " + IMAGE), started);
 
 		// The browser shown on the screen
-		Command attach = this.computer.find("xpra attach tcp://127.0.0.1:14500");
+		// Through XWayland on Linux, so the application's window opens again in place
+		Command attach = this.computer.find("xpra attach --env=GDK_BACKEND=x11 tcp://127.0.0.1:14500");
 		assertNotNull(attach, this.computer.describe());
 		assertEquals(Mode.DETACHED, attach.mode(), "The xpra client keeps running");
 		assertHeard("OfficeAssistant is opening in a window on your screen.");

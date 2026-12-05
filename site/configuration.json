@@ -346,11 +346,24 @@
 		}
 	],
 	"display": {
-		"attach": [
-			"{xpra}",
-			"attach",
-			"tcp://127.0.0.1:14500"
-		],
+		"attach": {
+			"linux": [
+				"{xpra}",
+				"attach",
+				"--env=GDK_BACKEND=x11",
+				"tcp://127.0.0.1:14500"
+			],
+			"mac": [
+				"{xpra}",
+				"attach",
+				"tcp://127.0.0.1:14500"
+			],
+			"windows": [
+				"{xpra}",
+				"attach",
+				"tcp://127.0.0.1:14500"
+			]
+		},
 		"ready": "tcp://127.0.0.1:14500",
 		"readyCommand": [
 			"{engine}",

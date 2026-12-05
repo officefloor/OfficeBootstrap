@@ -205,9 +205,10 @@ test.describe('starting three times in one home', () => {
 			`${slashed(home.folder)}/officefloor/dev:/work`
 		]);
 
-		// Both windows shown with xpra
+		// Both windows shown with xpra: OfficeAssistant's with the command for this
+		// system, through XWayland on Linux, and the AI's with one for every system
 		expect(home.xpraCommands()).toEqual(expect.arrayContaining([
-			['attach', `tcp://127.0.0.1:${home.ports.xpra}`],
+			[...(SYSTEM === 'linux' ? ['attach', '--env=GDK_BACKEND=x11'] : ['attach']), `tcp://127.0.0.1:${home.ports.xpra}`],
 			['attach', `tcp://127.0.0.1:${home.ports.aiXpra}`]
 		]));
 

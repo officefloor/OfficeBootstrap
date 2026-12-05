@@ -167,7 +167,9 @@ public record Configuration(int version, String minimumBootstrap, String user, S
 	/**
 	 * How a browser is shown on the person's screen.
 	 *
-	 * @param attach         Command attaching the xpra client.
+	 * @param attachBySystem Command attaching the xpra client, by system, such as
+	 *                       <code>linux</code> or <code>linux-x64</code>, with
+	 *                       {@link #ALL_SYSTEMS} for every system.
 	 * @param ready          Address answering once the xpra server is ready, or
 	 *                       empty.
 	 * @param readyCommand   Command succeeding once the xpra server answers, or
@@ -179,9 +181,31 @@ public record Configuration(int version, String minimumBootstrap, String user, S
 	 *                       show it. The display is skipped when its container
 	 *                       is not available.
 	 */
-	public record Display(List<String> attach, String ready, List<String> readyCommand, int timeoutSeconds,
-			String container) {
+	public record Display(Map<String, List<String>> attachBySystem, String ready, List<String> readyCommand,
+			int timeoutSeconds, String container) {
+
+		/**
+		 * Obtains the command attaching the xpra client on the system: the one for
+		 * the system and architecture, else the system, else every system.
+		 *
+		 * @param system System, such as <code>linux</code>.
+		 * @param arch   Architecture, such as <code>x64</code>.
+		 * @return Command, or <code>null</code> if none is given for the system.
+		 */
+		public List<String> attach(String system, String arch) {
+			List<String> specific = this.attachBySystem.get(system + "-" + arch);
+			if (specific != null) {
+				return specific;
+			}
+			List<String> forSystem = this.attachBySystem.get(system);
+			return (forSystem != null) ? forSystem : this.attachBySystem.get(ALL_SYSTEMS);
+		}
 	}
+
+	/**
+	 * Key of a command for every system.
+	 */
+	public static final String ALL_SYSTEMS = "";
 
 	/**
 	 * Handing over to OfficeAssistant.
@@ -302,8 +326,31 @@ public record Configuration(int version, String minimumBootstrap, String user, S
 	 */
 	private static Display display(Node node) {
 		return (node == null) ? null
-				: new Display(node.strings("attach"), node.optionalString("ready"), node.optionalStrings("readyCommand"),
-						node.optionalInteger("timeoutSeconds", 30), node.optionalString("container"));
+				: new Display(commandBySystem(node, "attach"), node.optionalString("ready"),
+						node.optionalStrings("readyCommand"), node.optionalInteger("timeoutSeconds", 30),
+						node.optionalString("container"));
+	}
+
+	/**
+	 * Reads a command, either one for every system, or one for each system, such
+	 * as the xpra client running through XWayland only on Linux.
+	 */
+	private static Map<String, List<String>> commandBySystem(Node node, String name) {
+		if (node.isList(name)) {
+			return Map.of(ALL_SYSTEMS, node.strings(name));
+		}
+		Node commands = node.object(name);
+		Map<String, List<String>> bySystem = new LinkedHashMap<>();
+		for (String system : commands.keys()) {
+			if (!SYSTEMS.contains(system)) {
+				throw new ConfigurationException(commands.path + " has unknown system '" + system + "'");
+			}
+			bySystem.put(system, commands.strings(system));
+		}
+		if (bySystem.isEmpty()) {
+			throw new ConfigurationException(commands.path + " needs a command for a system");
+		}
+		return bySystem;
 	}
 
 	private static Component component(Node option) {
@@ -494,6 +541,10 @@ public record Configuration(int version, String minimumBootstrap, String user, S
 				throw new ConfigurationException(this.path + "." + name + " must be a list of text");
 			}
 			return list.stream().map(String.class::cast).toList();
+		}
+
+		private boolean isList(String name) {
+			return this.required(name) instanceof List<?>;
 		}
 
 		private List<String> optionalStrings(String name) {
