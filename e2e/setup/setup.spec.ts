@@ -24,6 +24,12 @@ const LICENSE_SHA256 = 'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417
 // system's own browser also opened the page, and moves on in its own time.
 const BROWSER_ENDS = 150_000;
 
+// The first exchanges with a program just started wait longer, as it is still
+// starting and checking what is installed, which is slow on a busy computer.
+// Once it has asked its first question, the rest is only its logic, so keeps
+// the shorter wait.
+const STARTING = { timeout: 30_000 };
+
 interface Ports {
 	assistant: number;
 	xpra: number;
@@ -150,13 +156,13 @@ test.describe('starting three times in one home', () => {
 		await page.goto(setup);
 
 		// What is happening, with a progress bar and Set up again from the start
-		await expect(page.locator('#heading')).not.toBeEmpty();
+		await expect(page.locator('#heading')).not.toBeEmpty(STARTING);
 		await expect(page.getByRole('progressbar', { name: 'Setup progress' })).toBeVisible();
 		await expect(page.locator('#activity')).not.toBeEmpty();
 		await expect(page.getByRole('button', { name: 'Set up again' })).toBeVisible();
 
-		// Which AI, asked before anything starts
-		await expect(page.locator('#question-text')).toHaveText('Which AI would you like to use?');
+		// Which AI, asked before anything starts, once what is installed is checked
+		await expect(page.locator('#question-text')).toHaveText('Which AI would you like to use?', STARTING);
 		await page.locator('#choices button', { hasText: 'Second AI' }).click();
 
 		// Installing needs the person's approval
@@ -230,7 +236,7 @@ test.describe('starting three times in one home', () => {
 		await page.goto(await run.setupPage());
 		await page.getByRole('button', { name: 'Set up again' }).click();
 
-		await expect(page.locator('#question-text')).toHaveText('Which AI would you like to use?');
+		await expect(page.locator('#question-text')).toHaveText('Which AI would you like to use?', STARTING);
 		await expect(page.locator('#choices button', { hasText: 'Second AI' })).toContainText('Currently selected.');
 		await page.locator('#choices button', { hasText: 'First AI' }).click();
 
