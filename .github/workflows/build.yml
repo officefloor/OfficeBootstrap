@@ -186,9 +186,22 @@ jobs:
           echo "OFFICEASSISTANT_IMAGE=$ASSISTANT" >> "$GITHUB_ENV"
           echo "OFFICEAI_MOCK_IMAGE=$MOCK" >> "$GITHUB_ENV"
 
+      # OfficeAssistant seeds the first project from the template. It is not
+      # published until step 12 of OfficeAssistant's lifecycle, so it is
+      # packaged from OfficeTemplate, which needs nothing else built.
+      - name: Check out the template
+        uses: actions/checkout@v7
+        with:
+          repository: officefloor/OfficeTemplate
+          path: .deps/OfficeTemplate
+
+      - name: Package the template
+        run: mvn -B -ntp -f .deps/OfficeTemplate/release/pom.xml install -Dmaven.repo.local=${{ runner.temp }}/template-m2
+
       - name: Run end to end
         env:
           OFFICEBOOTSTRAP: ${{ github.workspace }}/target/officebootstrap
+          OFFICEASSISTANT_TEMPLATE_REPOSITORY: ${{ runner.temp }}/template-m2
         run: ./e2e/run.sh
 
       - name: Keep the build report

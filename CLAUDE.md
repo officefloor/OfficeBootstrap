@@ -80,6 +80,7 @@ The rules of OfficeCloud apply here too: see `~/OfficeCloud/CLAUDE.md`. In parti
 
 ## Building
 
+* `./build-all.sh` builds every repository of OfficeAssistant on this computer, with nothing published, and `--test` then tests every one, ending with the end to end tests. It only coordinates, in order: each repository has its own `build-local.sh`, which builds it and puts what it makes where local development takes it from, and `test-local.sh`, which runs its tests. Every part is built before any is tested. The repositories sit beside this one, and a missing one is named with the `git clone` to get it. `--from <part>` carries on from a part, and `--list` lists them. This repository's own two scripts build the native program, and test it with the setup and end to end tests.
 * GraalVM Community Edition 25, pinned in `.sdkmanrc`. Run `sdk env` first.
 * Java 25 is the compile level, as the program is only ever built by GraalVM 25. This differs from OfficeFloor's Java 17 on purpose.
 * `mvn package` builds and tests on the JVM. `mvn -Pnative package` also builds the native program, `target/officebootstrap`.
@@ -100,7 +101,7 @@ The rules of OfficeCloud apply here too: see `~/OfficeCloud/CLAUDE.md`. In parti
 Follows the configuration: Docker, installed and started if needed, then xpra, installed if needed, then the Docker network, then the OfficeAssistant container from its pinned image with both folders and its Maven repository mounted, then the xpra client showing a short testing window, then OfficeAssistant's page in the person's browser.
 The local configuration starts `OfficeAI_Claude` and `OfficeAI_Gemini`, each with its own home folder and the shared xpra display. The first start asks the person which to use, then remembers it, so a normal start does not ask again. Pressing Set up again asks all the choices again, with the current AI marked. The published configuration adds them when the images are published.
 The Playwright setup test runs the native program on Linux, Windows and both Macs in CI, following a configuration of stand ins, so every kind of step, the setup page, the AI choice, Set up again, declining and failing are proven on each system.
-The Playwright build test in `e2e` starts OfficeAssistant and `OfficeAI_Mock` with the native program, and builds a small Maven application through OfficeAssistant's page: passing, failing its test, a question, then fixed. Linux runs it in CI.
+The Playwright build test in `e2e` starts OfficeAssistant and `OfficeAI_Mock` with the native program, checks the first project is seeded from the template, and builds a small Maven application in it through OfficeAssistant's page: passing, failing its test, a question, then fixed. Linux runs it in CI, with the template packaged from OfficeTemplate until it is published.
 Remembers tool and AI choices in `~/.officeassistant/`.
 Shows plain messages and a progress bar that keeps moving, and offers Set up again from the moment the page opens until OfficeAssistant opens.
 The page is shown for at least 3 seconds, so a quick setup still leaves time to see it and to press Set up again.

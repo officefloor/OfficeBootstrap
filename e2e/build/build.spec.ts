@@ -7,13 +7,16 @@
 // person what OfficeBuild answered.
 
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ASSISTANT = process.env.OFFICEASSISTANT_URL ?? 'http://127.0.0.1:17878';
 const CONTROL = process.env.OFFICEAI_MOCK_CONTROL_URL ?? 'http://127.0.0.1:14502';
 const DEV = process.env.OFFICEASSISTANT_DEV;
+
+/** The first project, seeded from the template with its default name. */
+const PROJECT = 'my-application';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const applicationFolder = join(here, 'application');
@@ -115,17 +118,28 @@ test.beforeAll(async ({ request }) => {
 test('builds an application, finds its mistake, asks a question, then fixes it', async ({ page, request }) => {
 	await page.goto(ASSISTANT);
 
-	// Signed in, so straight to the workspace
-	await expect(page.getByRole('heading', { name: 'What would you like to build?' })).toBeVisible();
+	// Signed in, so straight to the workspace once the first project is set up from the template
+	await expect(page.getByRole('heading', { name: 'What would you like to build?' })).toBeVisible({ timeout: 180_000 });
 	await expect(page.getByText("OfficeAssistant's answers will appear here.")).toBeVisible();
+	const projects = await (await request.get(`${ASSISTANT}/api/projects`)).json();
+	expect(projects).toEqual({ state: 'ready', reason: null, active: PROJECT, projects: [PROJECT], named: false });
+	if (DEV) {
+		const seeded = join(DEV, PROJECT);
+		expect(existsSync(join(seeded, 'AGENTS.md'))).toBe(true);
+		expect(readFileSync(join(seeded, 'pom.xml'), 'utf8')).toMatch(/<officebuild-version>[0-9][^<]*<\/officebuild-version>/);
+		expect(readFileSync(join(seeded, 'app', 'pom.xml'), 'utf8')).toContain(`<application>${PROJECT}</application>`);
+	}
+
+	// Only the first project, with its default name, so no projects are listed yet
+	await expect(page.getByRole('button', { name: PROJECT })).toHaveCount(0);
 
 	// Make it: written, then built and tested by OfficeBuild
 	await send(page, 'Make a page that welcomes my customers');
-	await answered(page, 'I made your welcome page, then built and checked it. Built welcome-page, with its tests passing');
+	await answered(page, `I made your welcome page, then built and checked it. Built ${PROJECT}, with its tests passing`);
 
 	// A change that breaks its test is caught, and the person is told
 	await send(page, 'Please say good morning first');
-	await answered(page, /^I changed the welcome, but it did not pass its checks\. Building welcome-page failed: [\s\S]*WelcomeTest/);
+	await answered(page, /^I changed the welcome, but it did not pass its checks\. Building my-application failed: [\s\S]*WelcomeTest/);
 
 	// A question waits for the person
 	await send(page, 'Ask me what colour the page should be');
@@ -136,7 +150,7 @@ test('builds an application, finds its mistake, asks a question, then fixes it',
 
 	// Fixed, and the build passes again
 	await send(page, 'Please fix it');
-	await answered(page, 'I fixed the check. Built welcome-page, with its tests passing');
+	await answered(page, `I fixed the check. Built ${PROJECT}, with its tests passing`);
 
 	// Every answer is still shown, oldest first
 	await expect(page.locator('.ai-answer')).toHaveCount(4);
@@ -150,7 +164,7 @@ test('builds an application, finds its mistake, asks a question, then fixes it',
 
 	// What was built, in the person's own folder
 	if (DEV) {
-		const application = join(DEV, 'default');
+		const application = join(DEV, PROJECT);
 		expect(readFileSync(join(application, WELCOME), 'utf8')).toContain('Good morning, ');
 		expect(existsSync(join(application, 'target', 'welcome-page-1.0.0-SNAPSHOT.jar'))).toBe(true);
 		expect(readFileSync(join(application, 'target', 'surefire-reports', 'shop.WelcomeTest.txt'), 'utf8'))
@@ -170,4 +184,37 @@ test('asks the person to sign in while the AI is signed out', async ({ page, req
 		await control(request, '/ready', { ready: true });
 	}
 	await expect(page.getByRole('heading', { name: 'What would you like to build?' })).toBeVisible();
+});
+
+test('starts a new project, named by the person, from the projects menu', async ({ page, request }) => {
+	test.skip(!DEV, 'Needs the folder of the projects');
+	const dev = DEV as string;
+
+	// A second project, so the projects are listed
+	const other = join(dev, 'flower-shop');
+	mkdirSync(other, { recursive: true });
+	writeFileSync(join(other, 'pom.xml'), '<project/>');
+
+	await page.goto(ASSISTANT);
+	await expect(page.getByRole('heading', { name: 'What would you like to build?' })).toBeVisible();
+	await page.getByRole('button', { name: PROJECT, exact: true }).click();
+	const menu = page.getByRole('dialog', { name: 'Your projects' });
+	await expect(menu.getByRole('button', { name: PROJECT, exact: true })).toHaveAttribute('aria-current', 'true');
+	await expect(menu.getByRole('button', { name: 'flower-shop', exact: true })).toBeVisible();
+
+	// The person names it in their own words
+	await menu.getByRole('button', { name: 'Start new project' }).click();
+	await menu.getByLabel('Name of the new project').fill('Cake Orders');
+	await expect(menu.getByText('It will be named cake-orders.')).toBeVisible();
+	await menu.getByRole('button', { name: 'Start', exact: true }).click();
+
+	// Set up from the template, then worked on in a new conversation
+	await expect(page.getByRole('button', { name: 'cake-orders', exact: true })).toBeVisible({ timeout: 180_000 });
+	await expect(page.getByRole('heading', { name: 'What would you like to build?' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Speak' })).toBeEnabled();
+	expect(readFileSync(join(dev, 'cake-orders', 'app', 'pom.xml'), 'utf8')).toContain('<application>cake-orders</application>');
+
+	// The AI's conversation is in the new project
+	await control(request, '/write', { files: [{ path: 'from-the-ai.txt', content: 'cake' }] });
+	expect(readFileSync(join(dev, 'cake-orders', 'from-the-ai.txt'), 'utf8')).toBe('cake');
 });

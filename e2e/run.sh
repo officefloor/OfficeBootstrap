@@ -18,6 +18,13 @@
 #   OFFICEASSISTANT_IMAGE=ghcr.io/officefloor/officeassistant:0.1.0 \
 #   OFFICEAI_MOCK_IMAGE=ghcr.io/officefloor/officeai-mock:0.1.0 ./e2e/run.sh
 #
+# Such an image seeds the first project from the template on Maven Central.
+# Until it is published, OFFICEASSISTANT_TEMPLATE_REPOSITORY names a Maven
+# repository holding it, as CI does.
+#
+# Set E2E_IMAGES_BUILT=true to use the local images as they are, without
+# building them again, as build-all.sh does once it has built them.
+#
 # Needs Docker, Node, and the native OfficeBootstrap program at
 # target/officebootstrap.
 # The test uses its own network, containers, folders and ports, so it does not
@@ -84,13 +91,17 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Images
-if [[ "$ASSISTANT_IMAGE" == *:local ]]; then
+# Images, unless just built, as build-all.sh does
+if [[ "${E2E_IMAGES_BUILT:-}" == true ]]; then
+	:
+elif [[ "$ASSISTANT_IMAGE" == *:local ]]; then
 	"$ASSISTANT_REPO/build-image.sh" -DskipTests # tested in its own repository
 elif ! docker image inspect "$ASSISTANT_IMAGE" > /dev/null 2>&1; then
 	docker pull "$ASSISTANT_IMAGE"
 fi
-if [[ "$MOCK_IMAGE" == *:local ]]; then
+if [[ "${E2E_IMAGES_BUILT:-}" == true ]]; then
+	:
+elif [[ "$MOCK_IMAGE" == *:local ]]; then
 	"$MOCK_REPO/build-image.sh"
 elif ! docker image inspect "$MOCK_IMAGE" > /dev/null 2>&1; then
 	docker pull "$MOCK_IMAGE"
@@ -121,6 +132,15 @@ if [[ "$LOCAL" == true ]]; then
 			"--env", "pnpm_config_minimum_release_age_exclude=[\"@officefloor/*\"]");
 		fs.writeFileSync(file, JSON.stringify(configuration, null, "\t"));
 	' "$CONFIG" "$HOME/.m2/repository" "$REGISTRY"
+fi
+
+# Otherwise the template the first project is seeded from, while it is not
+# published, from the Maven repository named, as CI packages it
+if [[ "$LOCAL" != true && -n "${OFFICEASSISTANT_TEMPLATE_REPOSITORY:-}" ]]; then
+	mkdir -p "$USER_FOLDER/.m2/repository/net/officefloor/build"
+	cp -r "$OFFICEASSISTANT_TEMPLATE_REPOSITORY/net/officefloor/build/template" \
+		"$USER_FOLDER/.m2/repository/net/officefloor/build/"
+	chmod -R a+rwX "$USER_FOLDER/.m2"
 fi
 
 # Start OfficeAssistant and the mock through the native program

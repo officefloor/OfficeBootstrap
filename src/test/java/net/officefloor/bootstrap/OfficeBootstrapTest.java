@@ -238,7 +238,8 @@ public class OfficeBootstrapTest {
 	@Test
 	public void localConfigurationUsesTheLocalImageAndMavenRepository() {
 		assertEquals(OfficeBootstrap.SUCCESS, this.run("--config", ConfigurationTest.LOCAL.toString()));
-		assertFalse(this.computer.ran("docker pull"), "The local image is never pulled: " + this.computer.describe());
+		assertFalse(this.computer.ran("docker pull " + LOCAL_IMAGE),
+				"The local image is never pulled: " + this.computer.describe());
 		String started = this.computer.find("docker run").describe();
 		assertTrue(started.contains(" --volume " + this.home + "/.m2/repository:/home/assistant/.m2/repository"),
 				started);
@@ -256,10 +257,11 @@ public class OfficeBootstrapTest {
 		assertHeard("OPTION: Gemini. Your AI, from Google. Free to try with a Google AI Studio API key.");
 		List<String> runs = this.computer.commands.stream().map(Command::describe)
 				.filter((command) -> command.startsWith("docker run ")).toList();
-		assertEquals(2, runs.size(), runs.toString());
+		assertEquals(3, runs.size(), "OfficeAssistant, the AI chosen and the local registry: " + runs);
 		assertTrue(runs.get(0).contains(" --name officeassistant "), runs.get(0));
 		assertTrue(runs.get(1).contains("ghcr.io/officefloor/officeai-gemini:local"), runs.get(1));
 		assertFalse(runs.get(1).contains("officeai-claude"), runs.get(1));
+		assertTrue(runs.get(2).contains(" --name officeassistant-registry "), runs.get(2));
 		assertEquals("gemini", UserSettings.load(this.home).getChoice("ai"));
 	}
 
@@ -276,7 +278,7 @@ public class OfficeBootstrapTest {
 				"Should not ask again without setting up again");
 		List<String> runs = this.computer.commands.stream().map(Command::describe)
 				.filter((command) -> command.startsWith("docker run ")).toList();
-		assertEquals(2, runs.size(), runs.toString());
+		assertEquals(3, runs.size(), "OfficeAssistant, the AI chosen and the local registry: " + runs);
 		assertTrue(runs.get(1).contains("ghcr.io/officefloor/officeai-gemini:local"), runs.get(1));
 	}
 
