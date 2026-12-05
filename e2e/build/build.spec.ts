@@ -98,12 +98,29 @@ async function send(page: Page, text: string) {
 	await expect(page.getByRole('progressbar', { name: 'OfficeAssistant is working' })).toBeVisible();
 }
 
-/** Waits for the answer, after which the box is cleared for the next prompt. */
-async function answered(page: Page, text: string | RegExp) {
+/** Fails at once with what the mock AI could not do, such as call OfficeBuild. */
+async function noMockFailures(request: APIRequestContext) {
+	const response = await request.get(`${CONTROL}/failures`);
+	expect(response.ok(), `/failures answered ${response.status()}`).toBe(true);
+	const { failures } = await response.json();
+	expect(failures, 'The mock AI failed').toEqual([]);
+}
+
+/**
+ * Waits for the answer, after which the box is cleared for the next prompt.
+ * It waits for any answer, then checks it, so a wrong answer fails at once.
+ */
+async function answered(page: Page, request: APIRequestContext, text: string | RegExp) {
 	// Building downloads what the application needs the first time
-	await expect(page.locator('.ai-answer').last()).toHaveText(text, { timeout: 600_000 });
 	const prompt = page.getByRole('textbox', { name: 'Your prompt' });
-	await expect(prompt).toBeEnabled();
+	const end = Date.now() + 600_000;
+	while (!(await prompt.isEnabled())) {
+		await noMockFailures(request);
+		expect(Date.now() < end, 'OfficeAssistant did not answer').toBe(true);
+		await page.waitForTimeout(1_000);
+	}
+	await noMockFailures(request);
+	await expect(page.locator('.ai-answer').last()).toHaveText(text);
 	await expect(prompt).toHaveValue('');
 	await expect(page.getByRole('progressbar', { name: 'OfficeAssistant is working' })).toBeHidden();
 }
@@ -113,6 +130,10 @@ test.describe.configure({ mode: 'serial' });
 test.beforeAll(async ({ request }) => {
 	await control(request, '/reset');
 	await control(request, '/rules', { rules: RULES });
+});
+
+test.afterEach(async ({ request }) => {
+	await noMockFailures(request);
 });
 
 test('builds an application, finds its mistake, asks a question, then fixes it', async ({ page, request }) => {
@@ -135,22 +156,22 @@ test('builds an application, finds its mistake, asks a question, then fixes it',
 
 	// Make it: written, then built and tested by OfficeBuild
 	await send(page, 'Make a page that welcomes my customers');
-	await answered(page, `I made your welcome page, then built and checked it. Built ${PROJECT}, with its tests passing`);
+	await answered(page, request, `I made your welcome page, then built and checked it. Built ${PROJECT}, with its tests passing`);
 
 	// A change that breaks its test is caught, and the person is told
 	await send(page, 'Please say good morning first');
-	await answered(page, /^I changed the welcome, but it did not pass its checks\. Building my-application failed: [\s\S]*WelcomeTest/);
+	await answered(page, request, /^I changed the welcome, but it did not pass its checks\. Building my-application failed: [\s\S]*WelcomeTest/);
 
 	// A question waits for the person
 	await send(page, 'Ask me what colour the page should be');
 	await expect(page.locator('.ai-question')).toContainText('Which colour would you like for the page?');
 	await expect(page.getByText('OfficeAssistant is waiting for your answer.')).toBeVisible();
 	await page.locator('.ai-question').getByRole('button', { name: 'Blue' }).click();
-	await answered(page, 'I will make the page Blue.');
+	await answered(page, request, 'I will make the page Blue.');
 
 	// Fixed, and the build passes again
 	await send(page, 'Please fix it');
-	await answered(page, `I fixed the check. Built ${PROJECT}, with its tests passing`);
+	await answered(page, request, `I fixed the check. Built ${PROJECT}, with its tests passing`);
 
 	// Every answer is still shown, oldest first
 	await expect(page.locator('.ai-answer')).toHaveCount(4);

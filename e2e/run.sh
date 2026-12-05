@@ -143,8 +143,22 @@ if [[ "$LOCAL" != true && -n "${OFFICEASSISTANT_TEMPLATE_REPOSITORY:-}" ]]; then
 	chmod -R a+rwX "$USER_FOLDER/.m2"
 fi
 
+# A stand in for xdg-open, so the handover leaves no window open in the
+# person's own browser. The test drives its own browser. It records the
+# address, so the handover is still checked.
+mkdir -p "$TMP/bin"
+cat > "$TMP/bin/xdg-open" <<-EOF
+	#!/usr/bin/env bash
+	echo "\$*" >> "$TMP/opened"
+EOF
+chmod +x "$TMP/bin/xdg-open"
+
 # Start OfficeAssistant and the mock through the native program
-"$OFFICEBOOTSTRAP" --config "$CONFIG" --console
+PATH="$TMP/bin:$PATH" "$OFFICEBOOTSTRAP" --config "$CONFIG" --console
+if ! grep --quiet --line-regexp "http://localhost:17878" "$TMP/opened" 2> /dev/null; then
+	echo "OfficeAssistant was not opened in the browser" >&2
+	exit 1
+fi
 
 # The local registry joins this test's network, so OfficeAssistant reaches it by name
 if [[ "$LOCAL" == true ]]; then
