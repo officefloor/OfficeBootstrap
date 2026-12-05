@@ -31,7 +31,12 @@ export default defineConfig({
 			testDir: './build',
 			// Maven downloads what the application needs the first time
 			timeout: 900_000,
-			expect: { timeout: 30_000 }
+			expect: { timeout: 30_000 },
+			// A stand in microphone, so speaking can be tried
+			use: {
+				permissions: ['microphone'],
+				launchOptions: { args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] }
+			}
 		},
 		{
 			// Run by hand with verify.sh, as a real AI needs a person to sign in

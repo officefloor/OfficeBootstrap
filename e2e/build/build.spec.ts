@@ -270,8 +270,24 @@ test('starts a new project, named by the person, from the projects menu', async 
 	// Set up from the template, then worked on in a new conversation
 	await expect(page.getByRole('button', { name: 'cake-orders', exact: true })).toBeVisible({ timeout: 180_000 });
 	await expect(page.getByRole('heading', { name: 'What would you like to build?' })).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Speak' })).toBeEnabled();
+	const speak = page.getByRole('button', { name: 'Speak' });
+	const sendButton = page.getByRole('button', { name: 'Send' });
+	await expect(speak).toBeEnabled();
 	expect(readFileSync(join(dev, 'cake-orders', 'app', 'pom.xml'), 'utf8')).toContain('<application>cake-orders</application>');
+
+	// Send beneath Speak, and greyed until there is something to send
+	await expect(sendButton).toBeDisabled();
+	expect((await sendButton.boundingBox())!.y).toBeGreaterThan((await speak.boundingBox())!.y);
+
+	// Speaking, then thinking better of it: Cancel throws it away, sending nothing
+	await speak.click();
+	await expect(page.getByText(/^Listening\./)).toBeVisible();
+	await expect(sendButton).toBeEnabled();
+	await page.getByRole('button', { name: 'Cancel' }).click();
+	await expect(page.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
+	await expect(speak).toBeEnabled();
+	await expect(page.getByRole('textbox', { name: 'Your prompt' })).toHaveValue('');
+	await expect(page.getByRole('progressbar')).toHaveCount(0);
 
 	// The AI's conversation is in the new project
 	await control(request, '/write', { files: [{ path: 'from-the-ai.txt', content: 'cake' }] });
