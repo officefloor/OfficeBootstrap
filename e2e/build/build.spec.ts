@@ -182,7 +182,11 @@ test('builds an application, finds its mistake, asks a question, then fixes it',
 		expect(new Set(git(seeded, 'log', '--format=%ae'))).toEqual(new Set([`${LOGIN}-officeassistant@officefloor`]));
 		expect(readFileSync(join(seeded, 'changes', projects.change.id, 'questions.json'), 'utf8'))
 			.toContain('What would you like to call it?');
-		expect(readFileSync(join(seeded, 'AGENTS.md'), 'utf8')).toContain(`changes/${projects.change.id}/requirements.json`);
+		// Written in the place the template marks for it, once
+		const agents = readFileSync(join(seeded, 'AGENTS.md'), 'utf8');
+		expect(agents).toContain(`changes/${projects.change.id}/requirements.json`);
+		expect(agents.split('<!-- officeassistant:change -->')).toHaveLength(2);
+		expect(agents).not.toContain('OfficeAssistant writes this section when each change starts');
 	}
 
 	// Only the first project, with its default name, so no projects are listed yet
