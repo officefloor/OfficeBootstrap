@@ -331,8 +331,9 @@ test('works through the questions, builds an application, fixes its mistake, the
 		const named = join(DEV, NAMED);
 		expect(existsSync(join(DEV, PROJECT))).toBe(false);
 		expect(git(named, 'branch', '--show-current')).toEqual([`change/${first.change.id}`]);
-		// Made by the AI, for the person
-		expect(git(named, 'log', '-1', '--format=%s|%ae')).toEqual([
+		// Made by the AI, for the person, then renamed by OfficeAssistant from the answer
+		expect(git(named, 'log', '-2', '--format=%s|%ae')).toEqual([
+			`Rename the application to ${NAMED}|${LOGIN}-officeassistant@officefloor`,
 			`Write the requirements of the change ${first.change.id}|${LOGIN}-mock@officefloor`
 		]);
 		const written = JSON.parse(readFileSync(join(named, 'changes', first.change.id, 'requirements.json'), 'utf8'));
@@ -345,6 +346,28 @@ test('works through the questions, builds an application, fixes its mistake, the
 	await sendWhileTrying(page, request, 'Make a page that welcomes my customers');
 	await answered(page, request, `I made your welcome page, then built and checked it. Built ${NAMED}, with its tests passing`);
 	await tried(page, request, WELCOME);
+	if (DEV) {
+		// Kept as the change's first prompt, committed with what the AI changed
+		// for it, and with what the person did in the template before it
+		const named = join(DEV, NAMED);
+		expect(git(named, 'log', '-1', '--format=%s|%ae')).toEqual([
+			`Prompt 0001 of the change ${first.change.id}|${LOGIN}-mock@officefloor`
+		]);
+		// Only what was changed, never what was built
+		expect(git(named, 'show', '--name-only', '--format=', 'HEAD').sort()).toEqual([
+			...applicationFiles().map((file) => file.path),
+			`changes/${first.change.id}/0000.usage.jsonl`, `changes/${first.change.id}/0001.json`
+		].sort());
+		const kept = JSON.parse(readFileSync(join(named, 'changes', first.change.id, '0001.json'), 'utf8'));
+		expect(kept).toEqual({
+			version: 1, given: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/), by: { name: expect.any(String), login: LOGIN },
+			prompt: 'Make a page that welcomes my customers',
+			response: `I made your welcome page, then built and checked it. Built ${NAMED}, with its tests passing`
+		});
+		// What the person does now belongs to it
+		await expect.poll(() => usageLines(NAMED, first.change.id, '0001').map((line) => [line.usage, line.prompt]),
+			{ timeout: 60_000 }).toContainEqual(['page', '0001']);
+	}
 
 	// A change that breaks its test is caught, and the person is told. It still
 	// runs, as only its test fails, so the person can try it.
@@ -364,10 +387,24 @@ test('works through the questions, builds an application, fixes its mistake, the
 	await answered(page, request, `I fixed the check. Built ${NAMED}, with its tests passing`);
 	await tried(page, request, GOOD_MORNING);
 
-	// The AI asks what the person tried, from the usage lines in the emulator's log group
+	// The AI asks what the person tried, from the usage lines in the emulator's
+	// log group, while the application is stopped: the template before the
+	// first prompt, put back from its file, and the fix just tried
 	await sendWhileTrying(page, request, 'What did I try?');
-	await answered(page, request, /"usage":"page"[^}]*"prompt":"0000"|"prompt":"0000"[^}]*"usage":"page"/);
+	for (const prompt of ['0000', '0004']) {
+		await answered(page, request, new RegExp(`"usage":"page"[^}]*"prompt":"${prompt}"|"prompt":"${prompt}"[^}]*"usage":"page"`));
+	}
 	await tried(page, request, GOOD_MORNING);
+	if (DEV) {
+		// Every prompt kept in order, each with what was tried before it
+		const named = join(DEV, NAMED);
+		expect(git(named, 'log', '--format=%s', `--grep=^Prompt`).reverse())
+			.toEqual(['0001', '0002', '0003', '0004', '0005'].map((number) => `Prompt ${number} of the change ${first.change.id}`));
+		expect(git(named, 'show', '--name-only', '--format=', 'HEAD'))
+			.toContain(`changes/${first.change.id}/0004.usage.jsonl`);
+		expect(JSON.parse(readFileSync(join(named, 'changes', first.change.id, '0003.json'), 'utf8')).response)
+			.toBe('I will make the page Blue.');
+	}
 
 	// Every answer is still shown, oldest first, including the questions'
 	await expect(page.locator('.ai-answer')).toHaveCount(7);
@@ -397,7 +434,7 @@ test('works through the questions, builds an application, fixes its mistake, the
 	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
 		.toEqual({ stage: 'released', id: null });
 	await expect(page.getByRole('button', { name: 'Release' })).toHaveCount(0);
-	const keptBefore = DEV ? usageLines(NAMED, first.change.id, '0000').length : 0;
+	const keptBefore = DEV ? usageLines(NAMED, first.change.id, '0005').length : 0;
 
 	// Asking for more starts a change, with the lighter questions, in a new
 	// conversation the request is carried into
@@ -412,10 +449,10 @@ test('works through the questions, builds an application, fixes its mistake, the
 	// change's first prompt belongs to the released change's last prompt
 	await tried(page, request, GOOD_MORNING);
 	if (DEV) {
-		await expect.poll(() => usageLines(NAMED, first.change.id, '0000').length, { timeout: 60_000 })
+		await expect.poll(() => usageLines(NAMED, first.change.id, '0005').length, { timeout: 60_000 })
 			.toBeGreaterThan(keptBefore);
-		const last = usageLines(NAMED, first.change.id, '0000').at(-1)!;
-		expect([last.change, last.prompt]).toEqual([first.change.id, '0000']);
+		const last = usageLines(NAMED, first.change.id, '0005').at(-1)!;
+		expect([last.change, last.prompt]).toEqual([first.change.id, '0005']);
 	}
 	const next = (await projects(request)).change;
 	expect(next).toEqual({ stage: 'gathering', id: expect.stringMatching(CHANGE_ID) });
