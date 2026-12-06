@@ -84,7 +84,17 @@ const USAGE_QUERY = 'filter ispresent(usage) | stats count(*) by usage, prompt';
 
 const BUILD_WITH_TESTS = [{ name: 'build', arguments: { tests: true } }];
 
+/** The first question, which the AI asks as OfficeAssistant opens the conversation. */
+const FIRST_QUESTION = 'What does your business do?';
+
 const RULES = [
+	{
+		// OfficeAssistant opens the conversation while the questions are worked through
+		name: 'opening',
+		match: 'Ask me your first question.',
+		mode: 'exact',
+		reply: FIRST_QUESTION
+	},
 	{
 		name: 'make',
 		match: 'welcomes my customers',
@@ -249,11 +259,41 @@ test.afterEach(async ({ request }) => {
 });
 
 test('works through the questions, builds an application, fixes its mistake, then starts the next change', async ({ page, request }) => {
+	// Reading aloud, as chosen before, with what is said recorded in place of the
+	// browser's voice. A browser lets a page talk only once the person has pressed
+	// or clicked on it, which Playwright's browser reports as done from the start,
+	// so that is stood in for too.
+	await page.addInitScript(() => {
+		let active = false;
+		for (const name of ['pointerdown', 'keydown']) {
+			window.addEventListener(name, () => (active = true), true);
+		}
+		Object.defineProperty(navigator, 'userActivation', { get: () => ({ hasBeenActive: active, isActive: active }) });
+		window.localStorage.setItem('officeassistant.readAloud', 'on');
+		const said: string[] = [];
+		(window as unknown as { said: string[] }).said = said;
+		window.speechSynthesis.speak = (utterance: SpeechSynthesisUtterance) => {
+			said.push(utterance.text);
+		};
+	});
+	const said = () => page.evaluate(() => (window as unknown as { said: string[] }).said);
 	await page.goto(ASSISTANT);
 
 	// Signed in, so straight to the workspace once the first project is set up from the template
 	await expect(page.getByRole('heading', { name: 'What would you like to build?' })).toBeVisible({ timeout: 180_000 });
-	await expect(page.getByText("OfficeAssistant's answers will appear here.")).toBeVisible();
+	// The first question is asked at once, without the person saying anything
+	await expect(page.locator('.ai-answer')).toHaveText([FIRST_QUESTION], { timeout: 60_000 });
+	await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeEnabled();
+	await expect(page.getByRole('textbox', { name: 'Your prompt' })).toHaveValue('');
+
+	// The browser lets the page talk only once the person has clicked on it, so
+	// the question waits to be read aloud until then
+	const hint = page.getByText('Click anywhere on the page to hear it read aloud.');
+	await expect(hint).toBeVisible();
+	expect(await said()).toEqual([]);
+	await page.getByRole('heading', { name: 'What would you like to build?' }).click();
+	await expect.poll(said).toEqual([FIRST_QUESTION]);
+	await expect(hint).toBeHidden();
 	const first = await projects(request);
 	expect(first).toEqual({
 		state: 'ready', reason: null, active: PROJECT, projects: [PROJECT], named: false,
@@ -310,6 +350,7 @@ test('works through the questions, builds an application, fixes its mistake, the
 	// what was said still shown, so the page reads as one conversation
 	await expect(page.getByRole('button', { name: NAMED, exact: true })).toBeVisible();
 	await expect(page.locator('.ai-answer')).toHaveText([
+		FIRST_QUESTION,
 		'What would you like to call your application?',
 		'Thank you. I have what I need to start building.'
 	]);
@@ -344,6 +385,8 @@ test('works through the questions, builds an application, fixes its mistake, the
 
 	// Make it: written, then built and tested by OfficeBuild, then tried
 	await sendWhileTrying(page, request, 'Make a page that welcomes my customers');
+	// A long wait says what is happening
+	await expect(page.locator('.ai-working')).toHaveText('Building your application. This can take a few minutes…');
 	await answered(page, request, `I made your welcome page, then built and checked it. Built ${NAMED}, with its tests passing`);
 	await tried(page, request, WELCOME);
 	if (DEV) {
@@ -407,16 +450,18 @@ test('works through the questions, builds an application, fixes its mistake, the
 	}
 
 	// Every answer is still shown, oldest first, including the questions'
-	await expect(page.locator('.ai-answer')).toHaveCount(7);
+	await expect(page.locator('.ai-answer')).toHaveCount(8);
 	await expect(page.locator('.ai-error')).toHaveCount(0);
 
 	// What the mock received and did
 	const record = await (await request.get(`${CONTROL}/record`)).json();
-	// The questions in one conversation, the building in another
+	// The questions in one conversation, opened for the person, the building in another
+	expect(record.turns[0].text).toBe('Ask me your first question.');
 	const sessions = record.turns.map((turn: { session: string }) => turn.session);
 	expect(sessions[1]).toBe(sessions[0]);
-	expect(sessions[2]).not.toBe(sessions[1]);
-	expect(new Set(sessions.slice(2)).size).toBe(1);
+	expect(sessions[2]).toBe(sessions[1]);
+	expect(sessions[3]).not.toBe(sessions[2]);
+	expect(new Set(sessions.slice(3)).size).toBe(1);
 	const builds = record.turns.flatMap((turn: { mcp: { name: string; isError: boolean }[] }) => turn.mcp);
 	expect(builds.map((call: { name: string; isError: boolean }) => [call.name, call.isError]))
 		.toEqual([['build', false], ['build', true], ['build', false], ['usage', false]]);
@@ -443,7 +488,7 @@ test('works through the questions, builds an application, fixes its mistake, the
 	});
 	await sendWhileTrying(page, request, 'Please show our opening hours');
 	await answered(page, request, 'Which days should the opening hours show?');
-	await expect(page.locator('.ai-answer')).toHaveCount(8);
+	await expect(page.locator('.ai-answer')).toHaveCount(9);
 
 	// Tried again, as released, so what the person does before the next
 	// change's first prompt belongs to the released change's last prompt
@@ -529,4 +574,97 @@ test('starts a new project, named by the person, from the projects menu', async 
 	// The AI's conversation is in the new project
 	await control(request, '/write', { files: [{ path: 'from-the-ai.txt', content: 'cake' }] });
 	expect(readFileSync(join(dev, 'cake-orders', 'from-the-ai.txt'), 'utf8')).toBe('cake');
+});
+
+test('answers a question in the person\'s own words', async ({ page, request }) => {
+	await page.goto(ASSISTANT);
+	const prompt = page.getByRole('textbox', { name: 'Your prompt' });
+	await expect(page.locator('.ai-answer').last()).toHaveText(FIRST_QUESTION, { timeout: 60_000 });
+	await expect(prompt).toBeEnabled();
+
+	await send(page, 'Ask me what colour the page should be');
+	await expect(page.locator('.ai-question')).toContainText('Which colour would you like for the page?');
+
+	// Beside the options, the box, Speak and Send take the person's own answer
+	await expect(prompt).toBeEnabled();
+	await expect(prompt).toHaveValue('');
+	await expect(prompt).toHaveAttribute('placeholder', 'Type your own answer.');
+	await expect(page.getByRole('button', { name: 'Speak' })).toBeEnabled();
+	await expect(page.getByText('Choose one above, or type or say your own below.')).toBeVisible();
+	await prompt.fill('Purple, like our logo');
+	await page.getByRole('button', { name: 'Send' }).click();
+	await expect(page.locator('.ai-question')).toHaveCount(0);
+	await answered(page, request, 'I will make the page Purple, like our logo.');
+});
+
+test('reads a long answer aloud down the page, then shows the box to answer in', async ({ page, request }) => {
+	// A voice that says where it is, word by word, over a few seconds
+	await page.addInitScript(() => {
+		window.localStorage.setItem('officeassistant.readAloud', 'on');
+		const synthesis = window.speechSynthesis;
+		const queue: SpeechSynthesisUtterance[] = [];
+		let current: SpeechSynthesisUtterance | null = null;
+		Object.defineProperty(synthesis, 'speaking', { get: () => current !== null });
+		Object.defineProperty(synthesis, 'pending', { get: () => queue.length > 0 });
+		const next = () => {
+			current = queue.shift() ?? null;
+			if (!current) {
+				return;
+			}
+			const utterance = current;
+			utterance.onstart?.({} as SpeechSynthesisEvent);
+			const words = [...utterance.text.matchAll(/\S+/g)].map((word) => word.index ?? 0);
+			const step = Math.max(1, Math.ceil(words.length / 40));
+			let at = 0;
+			const timer = setInterval(() => {
+				if (current !== utterance) {
+					clearInterval(timer);
+				} else if (at < words.length) {
+					utterance.onboundary?.({ charIndex: words[at] } as SpeechSynthesisEvent);
+					at += step;
+				} else {
+					clearInterval(timer);
+					current = null;
+					utterance.onend?.({} as SpeechSynthesisEvent);
+					next();
+				}
+			}, 100);
+		};
+		synthesis.speak = (utterance: SpeechSynthesisUtterance) => {
+			queue.push(utterance);
+			if (!current) {
+				next();
+			}
+		};
+		synthesis.cancel = () => {
+			queue.length = 0;
+			const stopped = current;
+			current = null;
+			stopped?.onerror?.({ error: 'canceled' } as SpeechSynthesisErrorEvent);
+		};
+	});
+	const story = Array.from({ length: 30 }, (_, part) => `Part ${part + 1} of what we will build, in plain words.`);
+	await control(request, '/rules', { rules: [{ name: 'story', match: 'tell me everything', reply: story.join('\n\n') }, ...RULES] });
+
+	await page.goto(ASSISTANT);
+	const prompt = page.getByRole('textbox', { name: 'Your prompt' });
+	const sendButton = page.getByRole('button', { name: 'Send' });
+	await expect(page.locator('.ai-answer').last()).toHaveText(FIRST_QUESTION, { timeout: 60_000 });
+	await expect(prompt).toBeEnabled();
+
+	await send(page, 'Tell me everything');
+	await expect(page.locator('.ai-answer').last()).toContainText('Part 30 of what we will build');
+
+	// The page follows the reading down, a little at a time, until the box shows
+	const positions: number[] = [];
+	const until = Date.now() + 30_000;
+	while (Date.now() < until && !(await sendButton.evaluate((shown) => shown.getBoundingClientRect().bottom <= window.innerHeight))) {
+		positions.push(await page.evaluate(() => Math.round(window.scrollY)));
+		await page.waitForTimeout(200);
+	}
+	expect(new Set(positions).size, 'Scrolled bit by bit as it was read').toBeGreaterThan(3);
+	expect(positions).toEqual([...positions].sort((a, b) => a - b));
+	await expect(sendButton).toBeInViewport();
+	await expect(prompt).toBeInViewport();
+	await expect(prompt).toBeEnabled({ timeout: 60_000 });
 });
