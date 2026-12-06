@@ -280,20 +280,20 @@ test('works through the questions, builds an application, fixes its mistake, the
 	await page.goto(ASSISTANT);
 
 	// Signed in, so straight to the workspace once the first project is set up from the template
-	await expect(page.getByRole('heading', { name: 'What would you like to build?' })).toBeVisible({ timeout: 180_000 });
+	await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeVisible({ timeout: 180_000 });
 	// The first question is asked at once, without the person saying anything
 	await expect(page.locator('.ai-answer')).toHaveText([FIRST_QUESTION], { timeout: 60_000 });
 	await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeEnabled();
 	await expect(page.getByRole('textbox', { name: 'Your prompt' })).toHaveValue('');
 
 	// The browser lets the page talk only once the person has clicked on it, so
-	// the question waits to be read aloud until then
-	const hint = page.getByText('Click anywhere on the page to hear it read aloud.');
-	await expect(hint).toBeVisible();
+	// a button at the top waits for that, then goes as the reading starts
+	const start = page.getByRole('button', { name: 'Click to start' });
+	await expect(start).toBeInViewport();
 	expect(await said()).toEqual([]);
-	await page.getByRole('heading', { name: 'What would you like to build?' }).click();
+	await start.click();
 	await expect.poll(said).toEqual([FIRST_QUESTION]);
-	await expect(hint).toBeHidden();
+	await expect(start).toHaveCount(0);
 	const first = await projects(request);
 	expect(first).toEqual({
 		state: 'ready', reason: null, active: PROJECT, projects: [PROJECT], named: false,
@@ -514,7 +514,7 @@ test('works through the questions, builds an application, fixes its mistake, the
 
 test('asks the person to sign in while the AI is signed out', async ({ page, request }) => {
 	await page.goto(ASSISTANT);
-	await expect(page.getByRole('heading', { name: 'What would you like to build?' })).toBeVisible();
+	await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeVisible();
 	try {
 		await control(request, '/ready', { ready: false });
 		await expect(page.getByText('Requires sign in')).toBeVisible();
@@ -523,7 +523,7 @@ test('asks the person to sign in while the AI is signed out', async ({ page, req
 	} finally {
 		await control(request, '/ready', { ready: true });
 	}
-	await expect(page.getByRole('heading', { name: 'What would you like to build?' })).toBeVisible();
+	await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeVisible();
 });
 
 test('starts a new project, named by the person, from the projects menu', async ({ page, request }) => {
@@ -536,7 +536,7 @@ test('starts a new project, named by the person, from the projects menu', async 
 	writeFileSync(join(other, 'pom.xml'), '<project/>');
 
 	await page.goto(ASSISTANT);
-	await expect(page.getByRole('heading', { name: 'What would you like to build?' })).toBeVisible();
+	await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeVisible();
 	// The first project, named by the person's answer
 	await page.getByRole('button', { name: NAMED, exact: true }).click({ timeout: 30_000 });
 	const menu = page.getByRole('dialog', { name: 'Your projects' });
@@ -551,24 +551,46 @@ test('starts a new project, named by the person, from the projects menu', async 
 
 	// Set up from the template, then worked on in a new conversation
 	await expect(page.getByRole('button', { name: 'cake-orders', exact: true })).toBeVisible({ timeout: 180_000 });
-	await expect(page.getByRole('heading', { name: 'What would you like to build?' })).toBeVisible();
+	const prompt = page.getByRole('textbox', { name: 'Your prompt' });
 	const speak = page.getByRole('button', { name: 'Speak' });
 	const sendButton = page.getByRole('button', { name: 'Send' });
+	const cancel = page.getByRole('button', { name: 'Cancel' });
+	await expect(prompt).toBeVisible();
 	await expect(speak).toBeEnabled();
 	expect(readFileSync(join(dev, 'cake-orders', 'app', 'pom.xml'), 'utf8')).toContain('<application>cake-orders</application>');
 
-	// Send beneath Speak, and greyed until there is something to send
-	await expect(sendButton).toBeDisabled();
-	expect((await sendButton.boundingBox())!.y).toBeGreaterThan((await speak.boundingBox())!.y);
+	// One big button to the right of the box, as tall as it: Speak while the
+	// box is empty, Send once something is typed, and Speak again once emptied
+	const box = (await prompt.boundingBox())!;
+	const place = (await speak.boundingBox())!;
+	expect(place.x).toBeGreaterThanOrEqual(box.x + box.width);
+	expect(place.height).toBeCloseTo(box.height, 0);
+	await expect(sendButton).toHaveCount(0);
+	await prompt.fill('A cake');
+	await expect(speak).toHaveCount(0);
+	await expect(sendButton).toBeEnabled();
+	await prompt.fill('');
+	await expect(sendButton).toHaveCount(0);
+	await expect(speak).toBeEnabled();
 
-	// Speaking, then thinking better of it: Cancel throws it away, sending nothing
+	// Speaking turns it into Send, right where Speak was pressed, with a Cancel
+	// as big to its left
 	await speak.click();
 	await expect(page.getByText(/^Listening\./)).toBeVisible();
 	await expect(sendButton).toBeEnabled();
-	await page.getByRole('button', { name: 'Cancel' }).click();
-	await expect(page.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
+	const sending = (await sendButton.boundingBox())!;
+	expect([sending.x, sending.y, sending.width, sending.height].map(Math.round))
+		.toEqual([place.x, place.y, place.width, place.height].map(Math.round));
+	const cancelling = (await cancel.boundingBox())!;
+	expect(cancelling.x + cancelling.width).toBeLessThanOrEqual(sending.x);
+	expect([cancelling.width, cancelling.height].map(Math.round)).toEqual([sending.width, sending.height].map(Math.round));
+
+	// Thinking better of it: Cancel throws it away, sending nothing, and Speak is back
+	await cancel.click();
+	await expect(cancel).toHaveCount(0);
+	await expect(sendButton).toHaveCount(0);
 	await expect(speak).toBeEnabled();
-	await expect(page.getByRole('textbox', { name: 'Your prompt' })).toHaveValue('');
+	await expect(prompt).toHaveValue('');
 	await expect(page.getByRole('progressbar')).toHaveCount(0);
 
 	// The AI's conversation is in the new project
@@ -600,8 +622,10 @@ test('answers a question in the person\'s own words', async ({ page, request }) 
 test('reads a long answer aloud down the page, then shows the box to answer in', async ({ page, request }) => {
 	// A voice that says where it is, word by word, over a few seconds
 	await page.addInitScript(() => {
-		window.localStorage.setItem('officeassistant.readAloud', 'on');
+		window.localStorage.removeItem('officeassistant.readAloud');
 		const synthesis = window.speechSynthesis;
+		const voice = { name: 'Stand in', lang: 'en-US', voiceURI: 'stand-in', localService: false, default: true };
+		synthesis.getVoices = () => [voice as SpeechSynthesisVoice];
 		const queue: SpeechSynthesisUtterance[] = [];
 		let current: SpeechSynthesisUtterance | null = null;
 		Object.defineProperty(synthesis, 'speaking', { get: () => current !== null });
@@ -648,9 +672,17 @@ test('reads a long answer aloud down the page, then shows the box to answer in',
 
 	await page.goto(ASSISTANT);
 	const prompt = page.getByRole('textbox', { name: 'Your prompt' });
-	const sendButton = page.getByRole('button', { name: 'Send' });
 	await expect(page.locator('.ai-answer').last()).toHaveText(FIRST_QUESTION, { timeout: 60_000 });
 	await expect(prompt).toBeEnabled();
+
+	// Reading aloud is chosen in the settings menu, not on the page
+	await page.getByRole('button', { name: 'Settings' }).click();
+	const reading = page.getByRole('dialog', { name: 'Settings' }).getByRole('switch', { name: 'Read answers aloud' });
+	await expect(reading).not.toBeChecked();
+	await reading.check();
+	await page.getByRole('button', { name: 'Settings' }).click();
+	await expect(page.getByRole('dialog', { name: 'Settings' })).toHaveCount(0);
+	expect(await page.evaluate(() => window.localStorage.getItem('officeassistant.readAloud'))).toBe('on');
 
 	await send(page, 'Tell me everything');
 	await expect(page.locator('.ai-answer').last()).toContainText('Part 30 of what we will build');
@@ -658,13 +690,13 @@ test('reads a long answer aloud down the page, then shows the box to answer in',
 	// The page follows the reading down, a little at a time, until the box shows
 	const positions: number[] = [];
 	const until = Date.now() + 30_000;
-	while (Date.now() < until && !(await sendButton.evaluate((shown) => shown.getBoundingClientRect().bottom <= window.innerHeight))) {
+	while (Date.now() < until && !(await prompt.evaluate((shown) => shown.getBoundingClientRect().bottom <= window.innerHeight))) {
 		positions.push(await page.evaluate(() => Math.round(window.scrollY)));
 		await page.waitForTimeout(200);
 	}
 	expect(new Set(positions).size, 'Scrolled bit by bit as it was read').toBeGreaterThan(3);
 	expect(positions).toEqual([...positions].sort((a, b) => a - b));
-	await expect(sendButton).toBeInViewport();
 	await expect(prompt).toBeInViewport();
+	await expect(page.getByRole('button', { name: 'Speak' })).toBeInViewport();
 	await expect(prompt).toBeEnabled({ timeout: 60_000 });
 });
