@@ -214,9 +214,11 @@ async function send(page: Page, text: string) {
 	await prompt.fill(text);
 	await page.getByRole('button', { name: 'Send' }).click();
 
-	// The prompt stays, where it cannot be changed, while OfficeAssistant works
+	// Shown as said, on the person's side, and the box empties, as a message
+	// does. It can not be used while OfficeAssistant works.
+	await expect(page.locator('.person-said').last()).toHaveText(text);
 	await expect(prompt).toBeDisabled();
-	await expect(prompt).toHaveValue(text);
+	await expect(prompt).toHaveValue('');
 	await expect(page.getByRole('progressbar', { name: 'OfficeAssistant is working' })).toBeVisible();
 }
 
@@ -424,6 +426,9 @@ test('works through the questions, builds an application, fixes its mistake, the
 	await expect(page.getByText('OfficeAssistant is waiting for your answer.')).toBeVisible();
 	await page.locator('.ai-question').getByRole('button', { name: 'Blue' }).click();
 	await answered(page, request, 'I will make the page Blue.');
+	// The question stays in the conversation, with the person's answer to it
+	await expect(page.locator('.ai-asked').last()).toHaveText('Which colour would you like for the page?');
+	await expect(page.locator('.person-said').last()).toHaveText('Blue');
 
 	// Fixed, and the build passes again
 	await sendWhileTrying(page, request, 'Please fix it');
@@ -488,6 +493,8 @@ test('works through the questions, builds an application, fixes its mistake, the
 	});
 	await sendWhileTrying(page, request, 'Please show our opening hours');
 	await answered(page, request, 'Which days should the opening hours show?');
+	// Shown once, though carried into the new conversation
+	await expect(page.locator('.person-said', { hasText: 'Please show our opening hours' })).toHaveCount(1);
 	await expect(page.locator('.ai-answer')).toHaveCount(9);
 
 	// Tried again, as released, so what the person does before the next
@@ -617,6 +624,24 @@ test('answers a question in the person\'s own words', async ({ page, request }) 
 	await page.getByRole('button', { name: 'Send' }).click();
 	await expect(page.locator('.ai-question')).toHaveCount(0);
 	await answered(page, request, 'I will make the page Purple, like our logo.');
+
+	// As in a messaging app: the AI on the left, the person on the right, each
+	// in their own shade
+	const asked = page.locator('.ai-asked').last();
+	const said = page.locator('.person-said').last();
+	await expect(asked).toHaveText('Which colour would you like for the page?');
+	await expect(said).toHaveText('Purple, like our logo');
+	const left = (await asked.boundingBox())!;
+	const right = (await said.boundingBox())!;
+	const column = (await page.locator('.answers').boundingBox())!;
+	expect(left.x).toBeCloseTo(column.x, 0);
+	expect(right.x + right.width).toBeCloseTo(column.x + column.width, 0);
+	expect(left.width).toBeLessThan(column.width);
+	expect(right.width).toBeLessThan(column.width / 2);
+	const shade = (bubble: typeof asked) => bubble.evaluate((shown) => getComputedStyle(shown).backgroundColor);
+	expect(await shade(asked)).toBe(await shade(page.locator('.ai-answer').last()));
+	expect(await shade(said)).not.toBe(await shade(asked));
+	expect(await shade(said)).not.toBe('rgba(0, 0, 0, 0)');
 });
 
 test('reads a long answer aloud down the page, then shows the box to answer in', async ({ page, request }) => {
@@ -699,4 +724,19 @@ test('reads a long answer aloud down the page, then shows the box to answer in',
 	await expect(prompt).toBeInViewport();
 	await expect(page.getByRole('button', { name: 'Speak' })).toBeInViewport();
 	await expect(prompt).toBeEnabled({ timeout: 60_000 });
+});
+
+test('ends its AI session as the page goes, so the AI keeps nothing running for it', async ({ page, request }) => {
+	const open = async () => ((await (await request.get(`${CONTROL}/record`)).json()).sessions ?? []) as string[];
+	const before = await open();
+	await page.goto(ASSISTANT);
+	await expect(page.locator('.ai-answer').last()).toHaveText(FIRST_QUESTION, { timeout: 60_000 });
+	await expect.poll(async () => (await open()).filter((id) => !before.includes(id))).toHaveLength(1);
+	const first = (await open()).find((id) => !before.includes(id))!;
+
+	// Reloading ends the page's session, and starts another
+	await page.reload();
+	await expect(page.locator('.ai-answer').last()).toHaveText(FIRST_QUESTION, { timeout: 60_000 });
+	await expect.poll(async () => (await open()).includes(first), { timeout: 10_000 }).toBe(false);
+	await expect.poll(async () => (await open()).filter((id) => !before.includes(id))).toHaveLength(1);
 });
