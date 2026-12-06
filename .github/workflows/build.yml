@@ -188,7 +188,7 @@ jobs:
 
       # OfficeAssistant seeds the first project from the template, then builds
       # and runs it, with OfficeCloud and OfficeBuild, and the front end with
-      # OfficeCloud's Vite plugin. None is published until step 12 of
+      # OfficeCloud's Vite plugin. None is published until step 13 of
       # OfficeAssistant's lifecycle, so each is built from its repository, into
       # a Maven repository run.sh gives OfficeAssistant, and the plugin into
       # the local registry, as OfficeAssistant's own image build does.
