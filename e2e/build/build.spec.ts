@@ -52,6 +52,11 @@ const applicationFolder = join(here, 'application');
 
 /** Every file of the application, as the mock writes them. */
 function applicationFiles(): { path: string; content: string }[] {
+	return filesOf(applicationFolder);
+}
+
+/** Every file in a folder, as the mock writes them, by their path in it. */
+function filesOf(applicationFolder: string): { path: string; content: string }[] {
 	const files: { path: string; content: string }[] = [];
 	const walk = (folder: string) => {
 		for (const name of readdirSync(folder)) {
@@ -83,6 +88,18 @@ const GOOD_MORNING_DATA = fileOf(GREETING_DATA).replace(WELCOME, GOOD_MORNING);
 const USAGE_QUERY = 'filter ispresent(usage) | stats count(*) by usage, prompt';
 
 const BUILD_WITH_TESTS = [{ name: 'build', arguments: { tests: true } }];
+
+/** The seeded user the AI signs in as, to show the person, with a password only for trying it. */
+const SEEDED = { username: 'alice', password: 'try-it-locally' };
+
+/** The window's tools, through OfficeBuild's MCP server, naming each element by its role and name. */
+const SIGN_IN_IN_THE_WINDOW = [
+	{ name: 'window.browser_type', arguments: { element: 'User name', target: 'role=textbox[name="User name"]', text: SEEDED.username } },
+	{ name: 'window.browser_type', arguments: { element: 'Password', target: 'role=textbox[name="Password"]', text: SEEDED.password } },
+	{ name: 'window.browser_click', arguments: { element: 'Sign in', target: 'role=button[name="Sign in"]' } },
+	{ name: 'window.browser_wait_for', arguments: { text: `Signed in as ${SEEDED.username}` } },
+	{ name: 'window.browser_snapshot', arguments: {} }
+];
 
 /** The first question, which the AI asks as OfficeAssistant opens the conversation. */
 const FIRST_QUESTION = 'What does your business do?';
@@ -122,6 +139,22 @@ const RULES = [
 		reply: 'I fixed the check. {mcp}',
 		writeFiles: [{ path: GREETING_DATA, content: GOOD_MORNING_DATA }],
 		mcp: BUILD_WITH_TESTS
+	},
+	{
+		// Sign in from OfficeCloud's catalogue, with a sign in page and a seeded user
+		name: 'signin',
+		match: 'let people sign in',
+		reply: 'I added sign in. {mcp}',
+		writeFiles: filesOf(join(here, 'signin')),
+		mcp: [{ name: 'list_components', arguments: {} }, { name: 'add_component', arguments: { name: 'authentication' } },
+			{ name: 'build', arguments: {} }]
+	},
+	{
+		// In the window the person sees, so nothing is changed or built
+		name: 'show',
+		match: 'show me signed in',
+		reply: 'I signed you in as alice. {mcp}',
+		mcp: SIGN_IN_IN_THE_WINDOW
 	},
 	{
 		name: 'usage',
@@ -196,11 +229,25 @@ function usageLines(project: string, change: string, prompt: string): { usage: s
 		: [];
 }
 
-/** Sends a prompt while trying the application, which is stopped and its window closed. */
+/**
+ * Sends a prompt while trying the application, which the AI builds, so it is
+ * stopped and its window closed. Until then it keeps running, as the person
+ * left it.
+ */
 async function sendWhileTrying(page: Page, request: APIRequestContext, text: string) {
 	await send(page, text);
-	await expect.poll(async () => (await application(request)).state, { timeout: 10_000 }).not.toBe('running');
+	await expect.poll(async () => (await application(request)).state, { timeout: 60_000 }).not.toBe('running');
 	await expect.poll(windowShown, { timeout: 10_000 }).toBe(false);
+}
+
+/**
+ * Sends a prompt changing nothing, so the application keeps running, and its
+ * window stays open, through the AI's turn and after it.
+ */
+async function sendLeavingRunning(page: Page, request: APIRequestContext, text: string) {
+	await send(page, text);
+	expect(await application(request)).toEqual({ state: 'running', reason: null });
+	expect(windowShown()).toBe(true);
 }
 
 async function control(request: APIRequestContext, path: string, data?: unknown) {
@@ -421,7 +468,7 @@ test('works through the questions, builds an application, fixes its mistake, the
 	await tried(page, request, GOOD_MORNING);
 
 	// A question waits for the person
-	await sendWhileTrying(page, request, 'Ask me what colour the page should be');
+	await sendLeavingRunning(page, request, 'Ask me what colour the page should be');
 	await expect(page.locator('.ai-question')).toContainText('Which colour would you like for the page?');
 	await expect(page.getByText('OfficeAssistant is waiting for your answer.')).toBeVisible();
 	await page.locator('.ai-question').getByRole('button', { name: 'Blue' }).click();
@@ -435,11 +482,26 @@ test('works through the questions, builds an application, fixes its mistake, the
 	await answered(page, request, `I fixed the check. Built ${NAMED}, with its tests passing`);
 	await tried(page, request, GOOD_MORNING);
 
+	// Sign in, found in OfficeCloud's catalogue and added, with a seeded user
+	await sendWhileTrying(page, request, 'Please let people sign in');
+	await answered(page, request, new RegExp(`^I added sign in\\.[\\s\\S]*"name":"authentication"[\\s\\S]*Built ${NAMED}$`));
+	await tried(page, request, GOOD_MORNING);
+	if (DEV) {
+		expect(readFileSync(join(DEV, NAMED, 'app', 'pom.xml'), 'utf8')).toContain('<artifactId>officecloud_authentication</artifactId>');
+	}
+
+	// The AI signs in as the seeded user in the window the person sees, which
+	// stays open, as nothing is changed, so the person sees them signed in
+	await sendLeavingRunning(page, request, 'Show me signed in');
+	await answered(page, request, /^I signed you in as alice\.[\s\S]*Waited for Signed in as alice[\s\S]*Signed in as alice/);
+	expect(await application(request)).toEqual({ state: 'running', reason: null });
+	expect(windowShown()).toBe(true);
+
 	// The AI asks what the person tried, from the usage lines in the emulator's
-	// log group, while the application is stopped: the template before the
-	// first prompt, put back from its file, and the fix just tried
-	await sendWhileTrying(page, request, 'What did I try?');
-	for (const prompt of ['0000', '0004']) {
+	// log group, as the application runs: the template before the first prompt,
+	// put back from its file, and sign in, which still runs
+	await sendLeavingRunning(page, request, 'What did I try?');
+	for (const prompt of ['0000', '0005']) {
 		await answered(page, request, new RegExp(`"usage":"page"[^}]*"prompt":"${prompt}"|"prompt":"${prompt}"[^}]*"usage":"page"`));
 	}
 	await tried(page, request, GOOD_MORNING);
@@ -447,15 +509,17 @@ test('works through the questions, builds an application, fixes its mistake, the
 		// Every prompt kept in order, each with what was tried before it
 		const named = join(DEV, NAMED);
 		expect(git(named, 'log', '--format=%s', `--grep=^Prompt`).reverse())
-			.toEqual(['0001', '0002', '0003', '0004', '0005'].map((number) => `Prompt ${number} of the change ${first.change.id}`));
-		expect(git(named, 'show', '--name-only', '--format=', 'HEAD'))
-			.toContain(`changes/${first.change.id}/0004.usage.jsonl`);
+			.toEqual(['0001', '0002', '0003', '0004', '0005', '0006', '0007']
+				.map((number) => `Prompt ${number} of the change ${first.change.id}`));
+		// What was done in sign in's window is kept with its prompt, as it still runs
+		expect(usageLines(NAMED, first.change.id, '0005').map((line) => [line.usage, line.prompt]))
+			.toContainEqual(['page', '0005']);
 		expect(JSON.parse(readFileSync(join(named, 'changes', first.change.id, '0003.json'), 'utf8')).response)
 			.toBe('I will make the page Blue.');
 	}
 
 	// Every answer is still shown, oldest first, including the questions'
-	await expect(page.locator('.ai-answer')).toHaveCount(8);
+	await expect(page.locator('.ai-answer')).toHaveCount(10);
 	await expect(page.locator('.ai-error')).toHaveCount(0);
 
 	// What the mock received and did
@@ -469,7 +533,9 @@ test('works through the questions, builds an application, fixes its mistake, the
 	expect(new Set(sessions.slice(3)).size).toBe(1);
 	const builds = record.turns.flatMap((turn: { mcp: { name: string; isError: boolean }[] }) => turn.mcp);
 	expect(builds.map((call: { name: string; isError: boolean }) => [call.name, call.isError]))
-		.toEqual([['build', false], ['build', true], ['build', false], ['usage', false]]);
+		.toEqual([['build', false], ['build', true], ['build', false],
+			['list_components', false], ['add_component', false], ['build', false],
+			...SIGN_IN_IN_THE_WINDOW.map((call) => [call.name, false]), ['usage', false]]);
 
 	// What was built, in the person's own folder
 	if (DEV) {
@@ -484,27 +550,29 @@ test('works through the questions, builds an application, fixes its mistake, the
 	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
 		.toEqual({ stage: 'released', id: null });
 	await expect(page.getByRole('button', { name: 'Release' })).toHaveCount(0);
-	const keptBefore = DEV ? usageLines(NAMED, first.change.id, '0005').length : 0;
+	const keptBefore = DEV ? usageLines(NAMED, first.change.id, '0007').length : 0;
 
 	// Asking for more starts a change, with the lighter questions, in a new
 	// conversation the request is carried into
 	await control(request, '/rules', {
 		rules: [{ name: 'more', match: 'opening hours', reply: 'Which days should the opening hours show?' }, ...RULES]
 	});
-	await sendWhileTrying(page, request, 'Please show our opening hours');
+	// Nothing is built, so it keeps running through the turn, then starts again
+	// as the change's questions are written into the project
+	await sendLeavingRunning(page, request, 'Please show our opening hours');
 	await answered(page, request, 'Which days should the opening hours show?');
 	// Shown once, though carried into the new conversation
 	await expect(page.locator('.person-said', { hasText: 'Please show our opening hours' })).toHaveCount(1);
-	await expect(page.locator('.ai-answer')).toHaveCount(9);
+	await expect(page.locator('.ai-answer')).toHaveCount(11);
 
 	// Tried again, as released, so what the person does before the next
 	// change's first prompt belongs to the released change's last prompt
 	await tried(page, request, GOOD_MORNING);
 	if (DEV) {
-		await expect.poll(() => usageLines(NAMED, first.change.id, '0005').length, { timeout: 60_000 })
+		await expect.poll(() => usageLines(NAMED, first.change.id, '0007').length, { timeout: 120_000 })
 			.toBeGreaterThan(keptBefore);
-		const last = usageLines(NAMED, first.change.id, '0005').at(-1)!;
-		expect([last.change, last.prompt]).toEqual([first.change.id, '0005']);
+		const last = usageLines(NAMED, first.change.id, '0007').at(-1)!;
+		expect([last.change, last.prompt]).toEqual([first.change.id, '0007']);
 	}
 	const next = (await projects(request)).change;
 	expect(next).toEqual({ stage: 'gathering', id: expect.stringMatching(CHANGE_ID) });

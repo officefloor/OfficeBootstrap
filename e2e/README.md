@@ -64,14 +64,16 @@ When the page opens, OfficeAssistant seeds the first project, `my-application`, 
 The test tells the mock what to answer, which files to write and which of OfficeBuild's MCP tools to call. The mock changes the template's own application with the files in `build/application`, its greeting and the tests' data, and OfficeBuild builds it with its black box tests inside OfficeAssistant's container. The mock puts OfficeBuild's answer in its reply, so the page shows what really happened:
 
 1. Once the questions are answered, the application runs for the person to try: on AWS Emulator in the container, answering there, with its window open on the xpra display.
-2. The application is made, and its tests pass. Each prompt sent stops it and closes its window, and it runs again once the AI answers.
+2. The application is made, and its tests pass. It keeps running while the AI works, until the AI builds, which stops it and closes its window. It runs again once the AI answers. A prompt changing nothing leaves it running, its window open.
 3. A change that breaks its test is caught, and the page says why. It still runs, as only its test fails.
 4. A question waits for the person, who answers with a button.
 5. The fix passes again.
-6. What the person did in the window, its page loaded, is kept in the usage file of the prompt tried, naming it, and the mock's call of `usage` answers it from the emulator's log group.
-7. Once released, asking for more starts the next change, and what is done before its first prompt is kept with the released change's last prompt.
-8. While the AI is signed out, the page asks the person to sign in.
-9. Once there is a second project, the menu at the top right lists them, and the person starts a new one in their own words. It is seeded, and the conversation moves to it.
+6. Sign in is found with `list_components` and added with `add_component`, with the sign in page and seeded user in `build/signin`, then built.
+7. The mock signs in as the seeded user, alice, in the window the person sees, with the window's tools, `window.browser_type`, `window.browser_click`, `window.browser_wait_for` and `window.browser_snapshot`, naming each element by its role and name. The page then shows her signed in, and the window stays open, as nothing changed.
+8. What the person did in the window, its page loaded, is kept in the usage file of the prompt tried, naming it, and the mock's call of `usage` answers it from the emulator's log group.
+9. Once released, asking for more starts the next change, and what is done before its first prompt is kept with the released change's last prompt.
+10. While the AI is signed out, the page asks the person to sign in.
+11. Once there is a second project, the menu at the top right lists them, and the person starts a new one in their own words. It is seeded, and the conversation moves to it.
 
 The first build downloads what Maven needs into the test's own user folder, so it takes a minute or two.
 
