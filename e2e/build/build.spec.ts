@@ -224,6 +224,17 @@ function pageOpen(): boolean {
 	}
 }
 
+/** The title of the page the window shows, or null when none is. */
+function windowPage(): string | null {
+	try {
+		const pages: { type: string; title: string }[] =
+			JSON.parse(inContainer('curl', '--silent', 'http://127.0.0.1:9222/json/list'));
+		return pages.find((open) => open.type === 'page')?.title ?? null;
+	} catch {
+		return null;
+	}
+}
+
 /** The application's state, as the page is told it. */
 async function application(request: APIRequestContext) {
 	return (await request.get(`${ASSISTANT}/api/application`)).json();
@@ -399,6 +410,9 @@ test('works through the questions, builds an application, fixes its mistake, the
 	await expect(page.getByRole('button', { name: PROJECT })).toHaveCount(0);
 	// No release while the questions are worked through
 	await expect(page.getByRole('button', { name: 'Release' })).toHaveCount(0);
+	// Nothing to try yet, so the window says the application will be shown in it
+	await expect.poll(windowPage, { timeout: 30_000 }).toBe('Your application will be shown here');
+	expect(windowShown()).toBe(true);
 
 	// The questions, worked through with the person, then the requirements written
 	await control(request, '/rules', {
