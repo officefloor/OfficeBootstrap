@@ -172,14 +172,121 @@ const RULES = [
 	}
 ];
 
-/** The requirements the AI writes once every question of a new project is answered. */
-function requirements(): string {
-	const answers = QUESTIONS.sets.project.questions.map((question: { id: string; text: string }) => ({
+/** The requirements the AI writes once every question of a set is answered: a new project's, or a change's. */
+function requirements(set = 'project'): string {
+	const answers = QUESTIONS.sets[set].questions.map((question: { id: string; text: string }) => ({
 		id: question.id,
 		question: question.text,
 		answer: question.id === 'name' ? 'Welcome Shop' : `The person's answer to ${question.id}.`
 	}));
-	return JSON.stringify({ version: 1, set: 'project', summary: 'A page that welcomes the shop\'s customers.', answers }, null, 2);
+	const summary = set === 'project' ? 'A page that welcomes the shop\'s customers.' : 'Kinder words when the shop can not be reached.';
+	return JSON.stringify({ version: 1, set, summary, answers }, null, 2);
+}
+
+/** A test the AI writes for the change, failing without it, as the tests stage needs. */
+const WELCOME_TEST = {
+	path: 'tests/api/welcome.spec.ts',
+	content: `import { expect, test } from '../fixtures';
+
+test('the shop greets its customers good morning', async ({ request }) => {
+  const response = await request.get('/api/greeting');
+  expect(response.status()).toBe(200);
+  expect((await response.json()).message).toBe('${GOOD_MORNING}');
+});
+`
+};
+
+/** A test repeating an attack, so what the security stage fixed stays fixed. */
+const SECURITY_TEST = {
+	path: 'tests/api/signed-out.spec.ts',
+	content: `import { expect, test } from '../fixtures';
+
+test('no one is said to be signed in to a person signed out', async ({ request }) => {
+  const response = await request.get('/api/auth/me');
+  expect(response.status()).toBe(401);
+});
+`
+};
+
+/** A test that passes without the change, so tests nothing of it. */
+const UNCHANGED_TEST = {
+	path: 'tests/web/missing.spec.ts',
+	content: `import { expect, test } from '../fixtures';
+
+test('a missing page still says so', async ({ page }) => {
+  await page.goto('/missing');
+  await expect(page.getByText('This page does not exist.')).toBeVisible();
+});
+`
+};
+
+/** The page saying the shop can not be reached, in kinder words, changing only how it looks. */
+const SIGN_IN_PAGE = 'web/src/routes/index.tsx';
+const UNREACHED = 'The application could not be reached. Please try again.';
+const KINDER = 'Sorry, the shop can not be reached just now. Please try again soon.';
+const KINDER_PAGE = filesOf(join(here, 'signin')).find((file) => file.path === SIGN_IN_PAGE)!.content.replace(UNREACHED, KINDER);
+
+/** The endpoints of the application, from its officefloor/rest files, each attacked signed out and as alice. */
+const ENDPOINTS = [
+	{ endpoint: 'GET /api/greeting', method: 'GET', path: '/api/greeting' },
+	{ endpoint: 'POST /api/alive', method: 'POST', path: '/api/alive', body: '{"events":[]}' }
+];
+
+/**
+ * The security stage's attack: each endpoint signed out and as the seed user,
+ * the sign in itself with a wrong password, and the pages through the window.
+ */
+function attackRule(id: string, findings: unknown[], files: { path: string; content: string }[]) {
+	const json = { 'Content-Type': 'application/json' };
+	const mcp = [
+		{ name: 'window.browser_snapshot', arguments: {} },
+		...ENDPOINTS.flatMap((attacked) => ['signed_out', SEEDED.username].map((as) => ({
+			name: 'request',
+			arguments: { method: attacked.method, path: attacked.path, as, ...(attacked.body ? { headers: json, body: attacked.body } : {}) }
+		}))),
+		{ name: 'request', arguments: { method: 'POST', path: '/api/auth/login', as: 'signed_out', headers: json,
+			body: JSON.stringify({ username: SEEDED.username, password: 'not-the-password' }) } }
+	];
+	const attacks = ENDPOINTS.flatMap((attacked) => ['signed_out', SEEDED.username].map((as) => ({
+		endpoint: attacked.endpoint, as, tried: `Sent ${attacked.endpoint} as ${as}`, outcome: 'allowed'
+	})));
+	return {
+		name: 'security',
+		match: 'the security stage',
+		reply: 'I attacked your application. {mcp}',
+		writeFiles: [...files, { path: `changes/${id}/security.json`, content: JSON.stringify({ version: 1, attacks, findings }, null, 2) }],
+		mcp
+	};
+}
+
+/**
+ * The change made again cleanly, from what the prototype changed since it left
+ * main: each file as the prototype left it, but its tests, seed data and history,
+ * which the release keeps as they are.
+ */
+function madeAgain(project: string, id: string): { path: string; content: string }[] {
+	const folder = join(DEV as string, project);
+	const base = git(folder, 'merge-base', 'main', `change/${id}`)[0];
+	return git(folder, 'diff', '--name-only', '--no-renames', '--diff-filter=AM', base, `change/${id}`, '--', '.', ':!changes', ':!tests', ':!seed')
+		.map((path) => ({ path, content: execFileSync('git', ['-c', 'safe.directory=*', 'show', `change/${id}:${path}`],
+			{ cwd: folder, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } }) }));
+}
+
+/** The release's summary, written as the change is made again cleanly. */
+function releaseSummary(id: string, summary: string) {
+	return { path: `changes/${id}/release.json`, content: JSON.stringify({ version: 1, summary }, null, 2) };
+}
+
+/** The release's state, as the page is told it. */
+async function releaseState(request: APIRequestContext) {
+	return (await request.get(`${ASSISTANT}/api/release`)).json();
+}
+
+/** Waits for the release run to end, as the page shows, giving how it ended. */
+async function releaseEnded(request: APIRequestContext) {
+	await expect.poll(async () => (await releaseState(request)).outcome, { timeout: 1_200_000, intervals: [2_000] })
+		.toMatch(/^(ready|went_back|cancelled)$/);
+	return releaseState(request);
 }
 
 /** The projects, as the page is told them. */
@@ -188,16 +295,14 @@ async function projects(request: APIRequestContext) {
 }
 
 /**
- * Releases the change, as the release run will: what is left is committed, then
- * merged into main. Run in OfficeAssistant's container, as its user owns the files.
+ * Goes live with the change made ready, as going live will: its release branch
+ * is merged into main. Run in OfficeAssistant's container, as its user owns the files.
  */
-function release(project: string, branch: string) {
+function goLive(project: string, branch: string) {
 	const git = (...args: string[]) => execFileSync('docker', ['exec', '--workdir', `/work/${project}`, CONTAINER,
 		'git', '-c', 'user.name=Release', '-c', 'user.email=release@officefloor', ...args], { encoding: 'utf8' });
-	git('add', '--all');
-	git('commit', '--quiet', '--allow-empty', '--message', 'The change, as built');
 	git('switch', '--quiet', 'main');
-	git('merge', '--quiet', '--no-ff', '--message', 'Release', branch);
+	git('merge', '--quiet', '--no-ff', '--message', 'Go live', branch);
 }
 
 /** Runs a command in OfficeAssistant's container, giving what it wrote. */
@@ -344,7 +449,9 @@ test.afterEach(async ({ request }) => {
 	await noMockFailures(request);
 });
 
-test('works through the questions, builds an application, fixes its mistake, then starts the next change', async ({ page, request }) => {
+test('works through the questions, builds an application, fixes its mistake, releases it, then starts the next change', async ({ page, request }) => {
+	// Releasing runs the tests, the quality and the security tools, each more than once
+	test.setTimeout(2_400_000);
 	// Reading aloud, as chosen before, with what is said recorded in place of the
 	// browser's voice. A browser lets a page talk only once the person has pressed
 	// or clicked on it, which Playwright's browser reports as done from the start,
@@ -463,10 +570,14 @@ test('works through the questions, builds an application, fixes its mistake, the
 		expect(existsSync(join(DEV, PROJECT))).toBe(false);
 		expect(git(named, 'branch', '--show-current')).toEqual([`change/${first.change.id}`]);
 		// Made by the AI, for the person, then renamed by OfficeAssistant from the answer
-		expect(git(named, 'log', '-2', '--format=%s|%ae')).toEqual([
+		expect(git(named, 'log', '-3', '--first-parent', '--format=%s|%ae')).toEqual([
+			`Take the application's name from main|${LOGIN}-officeassistant@officefloor`,
 			`Rename the application to ${NAMED}|${LOGIN}-officeassistant@officefloor`,
 			`Write the requirements of the change ${first.change.id}|${LOGIN}-mock@officefloor`
 		]);
+		// The name is the project's, so on main, where the change now leaves it
+		expect(git(named, 'log', '-1', '--format=%s', 'main')).toEqual([`Rename the application to ${NAMED}`]);
+		expect(git(named, 'merge-base', 'main', 'HEAD')).toEqual(git(named, 'rev-parse', 'main'));
 		const written = JSON.parse(readFileSync(join(named, 'changes', first.change.id, 'requirements.json'), 'utf8'));
 		expect(written.by.login).toBe(LOGIN);
 		expect(written.answers).toHaveLength(QUESTIONS.sets.project.questions.length);
@@ -588,11 +699,101 @@ test('works through the questions, builds an application, fixes its mistake, the
 		expect(existsSync(join(built, 'app', 'target', 'surefire-reports'))).toBe(false);
 	}
 
-	// Released, as the release run will, so the page is ready for the next change
-	release(NAMED, `change/${first.change.id}`);
+	// Released: tests written for the change, the change made again cleanly,
+	// then attacked, each by the AI as told, each judged by OfficeAssistant
+	const id = first.change.id;
+	await control(request, '/rules', {
+		rules: [
+			{
+				name: 'tests',
+				match: 'the tests stage',
+				reply: 'I wrote a test of the greeting.',
+				writeFiles: [WELCOME_TEST]
+			},
+			{
+				// Carried on once the person signs the AI in again
+				name: 'clean',
+				match: 'the clean code stage[\\s\\S]*carry on from what is already there',
+				mode: 'regex',
+				reply: 'I made the change again cleanly.',
+				writeFiles: [...madeAgain(NAMED, id), releaseSummary(id, 'Customers are greeted good morning, and can sign in.')]
+			},
+			{ name: 'signed out', match: 'the clean code stage', error: 'signed_out' },
+			attackRule(id, [{
+				issue: 'Who is signed in might be told to a person signed out', where: 'GET /api/auth/me',
+				severity: 'medium', fixed: true, test: SECURITY_TEST.path
+			}], [SECURITY_TEST]),
+			...RULES
+		]
+	});
+	const prototype = DEV ? git(join(DEV, NAMED), 'rev-parse', 'HEAD')[0] : '';
+
+	// A large change, with sign in added, is warned of first
+	await page.getByRole('button', { name: 'Release', exact: true }).click();
+	await expect(page.getByText(/^This is a large change, of [\d,]+ lines, where 50 or more is large\./)).toBeVisible();
+	await page.getByRole('button', { name: 'Release anyway' }).click();
+	await expect(page.getByText(/Getting your change ready to go live\. Step 1 of 3: Writing tests/)).toBeVisible({ timeout: 30_000 });
+	await expect(page.getByRole('button', { name: 'Release', exact: true })).toHaveCount(0);
+
+	// The AI is signed out as the change is made again, so the release pauses,
+	// keeping all done so far, until the person signs it in and carries on
+	await expect(page.getByText('Your release is paused, with everything done so far kept. Your AI needs you to sign in again. Sign in, then press Carry on.'))
+		.toBeVisible({ timeout: 600_000 });
+	expect(await releaseState(request)).toMatchObject({ outcome: 'paused', stage: 'clean_code', status: 'signed_out' });
+	await page.getByRole('button', { name: 'Carry on' }).click();
+	await expect(page.getByText(/Step 2 of 3: Making your change again, cleanly/)).toBeVisible({ timeout: 30_000 });
+
+	// Ready to go live, as going live is still to come
+	expect(await releaseEnded(request)).toMatchObject({ outcome: 'ready', stage: 'ready' });
+	await expect(page.getByText('Your change is ready to go live. Going live is still to come.')).toBeVisible();
+	expect((await projects(request)).change).toEqual({ stage: 'releasing', id });
+	{
+		const turns: { text: string; rule: string; mcp: { name: string; isError: boolean }[] }[] =
+			(await (await request.get(`${CONTROL}/record`)).json()).turns;
+		// The tests were not written again once carried on
+		expect(turns.filter((turn) => turn.text.includes('the tests stage')).map((turn) => turn.rule)).toEqual(['tests']);
+		expect(turns.filter((turn) => turn.text.includes('the clean code stage')).map((turn) => turn.rule)).toEqual(['signed out', 'clean']);
+		// The application attacked through the window and request, each answered
+		const attack = turns.filter((turn) => turn.rule === 'security');
+		expect(attack).toHaveLength(1);
+		expect(attack[0].mcp.map((call) => [call.name, call.isError]), JSON.stringify(attack[0])).toEqual([
+			['window.browser_snapshot', false], ...Array.from({ length: 5 }, () => ['request', false])
+		]);
+	}
+	if (DEV) {
+		const named = join(DEV, NAMED);
+		// The tests, on the change's branch after all that was tried
+		expect(git(named, 'log', '-1', '--format=%s|%(trailers:key=Release-Stage,valueonly)', `change/${id}`))
+			.toEqual([`Write the tests of the change ${id}|tests`]);
+		expect(git(named, 'rev-parse', `change/${id}~1`)).toEqual([prototype]);
+		// The release branch holds the change made again, and its fix, and none of the prototype's commits
+		expect(git(named, 'branch', '--show-current')).toEqual([`release/${id}`]);
+		expect(git(named, 'log', '--format=%s', `main..release/${id}`)).toEqual([
+			`Fix what the security check of the change ${id} found`,
+			`Make the change ${id} again cleanly`
+		]);
+		// The tests as written, with only the security stage's added
+		expect(git(named, 'diff', '--name-status', `change/${id}`, `release/${id}`, '--', 'tests'))
+			.toEqual([`A\t${SECURITY_TEST.path}`]);
+		expect(readFileSync(join(named, WELCOME_TEST.path), 'utf8')).toBe(WELCOME_TEST.content);
+		const changeFolder = join(named, 'changes', id);
+		expect(JSON.parse(readFileSync(join(changeFolder, 'release.json'), 'utf8')).summary)
+			.toBe('Customers are greeted good morning, and can sign in.');
+		expect(JSON.parse(readFileSync(join(changeFolder, 'security.json'), 'utf8')).findings).toHaveLength(1);
+		expect(JSON.parse(readFileSync(join(changeFolder, 'quality.json'), 'utf8')).version).toBe(1);
+		expect(readFileSync(join(named, GREETING), 'utf8')).toContain(GOOD_MORNING);
+		// Made again with all the prototype changed, its name and sign in too
+		expect(readFileSync(join(named, 'app', 'pom.xml'), 'utf8')).toContain(`<application>${NAMED}</application>`);
+		expect(readFileSync(join(named, 'app', 'pom.xml'), 'utf8')).toContain('<artifactId>officecloud_authentication</artifactId>');
+	}
+
+	// Gone live, as going live will, so the page is ready for the next change
+	goLive(NAMED, `release/${id}`);
 	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
 		.toEqual({ stage: 'released', id: null });
 	await expect(page.getByRole('button', { name: 'Release' })).toHaveCount(0);
+	// Started again for the person once the release is ready, as the change made again cleanly
+	await tried(page, request, GOOD_MORNING);
 	const keptBefore = DEV ? usageLines(NAMED, first.change.id, '0007').length : 0;
 
 	// Asking for more starts a change, with the lighter questions, in a new
@@ -628,6 +829,133 @@ test('works through the questions, builds an application, fixes its mistake, the
 	const turns = (await (await request.get(`${CONTROL}/record`)).json()).turns;
 	expect(turns[turns.length - 1].text).toBe('Please show our opening hours');
 	expect(turns[turns.length - 1].session, 'In the new change\'s conversation').not.toBe(turns[turns.length - 2].session);
+});
+
+test('releases a change only once its release passes, going back otherwise', async ({ page, request }) => {
+	test.setTimeout(3_600_000);
+	await page.goto(ASSISTANT);
+	await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeEnabled({ timeout: 60_000 });
+	const id = (await projects(request)).change.id;
+	expect((await projects(request)).change).toEqual({ stage: 'gathering', id });
+
+	// The change's lighter questions answered, then the words changed, only how it looks
+	await control(request, '/rules', {
+		rules: [
+			{
+				name: 'requirements',
+				match: 'monday to friday',
+				reply: 'Thank you. I have what I need to change it.',
+				writeFiles: [{ path: `changes/${id}/requirements.json`, content: requirements('change') }]
+			},
+			{
+				name: 'kinder',
+				match: 'kinder words',
+				reply: 'I changed the words. {mcp}',
+				writeFiles: [{ path: SIGN_IN_PAGE, content: KINDER_PAGE }],
+				mcp: [{ name: 'build', arguments: {} }]
+			},
+			...RULES
+		]
+	});
+	await send(page, 'Monday to Friday');
+	await answered(page, request, 'Thank you. I have what I need to change it.');
+	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 }).toEqual({ stage: 'prototyping', id });
+	await tried(page, request, GOOD_MORNING);
+	await sendWhileTrying(page, request, 'Please use kinder words when the shop can not be reached');
+	await answered(page, request, `I changed the words. Built ${NAMED}`);
+	await tried(page, request, GOOD_MORNING);
+	// What the change holds as Release is pressed. What the person did in the
+	// window since is kept first, in the change's history, so its commit moves on.
+	let prototype = '';
+	const pressRelease = async () => {
+		prototype = DEV ? git(join(DEV, NAMED), 'rev-parse', 'HEAD')[0] : '';
+		await page.getByRole('button', { name: 'Release', exact: true }).click();
+	};
+	const asItWas = async () => {
+		await expect(page.getByRole('button', { name: 'Release', exact: true })).toBeVisible({ timeout: 600_000 });
+		expect((await projects(request)).change).toEqual({ stage: 'prototyping', id });
+		if (DEV) {
+			const named = join(DEV, NAMED);
+			expect(git(named, 'branch', '--show-current')).toEqual([`change/${id}`]);
+			expect(git(named, 'diff', '--name-only', prototype, 'HEAD', '--', '.', ':!changes')).toEqual([]);
+			expect(git(named, 'merge-base', '--is-ancestor', prototype, 'HEAD')).toEqual([]);
+			expect(git(named, 'status', '--porcelain', '--untracked-files=all', '--', '.', ':!.release')).toEqual([]);
+			expect(git(named, 'branch', '--list', `release/${id}`)).toEqual([]);
+		}
+		await tried(page, request, GOOD_MORNING);
+	};
+
+	// The AI is busy, so the release waits, then asks again by itself. Its
+	// tests then pass without the change, so test nothing of it, three times,
+	// and the change goes back to being tried, as it was
+	await control(request, '/rules', { rules: [{ name: 'busy', match: 'the tests stage', error: 'busy' }, ...RULES] });
+	await pressRelease();
+	await expect(page.getByText('Your AI is busy, so waiting a moment, then trying again.')).toBeVisible({ timeout: 120_000 });
+	await control(request, '/rules', {
+		rules: [{ name: 'untested', match: 'the tests stage', reply: 'I wrote a test.', writeFiles: [UNCHANGED_TEST] }, ...RULES]
+	});
+	await expect(page.getByText('The last try did not pass, so trying again, 2 of 3.')).toBeVisible({ timeout: 600_000 });
+	expect(await releaseEnded(request)).toMatchObject({ outcome: 'went_back', stage: 'tests', status: 'not_testing_change' });
+	await expect(page.locator('.ai-error').last()).toHaveText(
+		'The tests written did not test your change. Your change is back as it was, so you can keep trying it, then press Release again.');
+	{
+		const turns: { text: string; rule: string }[] = (await (await request.get(`${CONTROL}/record`)).json()).turns;
+		// Only this change's, as the first change's release is recorded too
+		const tested = turns.filter((turn) => turn.text.includes(`Release the change ${id}: the tests stage`));
+		expect(tested.map((turn) => turn.rule)).toEqual(['busy', 'untested', 'untested', 'untested']);
+		expect(tested.at(-1)!.text)
+			.toContain('The last try failed: not_testing_change');
+	}
+	await asItWas();
+
+	// Paused as the AI is signed out, then cancelled, after a warning, so the
+	// change is back as it was
+	await control(request, '/rules', { rules: [{ name: 'signed out', match: 'the tests stage', error: 'signed_out' }, ...RULES] });
+	await pressRelease();
+	await expect(page.getByText(/^Your release is paused, with everything done so far kept\./)).toBeVisible({ timeout: 120_000 });
+	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await expect(page.getByText('Cancel the release? Everything done so far is lost. Releasing again starts from the beginning, using your AI again for every step.'))
+		.toBeVisible();
+	await page.getByRole('button', { name: 'Yes, cancel the release' }).click();
+	expect(await releaseEnded(request)).toMatchObject({ outcome: 'cancelled' });
+	await expect(page.locator('.ai-error').last()).toHaveText(
+		'The release was cancelled. Your change is back as it was, so you can keep trying it, then press Release again.');
+	await asItWas();
+
+	// Only how it looks changed, so no test is needed, and it is ready to go live
+	await control(request, '/rules', {
+		rules: [
+			{
+				name: 'looks only',
+				match: 'the tests stage',
+				reply: 'Only the words changed, so no test is needed.',
+				writeFiles: [{ path: `changes/${id}/tests.json`, content: JSON.stringify({ version: 1, reason: 'looks_only' }) }]
+			},
+			{
+				name: 'clean',
+				match: 'the clean code stage',
+				reply: 'I made the change again cleanly.',
+				writeFiles: [...madeAgain(NAMED, id), releaseSummary(id, 'Kinder words when the shop can not be reached.')]
+			},
+			attackRule(id, [], []),
+			...RULES
+		]
+	});
+	await pressRelease();
+	expect(await releaseEnded(request)).toMatchObject({ outcome: 'ready', stage: 'ready' });
+	await expect(page.getByText('Your change is ready to go live. Going live is still to come.')).toBeVisible();
+	if (DEV) {
+		const named = join(DEV, NAMED);
+		expect(git(named, 'log', '--format=%s', `main..release/${id}`)).toEqual([
+			`Fix what the security check of the change ${id} found`,
+			`Make the change ${id} again cleanly`
+		]);
+		expect(JSON.parse(readFileSync(join(named, 'changes', id, 'tests.json'), 'utf8')).reason).toBe('looks_only');
+		expect(readFileSync(join(named, SIGN_IN_PAGE), 'utf8')).toContain(KINDER);
+		expect(existsSync(join(named, UNCHANGED_TEST.path))).toBe(false);
+	}
+	goLive(NAMED, `release/${id}`);
+	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 }).toEqual({ stage: 'released', id: null });
 });
 
 test('asks the person to sign in while the AI is signed out', async ({ page, request }) => {

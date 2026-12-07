@@ -59,7 +59,7 @@
 				"--env",
 				"OFFICEASSISTANT_QUESTIONS=/opt/officeassistant/questions.json",
 				"--env",
-				"OFFICEASSISTANT_RELEASE_WARN_LINES=1000",
+				"OFFICEASSISTANT_RELEASE_WARN_LINES=50",
 				"--env",
 				"OFFICEASSISTANT_RELEASE_FOLLOW_UP=high"
 			],
