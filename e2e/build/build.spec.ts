@@ -708,6 +708,8 @@ test('works through the questions, builds an application, fixes its mistake, rel
 				name: 'tests',
 				match: 'the tests stage',
 				reply: 'I wrote a test of the greeting.',
+				// Long enough to see the step working
+				delaySeconds: 5,
 				writeFiles: [WELCOME_TEST]
 			},
 			{
@@ -733,6 +735,10 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	await expect(page.getByText(/^This is a large change, of [\d,]+ lines, where 50 or more is large\./)).toBeVisible();
 	await page.getByRole('button', { name: 'Release anyway' }).click();
 	await expect(page.getByText(/Getting your change ready to go live\. Step 1 of 3: Writing tests/)).toBeVisible({ timeout: 30_000 });
+	// Each step shows what is being done, and for how long, so it is never taken as stuck
+	await expect(page.locator('.release-doing')).toHaveText(/^Your AI is working on it… \d+:\d{2}$/);
+	await expect(page.locator('.release-doing')).toHaveText(/^Checking what was done\. This can take a few minutes… \d+:\d{2}$/,
+		{ timeout: 60_000 });
 	await expect(page.getByRole('button', { name: 'Release', exact: true })).toHaveCount(0);
 
 	// The AI is signed out as the change is made again, so the release pauses,
