@@ -92,8 +92,13 @@ const BUILD_WITH_TESTS = [{ name: 'build', arguments: { tests: true } }];
 /** The seeded user the AI signs in as, to show the person, with a password only for trying it. */
 const SEEDED = { username: 'alice', password: 'try-it-locally' };
 
-/** The window's tools, through OfficeBuild's MCP server, naming each element by its role and name. */
+/**
+ * The window's tools, through OfficeBuild's MCP server, naming each element by its role and name.
+ * It first waits for the form, as the page shows it only once the application says no one is
+ * signed in, and the window's tools act at once, never waiting for an element.
+ */
 const SIGN_IN_IN_THE_WINDOW = [
+	{ name: 'window.browser_wait_for', arguments: { text: 'User name' } },
 	{ name: 'window.browser_type', arguments: { element: 'User name', target: 'role=textbox[name="User name"]', text: SEEDED.username } },
 	{ name: 'window.browser_type', arguments: { element: 'Password', target: 'role=textbox[name="Password"]', text: SEEDED.password } },
 	{ name: 'window.browser_click', arguments: { element: 'Sign in', target: 'role=button[name="Sign in"]' } },
@@ -204,6 +209,21 @@ function windowShown(): boolean {
 		.some((shown) => Number(shown[1]) > 50 && Number(shown[2]) > 50);
 }
 
+/**
+ * Whether the window's browser has the application's page open, as the AI
+ * works the window through it. The window shows before its page loads.
+ */
+function pageOpen(): boolean {
+	try {
+		const pages: { type: string; url: string; title: string }[] =
+			JSON.parse(inContainer('curl', '--silent', 'http://127.0.0.1:9222/json/list'));
+		return pages.some((open) => open.type === 'page' && open.url.startsWith('https://localhost:8443')
+			&& open.title === 'Application');
+	} catch {
+		return false;
+	}
+}
+
 /** The application's state, as the page is told it. */
 async function application(request: APIRequestContext) {
 	return (await request.get(`${ASSISTANT}/api/application`)).json();
@@ -219,6 +239,7 @@ async function tried(page: Page, request: APIRequestContext, greeting: string) {
 	expect(JSON.parse(inContainer('curl', '--silent', '--insecure', 'https://localhost:8443/api/greeting')))
 		.toEqual({ message: greeting });
 	await expect.poll(windowShown, { timeout: 30_000 }).toBe(true);
+	await expect.poll(pageOpen, { timeout: 30_000 }).toBe(true);
 }
 
 /** The usage lines kept of a prompt, in the project's history. */
@@ -266,7 +287,9 @@ async function send(page: Page, text: string) {
 	await expect(page.locator('.person-said').last()).toHaveText(text);
 	await expect(prompt).toBeDisabled();
 	await expect(prompt).toHaveValue('');
-	await expect(page.getByRole('progressbar', { name: 'OfficeAssistant is working' })).toBeVisible();
+	// Working, or already asking, as the mock can ask before the page next looks
+	await expect(page.getByRole('progressbar', { name: 'OfficeAssistant is working' })
+		.or(page.locator('.ai-question'))).toBeVisible();
 }
 
 /** Fails at once with what the mock AI could not do, such as call OfficeBuild. */
@@ -407,11 +430,12 @@ test('works through the questions, builds an application, fixes its mistake, the
 		state: 'ready', reason: null, active: NAMED, projects: [NAMED], named: true,
 		change: { stage: 'prototyping', id: first.change.id }
 	});
-	// The release button is there, greyed until the release run
+	// The release button is there, greyed until the application runs
 	await expect(page.getByRole('button', { name: 'Release' })).toBeDisabled();
 
 	// The application, as the template made it, run for the person to try
 	await tried(page, request, 'Hello, from your new application');
+	await expect(page.getByRole('button', { name: 'Release' })).toBeEnabled();
 	if (DEV) {
 		// What the person did in it is kept with the prompt being tried, naming it
 		await expect.poll(() => usageLines(NAMED, first.change.id, '0000').map((line) => [line.usage, line.change, line.prompt]),
