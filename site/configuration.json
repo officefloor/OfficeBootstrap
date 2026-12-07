@@ -339,6 +339,10 @@
 				"OFFICEASSISTANT_PERSON_NAME={userFullName}",
 				"--env",
 				"OFFICEASSISTANT_QUESTIONS=https://bootstrap.officefloor.net/questions.json",
+				"--env",
+				"OFFICEASSISTANT_RELEASE_WARN_LINES=1000",
+				"--env",
+				"OFFICEASSISTANT_RELEASE_FOLLOW_UP=high",
 				"{engineRunArguments...}"
 			],
 			"ready": "http://localhost:7878/api/status",

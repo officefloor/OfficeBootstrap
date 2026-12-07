@@ -76,6 +76,31 @@ public class ConfigurationTest {
 	}
 
 	@Test
+	public void tunesTheRelease() throws Exception {
+		for (Path file : List.of(PUBLISHED, LOCAL, Path.of("e2e/build/configuration.template.json"))) {
+			Configuration.Container officeAssistant = read(file).containers().stream()
+					.filter((container) -> "officeassistant".equals(container.id())).findFirst().orElseThrow();
+			List<String> runArguments = officeAssistant.runArguments();
+
+			// The lines from which a change is warned of as large, a whole number
+			String warnLines = value(runArguments, "OFFICEASSISTANT_RELEASE_WARN_LINES=");
+			assertTrue(warnLines.matches("[1-9]\\d{0,6}"), file + " warns at " + warnLines);
+
+			// The least severity followed up, as OfficeAssistant names them
+			String followUp = value(runArguments, "OFFICEASSISTANT_RELEASE_FOLLOW_UP=");
+			assertTrue(List.of("critical", "high", "medium", "low").contains(followUp),
+					file + " follows up " + followUp);
+		}
+	}
+
+	private static String value(List<String> runArguments, String prefix) {
+		String argument = runArguments.stream().filter((each) -> each.startsWith(prefix)).findFirst()
+				.orElseThrow(() -> new AssertionError("No " + prefix));
+		assertEquals("--env", runArguments.get(runArguments.indexOf(argument) - 1));
+		return argument.substring(prefix.length());
+	}
+
+	@Test
 	public void localDiffersOnlyForTheLocalImages() throws Exception {
 		Configuration published = read(PUBLISHED);
 		Configuration local = read(LOCAL);

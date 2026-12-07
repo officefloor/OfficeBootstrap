@@ -346,6 +346,10 @@
 				"{configurationFolder}/../site/questions.json:/opt/officeassistant/questions.json:ro",
 				"--env",
 				"OFFICEASSISTANT_QUESTIONS=/opt/officeassistant/questions.json",
+				"--env",
+				"OFFICEASSISTANT_RELEASE_WARN_LINES=1000",
+				"--env",
+				"OFFICEASSISTANT_RELEASE_FOLLOW_UP=high",
 				"{engineRunArguments...}"
 			],
 			"ready": "http://localhost:7878/api/status",

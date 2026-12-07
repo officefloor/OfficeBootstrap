@@ -57,7 +57,11 @@
 				"--volume",
 				"__QUESTIONS__:/opt/officeassistant/questions.json:ro",
 				"--env",
-				"OFFICEASSISTANT_QUESTIONS=/opt/officeassistant/questions.json"
+				"OFFICEASSISTANT_QUESTIONS=/opt/officeassistant/questions.json",
+				"--env",
+				"OFFICEASSISTANT_RELEASE_WARN_LINES=1000",
+				"--env",
+				"OFFICEASSISTANT_RELEASE_FOLLOW_UP=high"
 			],
 			"ready": "http://localhost:17878/api/status",
 			"timeoutSeconds": 120
