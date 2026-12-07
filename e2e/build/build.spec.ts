@@ -87,6 +87,7 @@ const GOOD_MORNING_DATA = fileOf(GREETING_DATA).replace(WELCOME, GOOD_MORNING);
 /** What the person tried, by kind and prompt, as the AI asks OfficeBuild's usage tool. */
 const USAGE_QUERY = 'filter ispresent(usage) | stats count(*) by usage, prompt';
 
+/** Asked to build with the tests, which never run while prototyping, so each change is quick to try. */
 const BUILD_WITH_TESTS = [{ name: 'build', arguments: { tests: true } }];
 
 /** The seeded user the AI signs in as, to show the person, with a password only for trying it. */
@@ -120,17 +121,18 @@ const RULES = [
 	{
 		name: 'make',
 		match: 'welcomes my customers',
-		reply: 'I made your welcome page, then built and checked it. {mcp}',
+		reply: 'I made your welcome page, then built it. {mcp}',
 		writeFiles: applicationFiles(),
 		mcp: BUILD_WITH_TESTS
 	},
 	{
 		name: 'change',
 		match: 'say good morning',
-		// The AI changes the greeting but forgets the tests' data, so the check fails
-		reply: 'I changed the welcome, but it did not pass its checks. {mcp}',
+		// The AI changes the greeting but not the tests' data, which no test finds
+		// while prototyping, as the tests run only at the release
+		reply: 'I changed the welcome. {mcp}',
 		writeFiles: [{ path: GREETING, content: GOOD_MORNING_GREETING }],
-		mcp: BUILD_WITH_TESTS
+		mcp: [{ name: 'build', arguments: {} }]
 	},
 	{
 		name: 'colour',
@@ -139,11 +141,12 @@ const RULES = [
 		reply: 'I will make the page {answer}.'
 	},
 	{
+		// The person says something is wrong, so the AI looks at the window first
 		name: 'fix',
 		match: 'fix it',
-		reply: 'I fixed the check. {mcp}',
+		reply: 'I looked at your page and fixed it. {mcp}',
 		writeFiles: [{ path: GREETING_DATA, content: GOOD_MORNING_DATA }],
-		mcp: BUILD_WITH_TESTS
+		mcp: [{ name: 'window.browser_snapshot', arguments: {} }, ...BUILD_WITH_TESTS]
 	},
 	{
 		// Sign in from OfficeCloud's catalogue, with a sign in page and a seeded user
@@ -470,11 +473,12 @@ test('works through the questions, builds an application, fixes its mistake, the
 		expect(readFileSync(join(named, 'AGENTS.md'), 'utf8')).toContain('Build what they ask for');
 	}
 
-	// Make it: written, then built and tested by OfficeBuild, then tried
+	// Make it: written, then built by OfficeBuild without its tests, even when
+	// asked for them, then tried
 	await sendWhileTrying(page, request, 'Make a page that welcomes my customers');
 	// A long wait says what is happening
 	await expect(page.locator('.ai-working')).toHaveText('Building your application. This can take a few minutes…');
-	await answered(page, request, `I made your welcome page, then built and checked it. Built ${NAMED}, with its tests passing`);
+	await answered(page, request, `I made your welcome page, then built it. Built ${NAMED}`);
 	await tried(page, request, WELCOME);
 	if (DEV) {
 		// Kept as the change's first prompt, committed with what the AI changed
@@ -492,17 +496,17 @@ test('works through the questions, builds an application, fixes its mistake, the
 		expect(kept).toEqual({
 			version: 1, given: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/), by: { name: expect.any(String), login: LOGIN },
 			prompt: 'Make a page that welcomes my customers',
-			response: `I made your welcome page, then built and checked it. Built ${NAMED}, with its tests passing`
+			response: `I made your welcome page, then built it. Built ${NAMED}`
 		});
 		// What the person does now belongs to it
 		await expect.poll(() => usageLines(NAMED, first.change.id, '0001').map((line) => [line.usage, line.prompt]),
 			{ timeout: 60_000 }).toContainEqual(['page', '0001']);
 	}
 
-	// A change that breaks its test is caught, and the person is told. It still
-	// runs, as only its test fails, so the person can try it.
+	// A change its tests do not yet match is still built and tried at once, as
+	// the tests run only at the release
 	await sendWhileTrying(page, request, 'Please say good morning first');
-	await answered(page, request, /^I changed the welcome, but it did not pass its checks\. Building welcome-shop failed: [\s\S]*BlackBoxTest/);
+	await answered(page, request, `I changed the welcome. Built ${NAMED}`);
 	await tried(page, request, GOOD_MORNING);
 
 	// A question waits for the person
@@ -515,9 +519,10 @@ test('works through the questions, builds an application, fixes its mistake, the
 	await expect(page.locator('.ai-asked').last()).toHaveText('Which colour would you like for the page?');
 	await expect(page.locator('.person-said').last()).toHaveText('Blue');
 
-	// Fixed, and the build passes again
+	// The person says something is wrong, so the AI looks at the application in
+	// its window, then fixes it
 	await sendWhileTrying(page, request, 'Please fix it');
-	await answered(page, request, `I fixed the check. Built ${NAMED}, with its tests passing`);
+	await answered(page, request, new RegExp(`^I looked at your page and fixed it\\.[\\s\\S]*${GOOD_MORNING}[\\s\\S]*Built ${NAMED}$`));
 	await tried(page, request, GOOD_MORNING);
 
 	// Sign in, found in OfficeCloud's catalogue and added, with a seeded user
@@ -571,7 +576,7 @@ test('works through the questions, builds an application, fixes its mistake, the
 	expect(new Set(sessions.slice(3)).size).toBe(1);
 	const builds = record.turns.flatMap((turn: { mcp: { name: string; isError: boolean }[] }) => turn.mcp);
 	expect(builds.map((call: { name: string; isError: boolean }) => [call.name, call.isError]))
-		.toEqual([['build', false], ['build', true], ['build', false],
+		.toEqual([['build', false], ['build', false], ['window.browser_snapshot', false], ['build', false],
 			['list_components', false], ['add_component', false], ['build', false],
 			...SIGN_IN_IN_THE_WINDOW.map((call) => [call.name, false]), ['usage', false]]);
 
@@ -579,8 +584,8 @@ test('works through the questions, builds an application, fixes its mistake, the
 	if (DEV) {
 		const built = join(DEV, NAMED);
 		expect(readFileSync(join(built, GREETING), 'utf8')).toContain(GOOD_MORNING);
-		expect(readFileSync(join(built, 'app', 'target', 'surefire-reports', 'app.BlackBoxTest.txt'), 'utf8'))
-			.toContain('Tests run: 1, Failures: 0');
+		// No test ran while prototyping
+		expect(existsSync(join(built, 'app', 'target', 'surefire-reports'))).toBe(false);
 	}
 
 	// Released, as the release run will, so the page is ready for the next change

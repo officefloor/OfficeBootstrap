@@ -249,8 +249,8 @@ Each native job runs it with the program it built, and the Mac universal program
 
 The build test, `e2e/run.sh`, starts OfficeAssistant and `OfficeAI_Mock` through the native program.
 It uses its own Docker network, container names, folders and ports, so it does not touch a running OfficeAssistant.
-Playwright types prompts on OfficeAssistant's page. The mock writes a small Maven application, and OfficeBuild's MCP server builds it with its tests inside OfficeAssistant's container.
-The page shows the build passing, then a change that fails its test, a question answered with a button, and the fix passing again.
+Playwright types prompts on OfficeAssistant's page. The mock writes a small Maven application, and OfficeBuild's MCP server builds it inside OfficeAssistant's container, without its tests while prototyping, so each change is tried at once.
+The page shows the build, then a change its tests do not yet match still tried, a question answered with a button, and a fix made after the AI looks at the window. No test runs while prototyping.
 The mock has no AI provider. Its control port records the turns and is published only on `127.0.0.1`.
 OfficeAssistant and the mock run as Linux containers, so the build test runs in the Linux job, after the native jobs.
 Locally it builds both images from their repositories. In CI it uses the images pinned: OfficeAssistant's in `site/configuration.json`, and the mock's in `e2e/build/mock-image`, each released or from its repository's build of `main`. See [Upgrading people](#upgrading-people).
