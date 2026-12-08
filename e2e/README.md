@@ -74,10 +74,15 @@ The test tells the mock what to answer, which files to write and which of Office
 9. Once released, asking for more starts the next change, and what is done before its first prompt is kept with the released change's last prompt.
 10. While the AI is signed out, the page asks the person to sign in.
 11. Once there is a second project, the menu at the top right lists them, and the person starts a new one in their own words. It is seeded, and the conversation moves to it.
+12. The mock reads the person's own site in the web window, with OfficeAssistant's own MCP tools, `web.<tool>`. It saves the site's logo into the project, with where it came from kept in the change's `images.json`, is refused saving an SVG, and follows a link to another site. It types the user name of the site's account, but is refused typing the password, answering `take_over`. So it asks the person, who types the password in the web window and presses Done, and the mock carries on. OfficeAssistant then starts again, and the person is still signed in to their site.
+
+The sites on the internet are stood in for by `build/site`, served on the test's network as `bloom.test` and `reviews.test`, with the Node of OfficeAssistant's image.
 
 The first build downloads what Maven needs into the test's own user folder, so it takes a minute or two.
 
 It uses its own network, container names, folders and ports, so it does not touch a running OfficeAssistant.
+
+Arguments are given to Playwright, so `./e2e/run.sh --grep "web window"` runs only the tests named.
 
 It builds both images locally first, from `~/OfficeAssistant` and `~/OfficeAI_Mock`. Set `OFFICEASSISTANT_REPO` or `OFFICEAI_MOCK_REPO` to use other folders.
 

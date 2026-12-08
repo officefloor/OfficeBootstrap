@@ -1229,3 +1229,167 @@ test('ends its AI session as the page goes, so the AI keeps nothing running for 
 	await expect.poll(async () => (await open()).includes(first), { timeout: 10_000 }).toBe(false);
 	await expect.poll(async () => (await open()).filter((id) => !before.includes(id))).toHaveLength(1);
 });
+
+/** The person's own site, and another site it links to, as run.sh serves them in place of the internet. */
+const SITE = 'http://bloom.test:8080';
+const REVIEWS = 'http://reviews.test:8080';
+const SITE_ACCOUNT = `${SITE}/account`;
+const SITE_USER = 'sam';
+const SITE_PASSWORD = 'grow-something';
+const LOGO = readFileSync(join(here, 'site', 'logo.png'));
+
+/** A call of one of the web window's tools, on OfficeAssistant's own MCP server. */
+function web(name: string, args: Record<string, unknown> = {}) {
+	return { name: `web.${name}`, arguments: args, server: 'officeassistant' };
+}
+
+/** Says the person sent Done, as the page does once they have done their part in the web window. */
+const WEB_DONE = 'I have done my part in the web window.';
+
+const WEB_RULES = [
+	{
+		// Reads the person's site, saves its logo, and follows its link to another site
+		name: 'site',
+		match: 'look of our site',
+		reply: 'I saved your logo, and read what your customers say.',
+		mcp: [
+			web('browser_navigate', { url: `${SITE}/` }),
+			web('browser_wait_for', { text: 'Bloom Flowers' }),
+			web('browser_snapshot'),
+			web('save_image', { element: 'Bloom Flowers logo', target: 'role=img[name="Bloom Flowers logo"]', name: 'logo' }),
+			// An SVG can hold a script, so is not saved
+			web('save_image', { element: 'Opening hours flyer', target: 'role=img[name="Opening hours flyer"]', name: 'flyer' }),
+			web('browser_click', { element: 'Read our reviews', target: 'role=link[name="Read our reviews"]' }),
+			web('browser_wait_for', { text: 'Reviews of Bloom Flowers' })
+		]
+	},
+	{
+		// Types the user name, but the password is the person's to type
+		name: 'account',
+		match: 'sign in to our shop',
+		reply: 'Your password is yours to type. Please sign in in the web window, then press Done.',
+		mcp: [
+			web('browser_navigate', { url: SITE_ACCOUNT }),
+			web('browser_type', { element: 'User name', target: 'role=textbox[name="User name"]', text: SITE_USER }),
+			web('browser_type', { element: 'Password', target: 'role=textbox[name="Password"]', text: 'guessed' })
+		]
+	},
+	{
+		name: 'carry on',
+		match: WEB_DONE,
+		mode: 'exact',
+		reply: 'Thank you. You are signed in, so I can carry on.',
+		mcp: [web('browser_wait_for', { text: `Signed in as ${SITE_USER}` }), web('browser_snapshot')]
+	},
+	{
+		name: 'still',
+		match: 'still signed in',
+		reply: 'Yes, you are still signed in.',
+		mcp: [web('browser_navigate', { url: SITE_ACCOUNT }), web('browser_wait_for', { text: `Signed in as ${SITE_USER}` })]
+	}
+];
+
+/** The pages open in the web window, as the person sees them. */
+function webPages(): { url: string; title: string }[] {
+	try {
+		const pages: { type: string; url: string; title: string }[] =
+			JSON.parse(inContainer('curl', '--silent', 'http://127.0.0.1:9223/json/list'));
+		return pages.filter((open) => open.type === 'page').map(({ url, title }) => ({ url, title }));
+	} catch {
+		return [];
+	}
+}
+
+/**
+ * Signs in to the person's site in the web window, as the person does, typing
+ * the password the AI is never given. Run in OfficeAssistant's container,
+ * where the web window's browser is.
+ */
+function signInToSite(): { username: string; password: string; signedIn: boolean } {
+	execFileSync('docker', ['cp', join(here, 'web-signin.cjs'), `${CONTAINER}:/tmp/web-signin.cjs`]);
+	return JSON.parse(inContainer('node', '/tmp/web-signin.cjs', SITE_ACCOUNT, SITE_PASSWORD));
+}
+
+/** What each of the last turn's calls of a rule answered: its status when it gives one, and whether it is an error. */
+async function calls(request: APIRequestContext, rule: string): Promise<[string, string | null, boolean][]> {
+	const turns: { rule: string; mcp: { name: string; status?: string; isError?: boolean; error?: string }[] }[] =
+		(await (await request.get(`${CONTROL}/record`)).json()).turns;
+	const turn = turns.filter((each) => each.rule === rule).at(-1);
+	expect(turn, `The mock answered with its rule ${rule}`).toBeDefined();
+	return turn!.mcp.map((call) => [call.name, call.status ?? null, call.isError ?? Boolean(call.error)]);
+}
+
+/** Opens OfficeAssistant's page, waiting for the AI's first question, as the project's questions are still asked. */
+async function opened(page: Page) {
+	await page.goto(ASSISTANT);
+	await expect(page.locator('.ai-answer').last()).toHaveText(FIRST_QUESTION, { timeout: 60_000 });
+	await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeEnabled();
+}
+
+test('reads the person\'s site in the web window, saves its logo, and leaves typing the password to the person', async ({ page, request }) => {
+	// OfficeAssistant starts again part way
+	test.setTimeout(600_000);
+	await control(request, '/rules', { rules: [...WEB_RULES, ...RULES] });
+	await opened(page);
+	const { active, change } = await projects(request);
+
+	// The person's site is read, its logo saved, its flyer refused, and its link followed
+	await send(page, 'Please use the look of our site');
+	await answered(page, request, 'I saved your logo, and read what your customers say.');
+	expect(await calls(request, 'site')).toEqual([
+		['web.browser_navigate', null, false],
+		['web.browser_wait_for', null, false],
+		['web.browser_snapshot', null, false],
+		['web.save_image', 'saved', false],
+		['web.save_image', 'not_image', true],
+		['web.browser_click', null, false],
+		['web.browser_wait_for', null, false]
+	]);
+	expect(webPages().map((open) => open.url)).toContain(`${REVIEWS}/`);
+	if (DEV) {
+		const folder = join(DEV, active);
+		const images = join(folder, 'web', 'public', 'images');
+		expect(readFileSync(join(images, 'logo.png'))).toEqual(LOGO);
+		expect(readdirSync(images).filter((name) => name.startsWith('flyer'))).toEqual([]);
+		// Where it came from is kept with the change
+		expect(JSON.parse(readFileSync(join(folder, 'changes', change.id, 'images.json'), 'utf8')).images).toEqual([
+			{ file: 'web/public/images/logo.png', from: `${SITE}/logo.png`, page: `${SITE}/`, saved: expect.any(String) }
+		]);
+	}
+
+	// The AI types the user name, is refused the password, so asks the person,
+	// who signs in and presses Done, so the AI carries on
+	await send(page, 'Please sign in to our shop\'s account');
+	await answered(page, request, 'Your password is yours to type. Please sign in in the web window, then press Done.');
+	expect(await calls(request, 'account')).toEqual([
+		['web.browser_navigate', null, false],
+		['web.browser_type', null, false],
+		['web.browser_type', 'take_over', true]
+	]);
+	await expect(page.getByText(/^OfficeAssistant needs you to do a part in the web window/)).toBeVisible({ timeout: 10_000 });
+	expect(await (await request.get(`${ASSISTANT}/api/web`)).json()).toEqual({ open: true, takeOver: true });
+	// The password box is left empty for the person
+	expect(signInToSite()).toEqual({ username: SITE_USER, password: '', signedIn: true });
+	await page.getByRole('button', { name: 'Done', exact: true }).click();
+	await expect(page.locator('.person-said').last()).toHaveText(WEB_DONE);
+	await expect(page.locator('.ai-answer').last()).toHaveText('Thank you. You are signed in, so I can carry on.', { timeout: 60_000 });
+	await noMockFailures(request);
+	expect(await calls(request, 'carry on')).toEqual([['web.browser_wait_for', null, false], ['web.browser_snapshot', null, false]]);
+	await expect(page.getByText(/^OfficeAssistant needs you to do a part in the web window/)).toBeHidden();
+	expect(await (await request.get(`${ASSISTANT}/api/web`)).json()).toEqual({ open: true, takeOver: false });
+
+	// Still signed in once OfficeAssistant starts again, as the person signs in once
+	execFileSync('docker', ['restart', CONTAINER]);
+	await expect.poll(async () => {
+		try {
+			return (await request.get(`${ASSISTANT}/api/status`)).ok();
+		} catch {
+			return false;
+		}
+	}, { timeout: 120_000 }).toBe(true);
+	await opened(page);
+	await send(page, 'Are we still signed in to our shop?');
+	await answered(page, request, 'Yes, you are still signed in.');
+	expect(await calls(request, 'still')).toEqual([['web.browser_navigate', null, false], ['web.browser_wait_for', null, false]]);
+	expect(webPages()).toContainEqual({ url: SITE_ACCOUNT, title: 'Your account' });
+});

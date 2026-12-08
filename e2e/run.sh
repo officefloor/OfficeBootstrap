@@ -4,6 +4,7 @@
 # application through OfficeAssistant's page with Playwright.
 #
 #   ./e2e/run.sh
+#   ./e2e/run.sh --grep "web window"   Only the tests named, given to Playwright
 #
 # Builds the images locally by default, from ~/OfficeAssistant and
 # ~/OfficeAI_Mock, or the folders in OFFICEASSISTANT_REPO and OFFICEAI_MOCK_REPO.
@@ -30,7 +31,8 @@
 # Needs Docker, Node, and the native OfficeBootstrap program at
 # target/officebootstrap.
 # The test uses its own network, containers, folders and ports, so it does not
-# touch a running OfficeAssistant.
+# touch a running OfficeAssistant. Sites on the internet are stood in for by
+# e2e/build/site, served on the test's network as bloom.test and reviews.test.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -47,6 +49,7 @@ if [[ ! -x "$OFFICEBOOTSTRAP" ]]; then
 fi
 
 REGISTRY="officeassistant-registry"
+SITE="officeassistant-site-e2e"
 LOCAL=false
 if [[ "$ASSISTANT_IMAGE" == *:local ]]; then
 	LOCAL=true
@@ -80,7 +83,7 @@ cleanup() {
 		echo "===== Mock AI log =====" >&2
 		docker logs --tail 80 officeassistant-ai-e2e 2>&1 || true
 	fi
-	docker rm --force officeassistant-e2e officeassistant-ai-e2e > /dev/null 2>&1 || true
+	docker rm --force officeassistant-e2e officeassistant-ai-e2e "$SITE" > /dev/null 2>&1 || true
 	docker network disconnect officeassistant-e2e "$REGISTRY" > /dev/null 2>&1 || true
 	docker network rm officeassistant-e2e > /dev/null 2>&1 || true
 	rm -rf "$SETTINGS"
@@ -113,7 +116,7 @@ elif ! docker image inspect "$MOCK_IMAGE" > /dev/null 2>&1; then
 fi
 
 # Only this test's containers and network
-docker rm --force officeassistant-e2e officeassistant-ai-e2e > /dev/null 2>&1 || true
+docker rm --force officeassistant-e2e officeassistant-ai-e2e "$SITE" > /dev/null 2>&1 || true
 docker network rm officeassistant-e2e > /dev/null 2>&1 || true
 
 # The configuration with this test's folders and images
@@ -187,6 +190,13 @@ if [[ "$USE_REGISTRY" == true ]]; then
 	}
 fi
 
+# The sites on the internet the web window goes to, stood in for on the test's
+# network, served by the Node of OfficeAssistant's image
+docker run --detach --name "$SITE" --network officeassistant-e2e \
+	--network-alias bloom.test --network-alias reviews.test \
+	--volume "$PWD/e2e/build/site:/site:ro" --entrypoint node \
+	"$ASSISTANT_IMAGE" /site/server.cjs > /dev/null
+
 # Wait for both to answer
 for _ in $(seq 1 60); do
 	if curl --fail --silent http://127.0.0.1:17878/api/status > /dev/null \
@@ -208,7 +218,7 @@ curl --fail --silent http://127.0.0.1:14502/health > /dev/null
 	OFFICEASSISTANT_URL=http://127.0.0.1:17878 \
 	OFFICEAI_MOCK_CONTROL_URL=http://127.0.0.1:14502 \
 	OFFICEASSISTANT_DEV="$DEV_FOLDER" \
-		pnpm exec playwright test --project=build
+		pnpm exec playwright test --project=build "$@"
 )
 
 echo
