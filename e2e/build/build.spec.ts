@@ -962,7 +962,7 @@ test('releases a change only once its release passes, going back otherwise', asy
 	await control(request, '/rules', { rules: [{ name: 'signed out', match: 'the tests stage', error: 'signed_out' }, ...RULES] });
 	await pressRelease();
 	await expect(page.getByText(/^Your release is paused, with everything done so far kept\./)).toBeVisible({ timeout: 120_000 });
-	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await page.getByRole('button', { name: 'Cancel release' }).click();
 	await expect(page.getByText('Cancel the release? Everything done so far is lost. Releasing again starts from the beginning, using your AI again for every step.'))
 		.toBeVisible();
 	await page.getByRole('button', { name: 'Yes, cancel the release' }).click();

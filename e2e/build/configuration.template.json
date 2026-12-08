@@ -83,6 +83,8 @@
 				"--env",
 				"OFFICEBUILD_MCP_URL=http://officeassistant-e2e:7879/mcp",
 				"--env",
+				"OFFICEASSISTANT_MCP_URL=http://officeassistant-e2e:7880/mcp",
+				"--env",
 				"OFFICEASSISTANT_WORK=/work",
 				"--env",
 				"OFFICEASSISTANT_AI_NAME=Mock AI",

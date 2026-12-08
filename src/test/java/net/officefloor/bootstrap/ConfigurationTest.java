@@ -156,6 +156,8 @@ public class ConfigurationTest {
 		assertTrue(claude.runArguments().contains("{home}/.officefloor/ai/claude/home:/home/assistant"));
 		assertTrue(claude.runArguments().contains("{dev}:/work"));
 		assertTrue(claude.runArguments().contains("OFFICEBUILD_MCP_URL=http://officeassistant:7879/mcp"));
+		assertTrue(claude.runArguments().contains("OFFICEASSISTANT_MCP_URL=http://officeassistant:7880/mcp"),
+				"OfficeAssistant's own MCP server, with the web window");
 
 		Configuration.Container gemini = local.containers().get(2);
 		assertEquals("gemini", gemini.id());
@@ -171,6 +173,8 @@ public class ConfigurationTest {
 		assertTrue(gemini.runArguments().contains("{home}/.officefloor/ai/gemini/home:/home/assistant"));
 		assertTrue(gemini.runArguments().contains("{dev}:/work"));
 		assertTrue(gemini.runArguments().contains("OFFICEBUILD_MCP_URL=http://officeassistant:7879/mcp"));
+		assertTrue(gemini.runArguments().contains("OFFICEASSISTANT_MCP_URL=http://officeassistant:7880/mcp"),
+				"OfficeAssistant's own MCP server, with the web window");
 		assertFalse(gemini.runArguments().stream().anyMatch((argument) -> argument.startsWith("OFFICEAI_SIGN_IN=")));
 
 		// The registry of packages built on this computer, such as OfficeCloud's
@@ -197,6 +201,8 @@ public class ConfigurationTest {
 		assertEquals("officeassistant-ai-e2e", configuration.containers().get(1).name());
 		assertEquals("mock", configuration.containers().get(1).id());
 		assertEquals("ai", configuration.containers().get(1).choice());
+		assertTrue(configuration.containers().get(1).runArguments()
+				.contains("OFFICEASSISTANT_MCP_URL=http://officeassistant-e2e:7880/mcp"), "The mock reaches the web window");
 		assertNull(configuration.display());
 		assertNull(configuration.aiDisplay());
 	}
