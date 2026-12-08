@@ -317,6 +317,16 @@ function inContainer(...command: string[]): string {
 	return execFileSync('docker', ['exec', CONTAINER, ...command], { encoding: 'utf8' });
 }
 
+/**
+ * Signs in from the list of seed users in the application's window, as the
+ * person would, then signs out again. Run in OfficeAssistant's container,
+ * where the window's browser is.
+ */
+function signInFromList(user: string): { offered: string[]; username: string; password: string; signedIn: boolean } {
+	execFileSync('docker', ['cp', join(here, 'window-signin.cjs'), `${CONTAINER}:/tmp/window-signin.cjs`]);
+	return JSON.parse(inContainer('node', '/tmp/window-signin.cjs', user));
+}
+
 /** Whether the application's window is shown on the display the person sees. */
 function windowShown(): boolean {
 	const tree = inContainer('sh', '-c', 'DISPLAY=:100 xwininfo -root -tree');
@@ -658,6 +668,11 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	await sendWhileTrying(page, request, 'Please let people sign in');
 	await answered(page, request, new RegExp(`^I added sign in\\.[\\s\\S]*"name":"authentication"[\\s\\S]*Built ${NAMED}$`));
 	await tried(page, request, GOOD_MORNING);
+	// The person signs in from the list of seed users in the window, as a
+	// password manager offers them, rather than typing
+	expect(signInFromList(SEEDED.username)).toEqual({
+		offered: [`${SEEDED.username}, admin`], username: SEEDED.username, password: SEEDED.password, signedIn: true
+	});
 	if (DEV) {
 		expect(readFileSync(join(DEV, NAMED, 'app', 'pom.xml'), 'utf8')).toContain('<artifactId>officecloud_authentication</artifactId>');
 	}
