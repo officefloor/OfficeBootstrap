@@ -119,8 +119,12 @@ const RULES = [
 		reply: FIRST_QUESTION
 	},
 	{
+		// OfficeAssistant starts the first build once the requirements are written,
+		// long enough after that the template is tried first
 		name: 'make',
-		match: 'welcomes my customers',
+		match: 'Build what the requirements ask for.',
+		mode: 'exact',
+		delaySeconds: 90,
 		reply: 'I made your welcome page, then built it. {mcp}',
 		writeFiles: applicationFiles(),
 		mcp: BUILD_WITH_TESTS
@@ -146,7 +150,10 @@ const RULES = [
 		match: 'fix it',
 		reply: 'I looked at your page and fixed it. {mcp}',
 		writeFiles: [{ path: GREETING_DATA, content: GOOD_MORNING_DATA }],
-		mcp: [{ name: 'window.browser_snapshot', arguments: {} }, ...BUILD_WITH_TESTS]
+		// Then runs it, and looks at it again, its window opening as it runs
+		mcp: [{ name: 'window.browser_snapshot', arguments: {} }, ...BUILD_WITH_TESTS, { name: 'run', arguments: {} },
+			{ name: 'window.browser_wait_for', arguments: { text: GOOD_MORNING } },
+			{ name: 'window.browser_snapshot', arguments: {} }]
 	},
 	{
 		// Sign in from OfficeCloud's catalogue, with a sign in page and a seeded user
@@ -491,7 +498,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	expect(first).toEqual({
 		state: 'ready', reason: null, active: PROJECT, projects: [PROJECT], named: false,
 		// Its first change started, with its questions
-		change: { stage: 'new', id: expect.stringMatching(CHANGE_ID) }
+		change: { stage: 'new', id: expect.stringMatching(CHANGE_ID), building: false }
 	});
 	if (DEV) {
 		const seeded = join(DEV, PROJECT);
@@ -540,11 +547,11 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	await send(page, 'We run a shop, and want to welcome our customers');
 	await answered(page, request, 'What would you like to call your application?');
 	await send(page, 'Call it Welcome Shop');
-	await answered(page, request, 'Thank you. I have what I need to start building.');
 
 	// Renamed from the answer, and building starts in a new conversation, with
-	// what was said still shown, so the page reads as one conversation
-	await expect(page.getByRole('button', { name: NAMED, exact: true })).toBeVisible();
+	// what was said still shown, so the page reads as one conversation. The
+	// first build starts at once, without the person saying anything.
+	await expect(page.getByRole('button', { name: NAMED, exact: true })).toBeVisible({ timeout: 120_000 });
 	await expect(page.locator('.ai-answer')).toHaveText([
 		FIRST_QUESTION,
 		'What would you like to call your application?',
@@ -552,14 +559,20 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	]);
 	expect(await projects(request)).toEqual({
 		state: 'ready', reason: null, active: NAMED, projects: [NAMED], named: true,
-		change: { stage: 'prototyping', id: first.change.id }
+		change: { stage: 'prototyping', id: first.change.id, building: true }
 	});
-	// The release button is there, greyed until the application runs
+	await expect(page.getByRole('progressbar', { name: 'OfficeAssistant is working' })).toBeVisible();
+	// The release button is there, greyed while the AI builds
 	await expect(page.getByRole('button', { name: 'Release' })).toBeDisabled();
 
 	// The application, as the template made it, run for the person to try
-	await tried(page, request, 'Hello, from your new application');
-	await expect(page.getByRole('button', { name: 'Release' })).toBeEnabled();
+	// while the first build is under way. The page shows the AI working, so
+	// it is told from OfficeAssistant.
+	await expect.poll(async () => (await application(request)).state, { timeout: 85_000 }).toBe('running');
+	expect(JSON.parse(inContainer('curl', '--silent', '--insecure', 'https://localhost:8443/api/greeting')))
+		.toEqual({ message: 'Hello, from your new application' });
+	await expect.poll(windowShown, { timeout: 30_000 }).toBe(true);
+	await expect.poll(pageOpen, { timeout: 30_000 }).toBe(true);
 	if (DEV) {
 		// What the person did in it is kept with the prompt being tried, naming it
 		await expect.poll(() => usageLines(NAMED, first.change.id, '0000').map((line) => [line.usage, line.change, line.prompt]),
@@ -584,13 +597,17 @@ test('works through the questions, builds an application, fixes its mistake, rel
 		expect(readFileSync(join(named, 'AGENTS.md'), 'utf8')).toContain('Build what they ask for');
 	}
 
-	// Make it: written, then built by OfficeBuild without its tests, even when
-	// asked for them, then tried
-	await sendWhileTrying(page, request, 'Make a page that welcomes my customers');
+	// Made from the requirements: written, then built by OfficeBuild without
+	// its tests, even when asked for them, then tried
+	await expect.poll(async () => (await application(request)).state, { timeout: 120_000 }).not.toBe('running');
 	// A long wait says what is happening
 	await expect(page.locator('.ai-working')).toHaveText('Building your application. This can take a few minutes…');
 	await answered(page, request, `I made your welcome page, then built it. Built ${NAMED}`);
+	await expect(page.getByRole('button', { name: 'Release' })).toBeEnabled({ timeout: 120_000 });
 	await tried(page, request, WELCOME);
+	// Not the person's words, so not shown as said by them
+	await expect(page.locator('.person-said', { hasText: 'Build what the requirements ask for.' })).toHaveCount(0);
+	expect((await projects(request)).change).toEqual({ stage: 'prototyping', id: first.change.id, building: false });
 	if (DEV) {
 		// Kept as the change's first prompt, committed with what the AI changed
 		// for it, and with what the person did in the template before it
@@ -606,7 +623,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 		const kept = JSON.parse(readFileSync(join(named, 'changes', first.change.id, '0001.json'), 'utf8'));
 		expect(kept).toEqual({
 			version: 1, given: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/), by: { name: expect.any(String), login: LOGIN },
-			prompt: 'Make a page that welcomes my customers',
+			prompt: 'Build what the requirements ask for.',
 			response: `I made your welcome page, then built it. Built ${NAMED}`
 		});
 		// What the person does now belongs to it
@@ -633,7 +650,8 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	// The person says something is wrong, so the AI looks at the application in
 	// its window, then fixes it
 	await sendWhileTrying(page, request, 'Please fix it');
-	await answered(page, request, new RegExp(`^I looked at your page and fixed it\\.[\\s\\S]*${GOOD_MORNING}[\\s\\S]*Built ${NAMED}$`));
+	// Seeing the page fixed, once run, in its window
+	await answered(page, request, new RegExp(`^I looked at your page and fixed it\\.[\\s\\S]*Built ${NAMED}[\\s\\S]*${GOOD_MORNING}`));
 	await tried(page, request, GOOD_MORNING);
 
 	// Sign in, found in OfficeCloud's catalogue and added, with a seeded user
@@ -688,7 +706,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	const builds = record.turns.flatMap((turn: { mcp: { name: string; isError: boolean }[] }) => turn.mcp);
 	expect(builds.map((call: { name: string; isError: boolean }) => [call.name, call.isError]))
 		.toEqual([['build', false], ['build', false], ['window.browser_snapshot', false], ['build', false],
-			['list_components', false], ['add_component', false], ['build', false],
+			['run', false], ['window.browser_wait_for', false], ['window.browser_snapshot', false], ['list_components', false], ['add_component', false], ['build', false],
 			...SIGN_IN_IN_THE_WINDOW.map((call) => [call.name, false]), ['usage', false]]);
 
 	// What was built, in the person's own folder
@@ -752,7 +770,11 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	// Ready to go live, as going live is still to come
 	expect(await releaseEnded(request)).toMatchObject({ outcome: 'ready', stage: 'ready' });
 	await expect(page.getByText('Your change is ready to go live. Going live is still to come.')).toBeVisible();
-	expect((await projects(request)).change).toEqual({ stage: 'releasing', id });
+	expect((await projects(request)).change).toEqual({ stage: 'releasing', id, building: false });
+	// What the AI said in each step, in the conversation as any answer is
+	for (const said of ['I wrote a test of the greeting.', 'I made the change again cleanly.', 'I attacked your application.']) {
+		await expect(page.locator('.ai-answer', { hasText: said })).toHaveCount(1);
+	}
 	{
 		const turns: { text: string; rule: string; mcp: { name: string; isError: boolean }[] }[] =
 			(await (await request.get(`${CONTROL}/record`)).json()).turns;
@@ -796,7 +818,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	// Gone live, as going live will, so the page is ready for the next change
 	goLive(NAMED, `release/${id}`);
 	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
-		.toEqual({ stage: 'released', id: null });
+		.toEqual({ stage: 'released', id: null, building: false });
 	await expect(page.getByRole('button', { name: 'Release' })).toHaveCount(0);
 	// Started again for the person once the release is ready, as the change made again cleanly
 	await tried(page, request, GOOD_MORNING);
@@ -813,7 +835,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	await answered(page, request, 'Which days should the opening hours show?');
 	// Shown once, though carried into the new conversation
 	await expect(page.locator('.person-said', { hasText: 'Please show our opening hours' })).toHaveCount(1);
-	await expect(page.locator('.ai-answer')).toHaveCount(11);
+	await expect(page.locator('.ai-answer')).toHaveCount(14);
 
 	// Tried again, as released, so what the person does before the next
 	// change's first prompt belongs to the released change's last prompt
@@ -825,7 +847,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 		expect([last.change, last.prompt]).toEqual([first.change.id, '0007']);
 	}
 	const next = (await projects(request)).change;
-	expect(next).toEqual({ stage: 'gathering', id: expect.stringMatching(CHANGE_ID) });
+	expect(next).toEqual({ stage: 'gathering', id: expect.stringMatching(CHANGE_ID), building: false });
 	expect(next.id).not.toBe(first.change.id);
 	if (DEV) {
 		const named = join(DEV, NAMED);
@@ -842,7 +864,7 @@ test('releases a change only once its release passes, going back otherwise', asy
 	await page.goto(ASSISTANT);
 	await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeEnabled({ timeout: 60_000 });
 	const id = (await projects(request)).change.id;
-	expect((await projects(request)).change).toEqual({ stage: 'gathering', id });
+	expect((await projects(request)).change).toEqual({ stage: 'gathering', id, building: false });
 
 	// The change's lighter questions answered, then the words changed, only how it looks
 	await control(request, '/rules', {
@@ -854,8 +876,11 @@ test('releases a change only once its release passes, going back otherwise', asy
 				writeFiles: [{ path: `changes/${id}/requirements.json`, content: requirements('change') }]
 			},
 			{
+				// The change's first build, started once its requirements are written
 				name: 'kinder',
-				match: 'kinder words',
+				match: 'Build what the requirements ask for.',
+				mode: 'exact',
+				delaySeconds: 30,
 				reply: 'I changed the words. {mcp}',
 				writeFiles: [{ path: SIGN_IN_PAGE, content: KINDER_PAGE }],
 				mcp: [{ name: 'build', arguments: {} }]
@@ -864,11 +889,14 @@ test('releases a change only once its release passes, going back otherwise', asy
 		]
 	});
 	await send(page, 'Monday to Friday');
-	await answered(page, request, 'Thank you. I have what I need to change it.');
-	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 }).toEqual({ stage: 'prototyping', id });
-	await tried(page, request, GOOD_MORNING);
-	await sendWhileTrying(page, request, 'Please use kinder words when the shop can not be reached');
+	await expect(page.locator('.ai-answer', { hasText: 'Thank you. I have what I need to change it.' })).toHaveCount(1,
+		{ timeout: 120_000 });
+	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
+		.toEqual({ stage: 'prototyping', id, building: true });
+	// Its first build starts at once, without the person saying anything
+	await expect(page.getByRole('progressbar', { name: 'OfficeAssistant is working' })).toBeVisible();
 	await answered(page, request, `I changed the words. Built ${NAMED}`);
+	expect((await projects(request)).change).toEqual({ stage: 'prototyping', id, building: false });
 	await tried(page, request, GOOD_MORNING);
 	// What the change holds as Release is pressed. What the person did in the
 	// window since is kept first, in the change's history, so its commit moves on.
@@ -879,7 +907,7 @@ test('releases a change only once its release passes, going back otherwise', asy
 	};
 	const asItWas = async () => {
 		await expect(page.getByRole('button', { name: 'Release', exact: true })).toBeVisible({ timeout: 600_000 });
-		expect((await projects(request)).change).toEqual({ stage: 'prototyping', id });
+		expect((await projects(request)).change).toEqual({ stage: 'prototyping', id, building: false });
 		if (DEV) {
 			const named = join(DEV, NAMED);
 			expect(git(named, 'branch', '--show-current')).toEqual([`change/${id}`]);
@@ -961,7 +989,8 @@ test('releases a change only once its release passes, going back otherwise', asy
 		expect(existsSync(join(named, UNCHANGED_TEST.path))).toBe(false);
 	}
 	goLive(NAMED, `release/${id}`);
-	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 }).toEqual({ stage: 'released', id: null });
+	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
+		.toEqual({ stage: 'released', id: null, building: false });
 });
 
 test('asks the person to sign in while the AI is signed out', async ({ page, request }) => {
