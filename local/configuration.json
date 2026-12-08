@@ -350,6 +350,8 @@
 				"OFFICEASSISTANT_RELEASE_WARN_LINES=1000",
 				"--env",
 				"OFFICEASSISTANT_RELEASE_FOLLOW_UP=high",
+				"--env",
+				"OFFICEASSISTANT_REVIEW_FIX_LINES=200",
 				"{engineRunArguments...}"
 			],
 			"ready": "http://localhost:7878/api/status",

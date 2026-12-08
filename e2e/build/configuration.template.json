@@ -61,7 +61,9 @@
 				"--env",
 				"OFFICEASSISTANT_RELEASE_WARN_LINES=50",
 				"--env",
-				"OFFICEASSISTANT_RELEASE_FOLLOW_UP=high"
+				"OFFICEASSISTANT_RELEASE_FOLLOW_UP=high",
+				"--env",
+				"OFFICEASSISTANT_REVIEW_FIX_LINES=10"
 			],
 			"ready": "http://localhost:17878/api/status",
 			"timeoutSeconds": 120

@@ -231,7 +231,25 @@ test('a missing page still says so', async ({ page }) => {
 const SIGN_IN_PAGE = 'web/src/routes/index.tsx';
 const UNREACHED = 'The application could not be reached. Please try again.';
 const KINDER = 'Sorry, the shop can not be reached just now. Please try again soon.';
-const KINDER_PAGE = filesOf(join(here, 'signin')).find((file) => file.path === SIGN_IN_PAGE)!.content.replace(UNREACHED, KINDER);
+
+
+/** The heading of the shop's page, fixed in final review: one line, so within the limit of fixes. */
+const HEADING = '<h1>Your application</h1>';
+const SHOP_HEADING = '<h1>Welcome to the shop</h1>';
+const HOME_TEST = 'tests/web/home.spec.ts';
+const HEADING_TESTED = "{ name: 'Your application' }";
+const SHOP_HEADING_TESTED = "{ name: 'Welcome to the shop' }";
+
+/** Opening hours added in final review: more lines than the end to end configuration's limit of 10. */
+const OPENING_HOURS = {
+	path: 'web/src/opening-hours.ts',
+	content: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday', 'Holidays', 'Easter',
+		'Christmas', 'New Year', 'Boxing Day']
+		.map((day, index) => `export const HOURS_${index} = '${day}: 9am to 5pm';`).join('\n') + '\n'
+};
+
+/** What final review says, as the release is ready. */
+const READY = 'Your change is ready to go live. Try it a last time, ask for a fix, or press Looks good, go live.';
 
 /** The endpoints of the application, from its officefloor/rest files, each attacked signed out and as alice. */
 const ENDPOINTS = [
@@ -289,6 +307,29 @@ async function releaseState(request: APIRequestContext) {
 	return (await request.get(`${ASSISTANT}/api/release`)).json();
 }
 
+/** Waits for the next run, such as checking a fix in final review, to end, giving how it ended. */
+async function nextRunEnded(request: APIRequestContext, before: number) {
+	await expect.poll(async () => {
+		const state = await releaseState(request);
+		return state.run > before && /^(ready|went_back|cancelled)$/.test(state.outcome);
+	}, { timeout: 1_200_000, intervals: [2_000] }).toBe(true);
+	return releaseState(request);
+}
+
+/**
+ * Waits for the answer to a fix in final review. The box to answer in may
+ * stay shut after it, while the fix is checked.
+ */
+async function answeredThenChecked(page: Page, request: APIRequestContext, text: RegExp) {
+	await expect(page.locator('.ai-answer').filter({ hasText: text })).toHaveCount(1, { timeout: 600_000 });
+	await noMockFailures(request);
+}
+
+/** Final review's figures, as the page is told them. */
+async function reviewOf(request: APIRequestContext) {
+	return (await request.get(`${ASSISTANT}/api/release/review`)).json();
+}
+
 /** Waits for the release run to end, as the page shows, giving how it ended. */
 async function releaseEnded(request: APIRequestContext) {
 	await expect.poll(async () => (await releaseState(request)).outcome, { timeout: 1_200_000, intervals: [2_000] })
@@ -299,17 +340,6 @@ async function releaseEnded(request: APIRequestContext) {
 /** The projects, as the page is told them. */
 async function projects(request: APIRequestContext) {
 	return (await request.get(`${ASSISTANT}/api/projects`)).json();
-}
-
-/**
- * Goes live with the change made ready, as going live will: its release branch
- * is merged into main. Run in OfficeAssistant's container, as its user owns the files.
- */
-function goLive(project: string, branch: string) {
-	const git = (...args: string[]) => execFileSync('docker', ['exec', '--workdir', `/work/${project}`, CONTAINER,
-		'git', '-c', 'user.name=Release', '-c', 'user.email=release@officefloor', ...args], { encoding: 'utf8' });
-	git('switch', '--quiet', 'main');
-	git('merge', '--quiet', '--no-ff', '--message', 'Go live', branch);
 }
 
 /** Runs a command in OfficeAssistant's container, giving what it wrote. */
@@ -421,7 +451,8 @@ async function send(page: Page, text: string) {
 	// Shown as said, on the person's side, and the box empties, as a message
 	// does. It can not be used while OfficeAssistant works.
 	await expect(page.locator('.person-said').last()).toHaveText(text);
-	await expect(prompt).toBeDisabled();
+	// Or already open again to answer a question the mock asked at once
+	await expect(page.locator('.prompt-input:disabled').or(page.locator('.ai-question'))).toBeVisible();
 	await expect(prompt).toHaveValue('');
 	// Working, or already asking, as the mock can ask before the page next looks
 	await expect(page.getByRole('progressbar', { name: 'OfficeAssistant is working' })
@@ -782,9 +813,9 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	await page.getByRole('button', { name: 'Carry on' }).click();
 	await expect(page.getByText(/Step 2 of 3: Making your change again, cleanly/)).toBeVisible({ timeout: 30_000 });
 
-	// Ready to go live, as going live is still to come
+	// Ready to go live, once the person has tried it a last time
 	expect(await releaseEnded(request)).toMatchObject({ outcome: 'ready', stage: 'ready' });
-	await expect(page.getByText('Your change is ready to go live. Going live is still to come.')).toBeVisible();
+	await expect(page.getByText(READY)).toBeVisible();
 	expect((await projects(request)).change).toEqual({ stage: 'releasing', id, building: false });
 	// What the AI said in each step, in the conversation as any answer is
 	for (const said of ['I wrote a test of the greeting.', 'I made the change again cleanly.', 'I attacked your application.']) {
@@ -830,14 +861,70 @@ test('works through the questions, builds an application, fixes its mistake, rel
 		expect(readFileSync(join(named, 'app', 'pom.xml'), 'utf8')).toContain('<artifactId>officecloud_authentication</artifactId>');
 	}
 
-	// Gone live, as going live will, so the page is ready for the next change
-	goLive(NAMED, `release/${id}`);
+	// Final review: the release's figures, then a small fix asked for, which is
+	// checked, but not attacked again, as only the front end changed
+	await tried(page, request, GOOD_MORNING);
+	expect(await reviewOf(request)).toMatchObject({ fixLines: 0, fixLimit: 10 });
+	expect((await reviewOf(request)).testsAdded).toBeGreaterThan(0);
+	await expect(page.locator('.review-summary')).toHaveText('Customers are greeted good morning, and can sign in.');
+	await expect(page.locator('.review-figures')).toHaveText(/^\d+ tests? (was|were) added\./);
+	// From the page as the release left it, as the prototype's prompts changed it
+	const released = inContainer('cat', `/work/${NAMED}/${SIGN_IN_PAGE}`);
+	expect(released).toContain(HEADING);
+	// With the test of the heading, which is not counted in the fix's lines
+	const homeTest = inContainer('cat', `/work/${NAMED}/${HOME_TEST}`);
+	expect(homeTest).toContain(HEADING_TESTED);
+	await control(request, '/rules', {
+		rules: [{
+			name: 'heading',
+			match: 'welcome on the page',
+			reply: 'I changed the heading. {mcp}',
+			writeFiles: [{ path: SIGN_IN_PAGE, content: released.replace(HEADING, SHOP_HEADING) },
+				{ path: HOME_TEST, content: homeTest.replace(HEADING_TESTED, SHOP_HEADING_TESTED) }],
+			mcp: [{ name: 'build', arguments: {} }]
+		}, ...RULES]
+	});
+	const readyRun = (await releaseState(request)).run;
+	const candidate = DEV ? git(join(DEV, NAMED), 'rev-parse', 'HEAD')[0] : '';
+	await send(page, 'Please say welcome on the page');
+	await answeredThenChecked(page, request, /^I changed the heading\./);
+	{
+		const ended = await nextRunEnded(request, readyRun);
+		// What the fix changed, named should it not pass
+		const fixed = DEV ? git(join(DEV, NAMED), 'diff', '--numstat', candidate, 'HEAD', '--', '.', ':!changes').join('\n') : '';
+		expect(ended, fixed).toMatchObject({ outcome: 'ready', stage: 'ready' });
+	}
+	await expect(page.getByText(READY)).toBeVisible();
+	expect(await reviewOf(request)).toMatchObject({ fixLines: 2, fixLimit: 10 });
+	await tried(page, request, GOOD_MORNING);
+	{
+		const turns: { rule: string }[] = (await (await request.get(`${CONTROL}/record`)).json()).turns;
+		// Checked without asking the AI, and not attacked again
+		expect(turns.filter((turn) => turn.rule === 'security')).toHaveLength(1);
+	}
+	if (DEV) {
+		const named = join(DEV, NAMED);
+		expect(git(named, 'log', '--format=%s|%(trailers:key=Release-Stage,valueonly)', '-2', `release/${id}`)).toEqual([
+			`Check the fixes of the change ${id} in final review|review`,
+			`Prompt 0008 of the change ${id}|`
+		]);
+	}
+
+	// Looks good, so it goes live, and the page is ready for the next change
+	await page.getByRole('button', { name: 'Looks good, go live' }).click();
 	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
 		.toEqual({ stage: 'released', id: null, building: false });
 	await expect(page.getByRole('button', { name: 'Release' })).toHaveCount(0);
-	// Started again for the person once the release is ready, as the change made again cleanly
+	await expect(page.getByRole('button', { name: 'Looks good, go live' })).toHaveCount(0);
+	if (DEV) {
+		const named = join(DEV, NAMED);
+		expect(git(named, 'branch', '--show-current')).toEqual(['main']);
+		expect(git(named, 'log', '-1', '--format=%s')).toEqual([`Go live with the change ${id}`]);
+		expect(readFileSync(join(named, SIGN_IN_PAGE), 'utf8')).toContain(SHOP_HEADING);
+	}
+	// Started again for the person as it went live
 	await tried(page, request, GOOD_MORNING);
-	const keptBefore = DEV ? usageLines(NAMED, first.change.id, '0007').length : 0;
+	const keptBefore = DEV ? usageLines(NAMED, first.change.id, '0008').length : 0;
 
 	// Asking for more starts a change, with the lighter questions, in a new
 	// conversation the request is carried into
@@ -850,16 +937,16 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	await answered(page, request, 'Which days should the opening hours show?');
 	// Shown once, though carried into the new conversation
 	await expect(page.locator('.person-said', { hasText: 'Please show our opening hours' })).toHaveCount(1);
-	await expect(page.locator('.ai-answer')).toHaveCount(14);
+	await expect(page.locator('.ai-answer')).toHaveCount(15);
 
 	// Tried again, as released, so what the person does before the next
 	// change's first prompt belongs to the released change's last prompt
 	await tried(page, request, GOOD_MORNING);
 	if (DEV) {
-		await expect.poll(() => usageLines(NAMED, first.change.id, '0007').length, { timeout: 120_000 })
+		await expect.poll(() => usageLines(NAMED, first.change.id, '0008').length, { timeout: 120_000 })
 			.toBeGreaterThan(keptBefore);
-		const last = usageLines(NAMED, first.change.id, '0007').at(-1)!;
-		expect([last.change, last.prompt]).toEqual([first.change.id, '0007']);
+		const last = usageLines(NAMED, first.change.id, '0008').at(-1)!;
+		expect([last.change, last.prompt]).toEqual([first.change.id, '0008']);
 	}
 	const next = (await projects(request)).change;
 	expect(next).toEqual({ stage: 'gathering', id: expect.stringMatching(CHANGE_ID), building: false });
@@ -897,7 +984,8 @@ test('releases a change only once its release passes, going back otherwise', asy
 				mode: 'exact',
 				delaySeconds: 30,
 				reply: 'I changed the words. {mcp}',
-				writeFiles: [{ path: SIGN_IN_PAGE, content: KINDER_PAGE }],
+				// From the page as it went live, with its heading fixed in final review
+				writeFiles: [{ path: SIGN_IN_PAGE, content: inContainer('cat', `/work/${NAMED}/${SIGN_IN_PAGE}`).replace(UNREACHED, KINDER) }],
 				mcp: [{ name: 'build', arguments: {} }]
 			},
 			...RULES
@@ -992,7 +1080,7 @@ test('releases a change only once its release passes, going back otherwise', asy
 	});
 	await pressRelease();
 	expect(await releaseEnded(request)).toMatchObject({ outcome: 'ready', stage: 'ready' });
-	await expect(page.getByText('Your change is ready to go live. Going live is still to come.')).toBeVisible();
+	await expect(page.getByText(READY)).toBeVisible();
 	if (DEV) {
 		const named = join(DEV, NAMED);
 		expect(git(named, 'log', '--format=%s', `main..release/${id}`)).toEqual([
@@ -1003,9 +1091,63 @@ test('releases a change only once its release passes, going back otherwise', asy
 		expect(readFileSync(join(named, SIGN_IN_PAGE), 'utf8')).toContain(KINDER);
 		expect(existsSync(join(named, UNCHANGED_TEST.path))).toBe(false);
 	}
-	goLive(NAMED, `release/${id}`);
+	// Fixes over the limit go back to being tried, with the release and its fixes
+	await control(request, '/rules', {
+		rules: [{
+			name: 'hours',
+			match: 'opening hours on the page',
+			reply: 'I added the opening hours. {mcp}',
+			writeFiles: [OPENING_HOURS],
+			mcp: [{ name: 'build', arguments: {} }]
+		}, ...RULES]
+	});
+	const readyRun = (await releaseState(request)).run;
+	await send(page, 'Please add our opening hours on the page');
+	await answeredThenChecked(page, request, /^I added the opening hours\./);
+	expect(await nextRunEnded(request, readyRun))
+		.toMatchObject({ outcome: 'went_back', stage: 'review', status: 'too_many_fixes' });
+	await expect(page.locator('.ai-error').last()).toHaveText('Your fixes changed too much to go live safely. '
+		+ 'Your change, with its fixes, is back to being tried, so you can keep trying it, then press Release again.');
+	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
+		.toEqual({ stage: 'prototyping', id, building: false });
+	if (DEV) {
+		const named = join(DEV, NAMED);
+		expect(git(named, 'branch', '--show-current')).toEqual([`change/${id}`]);
+		expect(git(named, 'branch', '--list', `release/${id}`)).toEqual([]);
+		expect(git(named, 'log', '-1', '--format=%s')).toEqual([`Take the release candidate of the change ${id} back to prototyping`]);
+		expect(readFileSync(join(named, OPENING_HOURS.path), 'utf8')).toBe(OPENING_HOURS.content);
+		expect(readFileSync(join(named, SIGN_IN_PAGE), 'utf8')).toContain(KINDER);
+	}
+
+	// Released again, it goes live
+	await tried(page, request, GOOD_MORNING);
+	await control(request, '/rules', {
+		rules: [
+			{
+				name: 'looks only',
+				match: 'the tests stage',
+				reply: 'Only how it looks changed, so no test is needed.',
+				writeFiles: [{ path: `changes/${id}/tests.json`, content: JSON.stringify({ version: 1, reason: 'looks_only' }) }]
+			},
+			{
+				name: 'clean',
+				match: 'the clean code stage',
+				reply: 'I made the change again cleanly.',
+				writeFiles: [...madeAgain(NAMED, id), releaseSummary(id, 'Kinder words, and the opening hours.')]
+			},
+			attackRule(id, [], []),
+			...RULES
+		]
+	});
+	await pressRelease();
+	expect(await releaseEnded(request)).toMatchObject({ outcome: 'ready', stage: 'ready' });
+	await expect(page.locator('.review-figures')).toHaveText(/^No test was needed, as only how it looks changed\./);
+	await page.getByRole('button', { name: 'Looks good, go live' }).click();
 	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
 		.toEqual({ stage: 'released', id: null, building: false });
+	if (DEV) {
+		expect(readFileSync(join(DEV, NAMED, OPENING_HOURS.path), 'utf8')).toBe(OPENING_HOURS.content);
+	}
 });
 
 test('asks the person to sign in while the AI is signed out', async ({ page, request }) => {

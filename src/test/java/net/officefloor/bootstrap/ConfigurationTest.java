@@ -90,6 +90,10 @@ public class ConfigurationTest {
 			String followUp = value(runArguments, "OFFICEASSISTANT_RELEASE_FOLLOW_UP=");
 			assertTrue(List.of("critical", "high", "medium", "low").contains(followUp),
 					file + " follows up " + followUp);
+
+			// The most lines final review's fixes may change, a whole number
+			String fixLines = value(runArguments, "OFFICEASSISTANT_REVIEW_FIX_LINES=");
+			assertTrue(fixLines.matches("[1-9]\\d{0,6}"), file + " limits fixes to " + fixLines);
 		}
 	}
 
