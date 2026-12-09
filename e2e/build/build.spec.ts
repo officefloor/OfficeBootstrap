@@ -249,7 +249,14 @@ const OPENING_HOURS = {
 };
 
 /** What final review says, as the release is ready. */
-const READY = 'Your change is made again cleanly. Try it, ask for a fix, or press Looks good, release. It then has its security check, and goes live.';
+const READY = 'Final review: try your change, ask for a fix, or press Looks good, release.';
+
+/** What the person is told to do in final review, in the conversation as any answer is. */
+const FINAL_REVIEW = 'Your change is made again cleanly, and is open in its window. Try it a last time. '
+	+ 'If something is not right, say what to change, and it is fixed and checked. '
+	+ 'When it looks good, press Looks good, release. It then has its security check, and goes live.';
+const FIX_CHECKED = 'Your fix passed its checks, and is open in its window. Try it again. '
+	+ 'Ask for another fix, or press Looks good, release when it looks good.';
 
 /** The endpoints of the application, from its officefloor/rest files, each attacked signed out and as alice. */
 const ENDPOINTS = [
@@ -816,6 +823,8 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	// Made again cleanly, so the person tries it in final review, before it is attacked
 	expect(await releaseEnded(request)).toMatchObject({ outcome: 'ready', stage: 'review' });
 	await expect(page.getByText(READY)).toBeVisible();
+	// Told what to do, as the person must act
+	await expect(page.locator('.ai-answer', { hasText: FINAL_REVIEW })).toHaveCount(1);
 	expect((await projects(request)).change).toEqual({ stage: 'releasing', id, building: false });
 	// What the AI said in each step, in the conversation as any answer is
 	for (const said of ['I wrote a test of the greeting.', 'I made the change again cleanly.']) {
@@ -887,6 +896,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 		expect(ended, fixed).toMatchObject({ outcome: 'ready', stage: 'review' });
 	}
 	await expect(page.getByText(READY)).toBeVisible();
+	await expect(page.locator('.ai-answer', { hasText: FIX_CHECKED })).toHaveCount(1);
 	expect(await reviewOf(request)).toMatchObject({ fixLines: 2, fixLimit: 10 });
 	await tried(page, request, GOOD_MORNING);
 	{
@@ -956,7 +966,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	await answered(page, request, 'Which days should the opening hours show?');
 	// Shown once, though carried into the new conversation
 	await expect(page.locator('.person-said', { hasText: 'Please show our opening hours' })).toHaveCount(1);
-	await expect(page.locator('.ai-answer')).toHaveCount(16);
+	await expect(page.locator('.ai-answer')).toHaveCount(18);
 
 	// Tried again, as released, so what the person does before the next
 	// change's first prompt belongs to the released change's last prompt
