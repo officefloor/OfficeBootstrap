@@ -249,7 +249,7 @@ const OPENING_HOURS = {
 };
 
 /** What final review says, as the release is ready. */
-const READY = 'Your change is ready to go live. Try it a last time, ask for a fix, or press Looks good, go live.';
+const READY = 'Your change is made again cleanly. Try it, ask for a fix, or press Looks good, release. It then has its security check, and goes live.';
 
 /** The endpoints of the application, from its officefloor/rest files, each attacked signed out and as alice. */
 const ENDPOINTS = [
@@ -311,7 +311,7 @@ async function releaseState(request: APIRequestContext) {
 async function nextRunEnded(request: APIRequestContext, before: number) {
 	await expect.poll(async () => {
 		const state = await releaseState(request);
-		return state.run > before && /^(ready|went_back|cancelled)$/.test(state.outcome);
+		return state.run > before && /^(ready|live|went_back|cancelled)$/.test(state.outcome);
 	}, { timeout: 1_200_000, intervals: [2_000] }).toBe(true);
 	return releaseState(request);
 }
@@ -333,7 +333,7 @@ async function reviewOf(request: APIRequestContext) {
 /** Waits for the release run to end, as the page shows, giving how it ended. */
 async function releaseEnded(request: APIRequestContext) {
 	await expect.poll(async () => (await releaseState(request)).outcome, { timeout: 1_200_000, intervals: [2_000] })
-		.toMatch(/^(ready|went_back|cancelled)$/);
+		.toMatch(/^(ready|live|went_back|cancelled)$/);
 	return releaseState(request);
 }
 
@@ -813,26 +813,20 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	await page.getByRole('button', { name: 'Carry on' }).click();
 	await expect(page.getByText(/Step 2 of 3: Making your change again, cleanly/)).toBeVisible({ timeout: 30_000 });
 
-	// Ready to go live, once the person has tried it a last time
-	expect(await releaseEnded(request)).toMatchObject({ outcome: 'ready', stage: 'ready' });
+	// Made again cleanly, so the person tries it in final review, before it is attacked
+	expect(await releaseEnded(request)).toMatchObject({ outcome: 'ready', stage: 'review' });
 	await expect(page.getByText(READY)).toBeVisible();
 	expect((await projects(request)).change).toEqual({ stage: 'releasing', id, building: false });
 	// What the AI said in each step, in the conversation as any answer is
-	for (const said of ['I wrote a test of the greeting.', 'I made the change again cleanly.', 'I attacked your application.']) {
+	for (const said of ['I wrote a test of the greeting.', 'I made the change again cleanly.']) {
 		await expect(page.locator('.ai-answer', { hasText: said })).toHaveCount(1);
 	}
 	{
-		const turns: { text: string; rule: string; mcp: { name: string; isError: boolean }[] }[] =
-			(await (await request.get(`${CONTROL}/record`)).json()).turns;
+		const turns: { text: string; rule: string }[] = (await (await request.get(`${CONTROL}/record`)).json()).turns;
 		// The tests were not written again once carried on
 		expect(turns.filter((turn) => turn.text.includes('the tests stage')).map((turn) => turn.rule)).toEqual(['tests']);
 		expect(turns.filter((turn) => turn.text.includes('the clean code stage')).map((turn) => turn.rule)).toEqual(['signed out', 'clean']);
-		// The application attacked through the window and request, each answered
-		const attack = turns.filter((turn) => turn.rule === 'security');
-		expect(attack).toHaveLength(1);
-		expect(attack[0].mcp.map((call) => [call.name, call.isError]), JSON.stringify(attack[0])).toEqual([
-			['window.browser_snapshot', false], ...Array.from({ length: 5 }, () => ['request', false])
-		]);
+		expect(turns.filter((turn) => turn.rule === 'security'), 'Not attacked before the person says').toHaveLength(0);
 	}
 	if (DEV) {
 		const named = join(DEV, NAMED);
@@ -840,20 +834,15 @@ test('works through the questions, builds an application, fixes its mistake, rel
 		expect(git(named, 'log', '-1', '--format=%s|%(trailers:key=Release-Stage,valueonly)', `change/${id}`))
 			.toEqual([`Write the tests of the change ${id}|tests`]);
 		expect(git(named, 'rev-parse', `change/${id}~1`)).toEqual([prototype]);
-		// The release branch holds the change made again, and its fix, and none of the prototype's commits
+		// The release branch holds the change made again, and none of the prototype's commits
 		expect(git(named, 'branch', '--show-current')).toEqual([`release/${id}`]);
-		expect(git(named, 'log', '--format=%s', `main..release/${id}`)).toEqual([
-			`Fix what the security check of the change ${id} found`,
-			`Make the change ${id} again cleanly`
-		]);
-		// The tests as written, with only the security stage's added
-		expect(git(named, 'diff', '--name-status', `change/${id}`, `release/${id}`, '--', 'tests'))
-			.toEqual([`A\t${SECURITY_TEST.path}`]);
+		expect(git(named, 'log', '--format=%s', `main..release/${id}`)).toEqual([`Make the change ${id} again cleanly`]);
+		// The tests as written
+		expect(git(named, 'diff', '--name-status', `change/${id}`, `release/${id}`, '--', 'tests')).toEqual([]);
 		expect(readFileSync(join(named, WELCOME_TEST.path), 'utf8')).toBe(WELCOME_TEST.content);
 		const changeFolder = join(named, 'changes', id);
 		expect(JSON.parse(readFileSync(join(changeFolder, 'release.json'), 'utf8')).summary)
 			.toBe('Customers are greeted good morning, and can sign in.');
-		expect(JSON.parse(readFileSync(join(changeFolder, 'security.json'), 'utf8')).findings).toHaveLength(1);
 		expect(JSON.parse(readFileSync(join(changeFolder, 'quality.json'), 'utf8')).version).toBe(1);
 		expect(readFileSync(join(named, GREETING), 'utf8')).toContain(GOOD_MORNING);
 		// Made again with all the prototype changed, its name and sign in too
@@ -861,8 +850,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 		expect(readFileSync(join(named, 'app', 'pom.xml'), 'utf8')).toContain('<artifactId>officecloud_authentication</artifactId>');
 	}
 
-	// Final review: the release's figures, then a small fix asked for, which is
-	// checked, but not attacked again, as only the front end changed
+	// Final review: the release's figures, then a small fix asked for, which is checked, not attacked
 	await tried(page, request, GOOD_MORNING);
 	expect(await reviewOf(request)).toMatchObject({ fixLines: 0, fixLimit: 10 });
 	expect((await reviewOf(request)).testsAdded).toBeGreaterThan(0);
@@ -874,6 +862,10 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	// With the test of the heading, which is not counted in the fix's lines
 	const homeTest = inContainer('cat', `/work/${NAMED}/${HOME_TEST}`);
 	expect(homeTest).toContain(HEADING_TESTED);
+	const attack = attackRule(id, [{
+		issue: 'Who is signed in might be told to a person signed out', where: 'GET /api/auth/me',
+		severity: 'medium', fixed: true, test: SECURITY_TEST.path
+	}], [SECURITY_TEST]);
 	await control(request, '/rules', {
 		rules: [{
 			name: 'heading',
@@ -882,7 +874,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 			writeFiles: [{ path: SIGN_IN_PAGE, content: released.replace(HEADING, SHOP_HEADING) },
 				{ path: HOME_TEST, content: homeTest.replace(HEADING_TESTED, SHOP_HEADING_TESTED) }],
 			mcp: [{ name: 'build', arguments: {} }]
-		}, ...RULES]
+		}, attack, ...RULES]
 	});
 	const readyRun = (await releaseState(request)).run;
 	const candidate = DEV ? git(join(DEV, NAMED), 'rev-parse', 'HEAD')[0] : '';
@@ -892,15 +884,15 @@ test('works through the questions, builds an application, fixes its mistake, rel
 		const ended = await nextRunEnded(request, readyRun);
 		// What the fix changed, named should it not pass
 		const fixed = DEV ? git(join(DEV, NAMED), 'diff', '--numstat', candidate, 'HEAD', '--', '.', ':!changes').join('\n') : '';
-		expect(ended, fixed).toMatchObject({ outcome: 'ready', stage: 'ready' });
+		expect(ended, fixed).toMatchObject({ outcome: 'ready', stage: 'review' });
 	}
 	await expect(page.getByText(READY)).toBeVisible();
 	expect(await reviewOf(request)).toMatchObject({ fixLines: 2, fixLimit: 10 });
 	await tried(page, request, GOOD_MORNING);
 	{
 		const turns: { rule: string }[] = (await (await request.get(`${CONTROL}/record`)).json()).turns;
-		// Checked without asking the AI, and not attacked again
-		expect(turns.filter((turn) => turn.rule === 'security')).toHaveLength(1);
+		// Checked without asking the AI, and not attacked
+		expect(turns.filter((turn) => turn.rule === 'security')).toHaveLength(0);
 	}
 	if (DEV) {
 		const named = join(DEV, NAMED);
@@ -910,16 +902,43 @@ test('works through the questions, builds an application, fixes its mistake, rel
 		]);
 	}
 
-	// Looks good, so it goes live, and the page is ready for the next change
-	await page.getByRole('button', { name: 'Looks good, go live' }).click();
+	// Looks good, so it is attacked once, then goes live, and the page is ready for the next change
+	const reviewedRun = (await releaseState(request)).run;
+	await page.getByRole('button', { name: 'Looks good, release' }).click();
+	await expect(page.getByText(/Step 3 of 3: Checking your change is safe from attack/)).toBeVisible({ timeout: 30_000 });
+	expect(await nextRunEnded(request, reviewedRun)).toMatchObject({ outcome: 'live', stage: 'ready' });
+	await expect(page.locator('.ai-answer', { hasText: 'I attacked your application.' })).toHaveCount(1);
+	await expect(page.locator('.ai-answer').last()).toHaveText('Your change passed its security check, and is live.');
 	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
 		.toEqual({ stage: 'released', id: null, building: false });
 	await expect(page.getByRole('button', { name: 'Release' })).toHaveCount(0);
-	await expect(page.getByRole('button', { name: 'Looks good, go live' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Looks good, release' })).toHaveCount(0);
+	{
+		const turns: { rule: string; mcp: { name: string; isError: boolean }[] }[] =
+			(await (await request.get(`${CONTROL}/record`)).json()).turns;
+		// The application attacked through the window and request, each answered
+		const attacked = turns.filter((turn) => turn.rule === 'security');
+		expect(attacked).toHaveLength(1);
+		expect(attacked[0].mcp.map((call) => [call.name, call.isError]), JSON.stringify(attacked[0])).toEqual([
+			['window.browser_snapshot', false], ...Array.from({ length: 5 }, () => ['request', false])
+		]);
+	}
 	if (DEV) {
 		const named = join(DEV, NAMED);
 		expect(git(named, 'branch', '--show-current')).toEqual(['main']);
 		expect(git(named, 'log', '-1', '--format=%s')).toEqual([`Go live with the change ${id}`]);
+		// The change made again, the person's fix, then the security stage's
+		expect(git(named, 'log', '--format=%s', '-4', 'HEAD^2')).toEqual([
+			`Fix what the security check of the change ${id} found`,
+			`Check the fixes of the change ${id} in final review`,
+			`Prompt 0008 of the change ${id}`,
+			`Make the change ${id} again cleanly`
+		]);
+		expect(git(named, 'branch', '--list', `release/${id}`)).toEqual([]);
+		// The tests as written, with the heading's and the security stage's
+		expect(git(named, 'diff', '--name-status', `change/${id}`, 'HEAD', '--', 'tests'))
+			.toEqual([`A\t${SECURITY_TEST.path}`, `M\t${HOME_TEST}`].sort());
+		expect(JSON.parse(readFileSync(join(named, 'changes', id, 'security.json'), 'utf8')).findings).toHaveLength(1);
 		expect(readFileSync(join(named, SIGN_IN_PAGE), 'utf8')).toContain(SHOP_HEADING);
 	}
 	// Started again for the person as it went live
@@ -937,7 +956,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	await answered(page, request, 'Which days should the opening hours show?');
 	// Shown once, though carried into the new conversation
 	await expect(page.locator('.person-said', { hasText: 'Please show our opening hours' })).toHaveCount(1);
-	await expect(page.locator('.ai-answer')).toHaveCount(15);
+	await expect(page.locator('.ai-answer')).toHaveCount(16);
 
 	// Tried again, as released, so what the person does before the next
 	// change's first prompt belongs to the released change's last prompt
@@ -1059,7 +1078,7 @@ test('releases a change only once its release passes, going back otherwise', asy
 		'The release was cancelled. Your change is back as it was, so you can keep trying it, then press Release again.');
 	await asItWas();
 
-	// Only how it looks changed, so no test is needed, and it is ready to go live
+	// Only how it looks changed, so no test is needed, and it is in final review
 	await control(request, '/rules', {
 		rules: [
 			{
@@ -1079,14 +1098,11 @@ test('releases a change only once its release passes, going back otherwise', asy
 		]
 	});
 	await pressRelease();
-	expect(await releaseEnded(request)).toMatchObject({ outcome: 'ready', stage: 'ready' });
+	expect(await releaseEnded(request)).toMatchObject({ outcome: 'ready', stage: 'review' });
 	await expect(page.getByText(READY)).toBeVisible();
 	if (DEV) {
 		const named = join(DEV, NAMED);
-		expect(git(named, 'log', '--format=%s', `main..release/${id}`)).toEqual([
-			`Fix what the security check of the change ${id} found`,
-			`Make the change ${id} again cleanly`
-		]);
+		expect(git(named, 'log', '--format=%s', `main..release/${id}`)).toEqual([`Make the change ${id} again cleanly`]);
 		expect(JSON.parse(readFileSync(join(named, 'changes', id, 'tests.json'), 'utf8')).reason).toBe('looks_only');
 		expect(readFileSync(join(named, SIGN_IN_PAGE), 'utf8')).toContain(KINDER);
 		expect(existsSync(join(named, UNCHANGED_TEST.path))).toBe(false);
@@ -1107,7 +1123,7 @@ test('releases a change only once its release passes, going back otherwise', asy
 	expect(await nextRunEnded(request, readyRun))
 		.toMatchObject({ outcome: 'went_back', stage: 'review', status: 'too_many_fixes' });
 	await expect(page.locator('.ai-error').last()).toHaveText('Your fixes changed too much to go live safely. '
-		+ 'Your change, with its fixes, is back to being tried, so you can keep trying it, then press Release again.');
+		+ 'Your change, made again cleanly with its fixes, is back to being tried, so you can keep trying it, then press Release again.');
 	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
 		.toEqual({ stage: 'prototyping', id, building: false });
 	if (DEV) {
@@ -1119,7 +1135,7 @@ test('releases a change only once its release passes, going back otherwise', asy
 		expect(readFileSync(join(named, SIGN_IN_PAGE), 'utf8')).toContain(KINDER);
 	}
 
-	// Released again, it goes live
+	// Released again, it is attacked once the person says it looks good, then goes live
 	await tried(page, request, GOOD_MORNING);
 	await control(request, '/rules', {
 		rules: [
@@ -1140,9 +1156,11 @@ test('releases a change only once its release passes, going back otherwise', asy
 		]
 	});
 	await pressRelease();
-	expect(await releaseEnded(request)).toMatchObject({ outcome: 'ready', stage: 'ready' });
+	expect(await releaseEnded(request)).toMatchObject({ outcome: 'ready', stage: 'review' });
 	await expect(page.locator('.review-figures')).toHaveText(/^No test was needed, as only how it looks changed\./);
-	await page.getByRole('button', { name: 'Looks good, go live' }).click();
+	const reviewedRun = (await releaseState(request)).run;
+	await page.getByRole('button', { name: 'Looks good, release' }).click();
+	expect(await nextRunEnded(request, reviewedRun)).toMatchObject({ outcome: 'live', stage: 'ready' });
 	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
 		.toEqual({ stage: 'released', id: null, building: false });
 	if (DEV) {
