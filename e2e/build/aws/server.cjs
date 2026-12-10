@@ -1,0 +1,109 @@
+// Stands in for AWS's sign in for developer tools, for going live in the build
+// test, as there is no AWS account. run.sh serves it on the test's network as
+// signin.aws.test, with the Node of OfficeAssistant's image, and OfficeAssistant
+// is told of it in OFFICEASSISTANT_AWS_SIGNIN.
+//
+// The AWS window OfficeAssistant opens loads its sign in page, which waits for
+// the test to say the person signed in, then goes back to OfficeAssistant with
+// a code, as AWS's does. OfficeAssistant then exchanges the code for a session.
+// The session's keys are never used, as AWS Emulator stands in for AWS.
+//
+// The test controls it on its published port:
+//   POST /control/sign-in  the person signs in, so the waiting page goes back
+//   POST /control/reset    the next sign in waits again
+//   GET  /control          how often it was opened, and sessions given
+//
+// Usage: node server.cjs
+const http = require('node:http');
+
+const PORT = 8080;
+const CODE = 'stand-in-code';
+const PRINCIPAL = 'arn:aws:iam::000000000000:user/person';
+
+const state = { signedIn: false, opened: 0, sessions: 0 };
+
+function send(response, status, type, content) {
+	response.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+	response.end(content);
+}
+
+function json(response, status, value) {
+	send(response, status, 'application/json', JSON.stringify(value));
+}
+
+function base64url(value) {
+	return Buffer.from(JSON.stringify(value)).toString('base64url');
+}
+
+// The page in the AWS window, going back once the test says the person signed in
+function signInPage(query) {
+	const back = new URL(query.get('redirect_uri'));
+	back.searchParams.set('code', CODE);
+	back.searchParams.set('state', query.get('state') ?? '');
+	return `<!doctype html>
+<html lang="en">
+<head><meta charset="UTF-8"><title>Sign in to AWS</title></head>
+<body><main><h1>Sign in to AWS</h1><p>Stand in for AWS's sign in.</p></main>
+<script>
+const back = ${JSON.stringify(back.toString())};
+async function wait() {
+	const answer = await fetch('/control').then((response) => response.json()).catch(() => ({}));
+	if (answer.signedIn) {
+		location.href = back;
+	} else {
+		setTimeout(wait, 300);
+	}
+}
+wait();
+</script>
+</body>
+</html>
+`;
+}
+
+function body(request) {
+	return new Promise((resolve) => {
+		const chunks = [];
+		request.on('data', (chunk) => chunks.push(chunk));
+		request.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+	});
+}
+
+http
+	.createServer(async (request, response) => {
+		const url = new URL(request.url, `http://${request.headers.host}`);
+		if (request.method === 'GET' && url.pathname === '/v1/authorize') {
+			state.opened++;
+			send(response, 200, 'text/html; charset=utf-8', signInPage(url.searchParams));
+		} else if (request.method === 'POST' && url.pathname === '/v1/token') {
+			// The code exchanged, as AWS's CreateOAuth2Token answers
+			const input = JSON.parse((await body(request)) || '{}');
+			const tokenInput = input.tokenInput ?? input;
+			if (tokenInput.grantType === 'authorization_code' && tokenInput.code !== CODE) {
+				json(response, 400, { error: 'invalid_grant', message: 'Not the code given' });
+				return;
+			}
+			state.sessions++;
+			const identity = `${base64url({ alg: 'none' })}.${base64url({ sub: PRINCIPAL })}.signature`;
+			json(response, 200, {
+				accessToken: { accessKeyId: 'ASIA-STAND-IN', secretAccessKey: 'stand-in', sessionToken: 'stand-in' },
+				tokenType: 'aws_sigv4',
+				expiresIn: 3600,
+				refreshToken: `refresh-${state.sessions}`,
+				idToken: identity
+			});
+		} else if (request.method === 'POST' && url.pathname === '/v1/revoke') {
+			send(response, 200, 'application/json', '{}');
+		} else if (request.method === 'POST' && url.pathname === '/control/sign-in') {
+			state.signedIn = true;
+			json(response, 200, state);
+		} else if (request.method === 'POST' && url.pathname === '/control/reset') {
+			state.signedIn = false;
+			json(response, 200, state);
+		} else if (request.method === 'GET' && url.pathname === '/control') {
+			json(response, 200, state);
+		} else {
+			send(response, 404, 'text/plain', 'Not found');
+		}
+	})
+	.listen(PORT, () => console.log(`Stand in for AWS's sign in on ${PORT}`));

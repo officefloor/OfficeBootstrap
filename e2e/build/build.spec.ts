@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 
 const ASSISTANT = process.env.OFFICEASSISTANT_URL ?? 'http://127.0.0.1:17878';
 const CONTROL = process.env.OFFICEAI_MOCK_CONTROL_URL ?? 'http://127.0.0.1:14502';
+const AWS_CONTROL = process.env.OFFICEASSISTANT_AWS_CONTROL_URL ?? 'http://127.0.0.1:17880';
 const DEV = process.env.OFFICEASSISTANT_DEV;
 
 /** The first project, seeded from the template with its default name. */
@@ -343,6 +344,20 @@ async function releaseEnded(request: APIRequestContext) {
 		.toMatch(/^(ready|live|went_back|cancelled)$/);
 	return releaseState(request);
 }
+
+/** The stand in for AWS's sign in: whether the person signed in, and how often its page was opened. */
+async function awsSignIn(request: APIRequestContext): Promise<{ signedIn: boolean; opened: number; sessions: number }> {
+	return (await request.get(`${AWS_CONTROL}/control`)).json();
+}
+
+/** The first administrator of the live application, typed by the person, never seen by the AI. */
+const ADMINISTRATOR = { username: 'owner', password: 'look-after-the-shop' };
+
+/**
+ * What the page says once live. AWS Emulator, standing in for AWS, has no
+ * hosting, so the application is given no address.
+ */
+const LIVE = 'Your change is live, for everyone to use.';
 
 /** The projects, as the page is told them. */
 async function projects(request: APIRequestContext) {
@@ -805,7 +820,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	await page.getByRole('button', { name: 'Release', exact: true }).click();
 	await expect(page.getByText(/^This is a large change, of [\d,]+ lines, where 50 or more is large\./)).toBeVisible();
 	await page.getByRole('button', { name: 'Release anyway' }).click();
-	await expect(page.getByText(/Getting your change ready to go live\. Step 1 of 3: Writing tests/)).toBeVisible({ timeout: 30_000 });
+	await expect(page.getByText(/Getting your change ready to go live\. Step 1 of 4: Writing tests/)).toBeVisible({ timeout: 30_000 });
 	// Each step shows what is being done, and for how long, so it is never taken as stuck
 	await expect(page.locator('.release-doing')).toHaveText(/^Your AI is working on it… \d+:\d{2}$/);
 	await expect(page.locator('.release-doing')).toHaveText(/^Checking what was done\. This can take a few minutes… \d+:\d{2}$/,
@@ -818,7 +833,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 		.toBeVisible({ timeout: 600_000 });
 	expect(await releaseState(request)).toMatchObject({ outcome: 'paused', stage: 'clean_code', status: 'signed_out' });
 	await page.getByRole('button', { name: 'Carry on' }).click();
-	await expect(page.getByText(/Step 2 of 3: Making your change again, cleanly/)).toBeVisible({ timeout: 30_000 });
+	await expect(page.getByText(/Step 2 of 4: Making your change again, cleanly/)).toBeVisible({ timeout: 30_000 });
 
 	// Made again cleanly, so the person tries it in final review, before it is attacked
 	expect(await releaseEnded(request)).toMatchObject({ outcome: 'ready', stage: 'review' });
@@ -915,10 +930,48 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	// Looks good, so it is attacked once, then goes live, and the page is ready for the next change
 	const reviewedRun = (await releaseState(request)).run;
 	await page.getByRole('button', { name: 'Looks good, release' }).click();
-	await expect(page.getByText(/Step 3 of 3: Checking your change is safe from attack/)).toBeVisible({ timeout: 30_000 });
-	expect(await nextRunEnded(request, reviewedRun)).toMatchObject({ outcome: 'live', stage: 'ready' });
+	await expect(page.getByText(/Step 3 of 4: Checking your change is safe from attack/)).toBeVisible({ timeout: 30_000 });
+
+	// Secured, so going live needs AWS. Its sign in opens by itself, and the
+	// page says why, with nothing for the person to press.
+	await expect.poll(async () => (await releaseState(request)).outcome, { timeout: 1_200_000, intervals: [2_000] })
+		.toBe('needs_aws');
+	expect(await releaseState(request)).toMatchObject({ stage: 'going_live', status: 'not_connected' });
+	await expect(page.getByText('An AWS account is needed for OfficeAssistant to deploy your application, for everyone to use. '
+		+ 'A window has opened for you to sign in to AWS, or to create an account. '
+		+ 'Going live carries on by itself once you are signed in.')).toBeVisible({ timeout: 30_000 });
+	await expect(page.getByRole('progressbar', { name: 'Waiting for you to sign in to AWS' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Open the AWS window again' })).toBeVisible();
+	await expect.poll(async () => (await awsSignIn(request)).opened, { timeout: 60_000 }).toBe(1);
 	await expect(page.locator('.ai-answer', { hasText: 'I attacked your application.' })).toHaveCount(1);
-	await expect(page.locator('.ai-answer').last()).toHaveText('Your change passed its security check, and is live.');
+
+	// The person signs in, in the AWS window, and going live carries on by itself
+	await request.post(`${AWS_CONTROL}/control/sign-in`);
+	expect(await nextRunEnded(request, reviewedRun)).toMatchObject({ outcome: 'live', stage: 'ready' });
+	expect(await awsSignIn(request)).toMatchObject({ opened: 1, sessions: 1 });
+	await expect(page.getByRole('button', { name: 'Open the AWS window again' })).toHaveCount(0);
+	await expect(page.locator('.ai-answer').last()).toHaveText(LIVE, { timeout: 30_000 });
+	const live = (await (await request.get(`${ASSISTANT}/api/release/live`)).json()) as { address: string; administratorNeeded: boolean };
+	expect(live, 'Sign in was added, with no administrator yet').toEqual({ address: null, administratorNeeded: true });
+
+	// It has sign in, so the person chooses its first administrator, which only they see
+	const administrator = page.locator('.first-administrator');
+	await expect(administrator).toBeVisible();
+	await administrator.getByLabel('User name').fill(ADMINISTRATOR.username);
+	await administrator.getByLabel('Password', { exact: true }).fill(ADMINISTRATOR.password);
+	await administrator.getByLabel('Password again').fill('not-the-same-password');
+	await administrator.getByRole('button', { name: 'Add' }).click();
+	await expect(administrator.getByText('The passwords differ. Type them again.')).toBeVisible();
+	await administrator.getByLabel('Password again').fill(ADMINISTRATOR.password);
+	await administrator.getByRole('button', { name: 'Add' }).click();
+	await expect(administrator).toHaveCount(0, { timeout: 600_000 });
+	expect(await (await request.get(`${ASSISTANT}/api/release/live`)).json())
+		.toEqual({ address: live.address, administratorNeeded: false });
+	{
+		// Never given the AI
+		const said = JSON.stringify((await (await request.get(`${CONTROL}/record`)).json()).turns);
+		expect(said).not.toContain(ADMINISTRATOR.password);
+	}
 	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
 		.toEqual({ stage: 'released', id: null, building: false });
 	await expect(page.getByRole('button', { name: 'Release' })).toHaveCount(0);
@@ -937,8 +990,11 @@ test('works through the questions, builds an application, fixes its mistake, rel
 		const named = join(DEV, NAMED);
 		expect(git(named, 'branch', '--show-current')).toEqual(['main']);
 		expect(git(named, 'log', '-1', '--format=%s')).toEqual([`Go live with the change ${id}`]);
-		// The change made again, the person's fix, then the security stage's
-		expect(git(named, 'log', '--format=%s', '-4', 'HEAD^2')).toEqual([
+		// The change made again, the person's fix, the security stage's, then
+		// where it runs, set from the person's time zone
+		const released = git(named, 'log', '--format=%s', '-5', 'HEAD^2');
+		expect(released[0]).toMatch(/^Run the application in [a-z]{2}(-[a-z]+)+-[0-9]+$/);
+		expect(released.slice(1)).toEqual([
 			`Fix what the security check of the change ${id} found`,
 			`Check the fixes of the change ${id} in final review`,
 			`Prompt 0008 of the change ${id}`,
@@ -1169,8 +1225,13 @@ test('releases a change only once its release passes, going back otherwise', asy
 	expect(await releaseEnded(request)).toMatchObject({ outcome: 'ready', stage: 'review' });
 	await expect(page.locator('.review-figures')).toHaveText(/^No test was needed, as only how it looks changed\./);
 	const reviewedRun = (await releaseState(request)).run;
+	const signIns = await awsSignIn(request);
 	await page.getByRole('button', { name: 'Looks good, release' }).click();
 	expect(await nextRunEnded(request, reviewedRun)).toMatchObject({ outcome: 'live', stage: 'ready' });
+	// Still signed in to AWS, so it went live with nothing asked
+	expect(await awsSignIn(request)).toEqual(signIns);
+	await expect(page.locator('.ai-answer').last()).toHaveText(LIVE, { timeout: 30_000 });
+	await expect(page.locator('.first-administrator')).toHaveCount(0);
 	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
 		.toEqual({ stage: 'released', id: null, building: false });
 	if (DEV) {

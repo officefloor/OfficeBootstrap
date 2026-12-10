@@ -63,7 +63,11 @@
 				"--env",
 				"OFFICEASSISTANT_RELEASE_FOLLOW_UP=high",
 				"--env",
-				"OFFICEASSISTANT_REVIEW_FIX_LINES=10"
+				"OFFICEASSISTANT_REVIEW_FIX_LINES=10",
+				"--env",
+				"OFFICEASSISTANT_AWS_SIGNIN=http://signin.aws.test:8080",
+				"--env",
+				"OFFICEASSISTANT_AWS_EMULATOR_PORT=9397"
 			],
 			"ready": "http://localhost:17878/api/status",
 			"timeoutSeconds": 120

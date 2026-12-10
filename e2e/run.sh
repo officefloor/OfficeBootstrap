@@ -33,6 +33,8 @@
 # The test uses its own network, containers, folders and ports, so it does not
 # touch a running OfficeAssistant. Sites on the internet are stood in for by
 # e2e/build/site, served on the test's network as bloom.test and reviews.test.
+# AWS's sign in is stood in for by e2e/build/aws, as signin.aws.test, and AWS
+# by AWS Emulator in OfficeAssistant's container.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -50,6 +52,7 @@ fi
 
 REGISTRY="officeassistant-registry"
 SITE="officeassistant-site-e2e"
+AWS="officeassistant-aws-e2e"
 LOCAL=false
 if [[ "$ASSISTANT_IMAGE" == *:local ]]; then
 	LOCAL=true
@@ -83,7 +86,7 @@ cleanup() {
 		echo "===== Mock AI log =====" >&2
 		docker logs --tail 80 officeassistant-ai-e2e 2>&1 || true
 	fi
-	docker rm --force officeassistant-e2e officeassistant-ai-e2e "$SITE" > /dev/null 2>&1 || true
+	docker rm --force officeassistant-e2e officeassistant-ai-e2e "$SITE" "$AWS" > /dev/null 2>&1 || true
 	docker network disconnect officeassistant-e2e "$REGISTRY" > /dev/null 2>&1 || true
 	docker network rm officeassistant-e2e > /dev/null 2>&1 || true
 	rm -rf "$SETTINGS"
@@ -116,7 +119,7 @@ elif ! docker image inspect "$MOCK_IMAGE" > /dev/null 2>&1; then
 fi
 
 # Only this test's containers and network
-docker rm --force officeassistant-e2e officeassistant-ai-e2e "$SITE" > /dev/null 2>&1 || true
+docker rm --force officeassistant-e2e officeassistant-ai-e2e "$SITE" "$AWS" > /dev/null 2>&1 || true
 docker network rm officeassistant-e2e > /dev/null 2>&1 || true
 
 # The configuration with this test's folders and images
@@ -197,6 +200,15 @@ docker run --detach --name "$SITE" --network officeassistant-e2e \
 	--volume "$PWD/e2e/build/site:/site:ro" --entrypoint node \
 	"$ASSISTANT_IMAGE" /site/server.cjs > /dev/null
 
+# AWS's sign in, stood in for on the test's network, as there is no AWS
+# account. AWS Emulator, inside OfficeAssistant's container, stands in for AWS
+# itself, as the configuration tells OfficeAssistant. The test says when the
+# person signs in, on its published port.
+docker run --detach --name "$AWS" --network officeassistant-e2e \
+	--network-alias signin.aws.test --publish 127.0.0.1:17880:8080 \
+	--volume "$PWD/e2e/build/aws:/aws:ro" --entrypoint node \
+	"$ASSISTANT_IMAGE" /aws/server.cjs > /dev/null
+
 # Wait for both to answer
 for _ in $(seq 1 60); do
 	if curl --fail --silent http://127.0.0.1:17878/api/status > /dev/null \
@@ -217,6 +229,7 @@ curl --fail --silent http://127.0.0.1:14502/health > /dev/null
 	pnpm exec playwright install chromium
 	OFFICEASSISTANT_URL=http://127.0.0.1:17878 \
 	OFFICEAI_MOCK_CONTROL_URL=http://127.0.0.1:14502 \
+	OFFICEASSISTANT_AWS_CONTROL_URL=http://127.0.0.1:17880 \
 	OFFICEASSISTANT_DEV="$DEV_FOLDER" \
 		pnpm exec playwright test --project=build "$@"
 )
