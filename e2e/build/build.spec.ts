@@ -345,8 +345,13 @@ async function releaseEnded(request: APIRequestContext) {
 	return releaseState(request);
 }
 
-/** The stand in for AWS's sign in: whether the person signed in, and how often its page was opened. */
-async function awsSignIn(request: APIRequestContext): Promise<{ signedIn: boolean; opened: number; sessions: number }> {
+/**
+ * The stand in for AWS's sign in: whether the person signed in, how often its
+ * page was opened, the account plan, and how often it was asked.
+ */
+async function awsSignIn(request: APIRequestContext): Promise<{
+	signedIn: boolean; opened: number; sessions: number; accountPlan: string; planAsked: number;
+}> {
 	return (await request.get(`${AWS_CONTROL}/control`)).json();
 }
 
@@ -945,10 +950,38 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	await expect.poll(async () => (await awsSignIn(request)).opened, { timeout: 60_000 }).toBe(1);
 	await expect(page.locator('.ai-answer', { hasText: 'I attacked your application.' })).toHaveCount(1);
 
-	// The person signs in, in the AWS window, and going live carries on by itself
+	// The person signs in, in the AWS window. The account is still on AWS's
+	// Free account plan, so going live stops before anything is deployed.
 	await request.post(`${AWS_CONTROL}/control/sign-in`);
+	await expect.poll(async () => (await releaseState(request)).outcome, { timeout: 120_000, intervals: [1_000] })
+		.toBe('paused');
+	expect(await releaseState(request)).toMatchObject({ stage: 'going_live', status: 'free_account_plan', attempt: 1 });
+	await expect(page.getByText("Your release is paused, with everything done so far kept. Your AWS account is on AWS's Free plan, "
+		+ 'so your application can not go live yet. In AWS, open Billing and Cost Management, then press Upgrade plan '
+		+ 'to move to the Paid plan. Upgrading costs nothing by itself, and any credits you have are kept. '
+		+ "Your application still uses CloudFront's free price plan. Once upgraded, press Continue release."))
+		.toBeVisible({ timeout: 30_000 });
+	const continueRelease = page.getByRole('button', { name: "Continue release, once I've upgraded" });
+	await expect(continueRelease).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Release', exact: true })).toHaveCount(0);
+	expect(await awsSignIn(request)).toMatchObject({ accountPlan: 'FREE', planAsked: 1 });
+
+	// Never asked again by itself, only when the person says it is upgraded
+	await page.waitForTimeout(5_000);
+	expect((await awsSignIn(request)).planAsked, 'No polling').toBe(1);
+
+	// Continued before upgrading, so told again
+	await continueRelease.click();
+	await expect.poll(async () => (await awsSignIn(request)).planAsked, { timeout: 60_000 }).toBe(2);
+	await expect.poll(async () => (await releaseState(request)).outcome, { timeout: 60_000 }).toBe('paused');
+	expect(await releaseState(request)).toMatchObject({ stage: 'going_live', status: 'free_account_plan' });
+	await expect(continueRelease).toBeVisible();
+
+	// Upgraded in AWS, so going live carries on
+	await request.post(`${AWS_CONTROL}/control/upgrade`);
+	await continueRelease.click();
 	expect(await nextRunEnded(request, reviewedRun)).toMatchObject({ outcome: 'live', stage: 'ready' });
-	expect(await awsSignIn(request)).toMatchObject({ opened: 1, sessions: 1 });
+	expect(await awsSignIn(request)).toMatchObject({ opened: 1, sessions: 1, accountPlan: 'PAID', planAsked: 3 });
 	await expect(page.getByRole('button', { name: 'Open the AWS window again' })).toHaveCount(0);
 	await expect(page.locator('.ai-answer').last()).toHaveText(LIVE, { timeout: 30_000 });
 	const live = (await (await request.get(`${ASSISTANT}/api/release/live`)).json()) as { address: string; administratorNeeded: boolean };
@@ -1228,8 +1261,12 @@ test('releases a change only once its release passes, going back otherwise', asy
 	const signIns = await awsSignIn(request);
 	await page.getByRole('button', { name: 'Looks good, release' }).click();
 	expect(await nextRunEnded(request, reviewedRun)).toMatchObject({ outcome: 'live', stage: 'ready' });
-	// Still signed in to AWS, so it went live with nothing asked
-	expect(await awsSignIn(request)).toEqual(signIns);
+	// Still signed in to AWS, and live before, so it went live with nothing
+	// asked, the account not checked again. The session may have been
+	// refreshed by itself, which asks nothing of the person.
+	const { sessions: _before, ...asked } = signIns;
+	const { sessions: _after, ...askedNow } = await awsSignIn(request);
+	expect(askedNow).toEqual(asked);
 	await expect(page.locator('.ai-answer').last()).toHaveText(LIVE, { timeout: 30_000 });
 	await expect(page.locator('.first-administrator')).toHaveCount(0);
 	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })

@@ -6,12 +6,17 @@
 // The AWS window OfficeAssistant opens loads its sign in page, which waits for
 // the test to say the person signed in, then goes back to OfficeAssistant with
 // a code, as AWS's does. OfficeAssistant then exchanges the code for a session.
-// The session's keys are never used, as AWS Emulator stands in for AWS.
+// The session's keys are used only to ask the account plan, here, as AWS
+// Emulator stands in for AWS otherwise. OfficeAssistant is told of it in
+// OFFICEASSISTANT_AWS_ACCOUNT. The account starts on AWS's Free account plan,
+// so going live stops until the test says the person upgraded it.
 //
 // The test controls it on its published port:
 //   POST /control/sign-in  the person signs in, so the waiting page goes back
 //   POST /control/reset    the next sign in waits again
-//   GET  /control          how often it was opened, and sessions given
+//   POST /control/upgrade  the person upgrades the account to the Paid plan
+//   GET  /control          how often it was opened, sessions given, the
+//                          account plan, and how often it was asked
 //
 // Usage: node server.cjs
 const http = require('node:http');
@@ -20,7 +25,7 @@ const PORT = 8080;
 const CODE = 'stand-in-code';
 const PRINCIPAL = 'arn:aws:iam::000000000000:user/person';
 
-const state = { signedIn: false, opened: 0, sessions: 0 };
+const state = { signedIn: false, opened: 0, sessions: 0, accountPlan: 'FREE', planAsked: 0 };
 
 function send(response, status, type, content) {
 	response.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store' });
@@ -92,6 +97,18 @@ http
 				refreshToken: `refresh-${state.sessions}`,
 				idToken: identity
 			});
+		} else if (request.method === 'POST' && request.headers['x-amz-target'] === 'AWSFreeTierService.GetAccountPlanState') {
+			// The account plan, as AWS's Free Tier API answers
+			await body(request);
+			state.planAsked++;
+			json(response, 200, { accountId: '000000000000', accountPlanType: state.accountPlan, accountPlanStatus: 'ACTIVE' });
+		} else if (request.method === 'POST' && url.pathname === '/v1/ListSubscriptions') {
+			// No CloudFront plans yet, so room for a Free plan
+			await body(request);
+			json(response, 200, { subscriptionSummaries: [] });
+		} else if (request.method === 'POST' && url.pathname === '/control/upgrade') {
+			state.accountPlan = 'PAID';
+			json(response, 200, state);
 		} else if (request.method === 'POST' && url.pathname === '/v1/revoke') {
 			send(response, 200, 'application/json', '{}');
 		} else if (request.method === 'POST' && url.pathname === '/control/sign-in') {

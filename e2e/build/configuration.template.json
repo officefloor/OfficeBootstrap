@@ -67,6 +67,8 @@
 				"--env",
 				"OFFICEASSISTANT_AWS_SIGNIN=http://signin.aws.test:8080",
 				"--env",
+				"OFFICEASSISTANT_AWS_ACCOUNT=http://signin.aws.test:8080",
+				"--env",
 				"OFFICEASSISTANT_AWS_EMULATOR_PORT=9397"
 			],
 			"ready": "http://localhost:17878/api/status",
