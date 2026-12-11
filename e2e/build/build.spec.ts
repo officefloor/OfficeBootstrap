@@ -946,18 +946,19 @@ test('works through the questions, builds an application, fixes its mistake, rel
 		+ 'A window has opened for you to sign in to AWS, or to create an account. '
 		+ 'Going live carries on by itself once you are signed in.')).toBeVisible({ timeout: 30_000 });
 	await expect(page.getByRole('progressbar', { name: 'Waiting for you to sign in to AWS' })).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Open the AWS window again' })).toBeVisible();
+	await expect(page.getByRole('button', { name: "Open AWS's sign in again" })).toBeVisible();
 	await expect.poll(async () => (await awsSignIn(request)).opened, { timeout: 60_000 }).toBe(1);
 	await expect(page.locator('.ai-answer', { hasText: 'I attacked your application.' })).toHaveCount(1);
 
-	// The person signs in, in the AWS window. The account is still on AWS's
+	// The person signs in, in the web window. The account is still on AWS's
 	// Free account plan, so going live stops before anything is deployed.
 	await request.post(`${AWS_CONTROL}/control/sign-in`);
 	await expect.poll(async () => (await releaseState(request)).outcome, { timeout: 120_000, intervals: [1_000] })
 		.toBe('paused');
 	expect(await releaseState(request)).toMatchObject({ stage: 'going_live', status: 'free_account_plan', attempt: 1 });
 	await expect(page.getByText("Your release is paused, with everything done so far kept. Your AWS account is on AWS's Free plan, "
-		+ 'so your application can not go live yet. In AWS, open Billing and Cost Management, then press Upgrade plan '
+		+ "so your application can not go live yet. In the AWS window that has opened, sign in with your account's root user, "
+		+ 'the email address you made it with, then in Billing and Cost Management press Upgrade plan '
 		+ 'to move to the Paid plan. Upgrading costs nothing by itself, and any credits you have are kept. '
 		+ "Your application still uses CloudFront's free price plan. Once upgraded, press Continue release."))
 		.toBeVisible({ timeout: 30_000 });
@@ -977,22 +978,16 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	expect(await releaseState(request)).toMatchObject({ stage: 'going_live', status: 'free_account_plan' });
 	await expect(continueRelease).toBeVisible();
 
-	// Upgraded in AWS, so going live carries on, until the release pipeline,
-	// not yet in the account, is approved by the person, with what it costs
+	// Upgraded in AWS, so going live carries on, setting up the release pipeline,
+	// not yet in the account, with nothing asked
 	await request.post(`${AWS_CONTROL}/control/upgrade`);
 	await continueRelease.click();
-	await expect.poll(async () => (await releaseState(request)).status, { timeout: 60_000 }).toBe('approve_pipeline');
-	expect(await releaseState(request)).toMatchObject({ stage: 'going_live', outcome: 'paused' });
-	await expect(page.getByText(/Before your application goes live, a release pipeline is set up in your AWS account\..*one or two US cents/))
-		.toBeVisible({ timeout: 30_000 });
-	await page.getByRole('button', { name: 'Approve and go live' }).click();
 
 	// Set up, then its code is kept in AWS, which puts it live, in the stand in
 	// for CodePipeline, deploying with the release pipeline's build image
 	expect(await nextRunEnded(request, reviewedRun)).toMatchObject({ outcome: 'live', stage: 'ready' });
-	// Asked once more as approving carries on, as going live starts with the account
-	expect(await awsSignIn(request)).toMatchObject({ opened: 1, sessions: 1, accountPlan: 'PAID', planAsked: 4 });
-	await expect(page.getByRole('button', { name: 'Open the AWS window again' })).toHaveCount(0);
+	expect(await awsSignIn(request)).toMatchObject({ opened: 1, sessions: 1, accountPlan: 'PAID', planAsked: 3 });
+	await expect(page.getByRole('button', { name: "Open AWS's sign in again" })).toHaveCount(0);
 	await expect(page.locator('.ai-answer').last()).toHaveText(LIVE, { timeout: 30_000 });
 	const live = (await (await request.get(`${ASSISTANT}/api/release/live`)).json()) as { address: string; administratorNeeded: boolean };
 	expect(live, 'Sign in was added, with no administrator yet').toEqual({ address: null, administratorNeeded: true });
@@ -1542,14 +1537,25 @@ const WEB_RULES = [
 		]
 	},
 	{
-		// Types the user name, but the password is the person's to type
+		// Goes to the sign in, but only looks, so the person signs in
 		name: 'account',
 		match: 'sign in to our shop',
-		reply: 'Your password is yours to type. Please sign in in the web window, then press Done.',
+		reply: 'Signing in is yours to do. Please press Browse the web, sign in, then press Done.',
 		mcp: [
 			web('browser_navigate', { url: SITE_ACCOUNT }),
-			web('browser_type', { element: 'User name', target: 'role=textbox[name="User name"]', text: SITE_USER }),
-			web('browser_type', { element: 'Password', target: 'role=textbox[name="Password"]', text: 'guessed' })
+			web('browser_press_key', { key: 'Enter' }),
+			web('browser_click', { element: 'Sign in', target: 'role=button[name="Sign in"]' })
+		]
+	},
+	{
+		// The person has the window, so it is only seen
+		name: 'see',
+		match: 'what do you see',
+		reply: 'I see your shop\'s sign in.',
+		mcp: [
+			web('browser_snapshot'),
+			web('browser_take_screenshot'),
+			web('browser_click', { element: 'Read our reviews', target: 'role=link[name="Home"]' })
 		]
 	},
 	{
@@ -1585,7 +1591,7 @@ function webPages(): { url: string; title: string }[] {
  */
 function signInToSite(): { username: string; password: string; signedIn: boolean } {
 	execFileSync('docker', ['cp', join(here, 'web-signin.cjs'), `${CONTAINER}:/tmp/web-signin.cjs`]);
-	return JSON.parse(inContainer('node', '/tmp/web-signin.cjs', SITE_ACCOUNT, SITE_PASSWORD));
+	return JSON.parse(inContainer('node', '/tmp/web-signin.cjs', SITE_ACCOUNT, SITE_USER, SITE_PASSWORD));
 }
 
 /** What each of the last turn's calls of a rule answered: its status when it gives one, and whether it is an error. */
@@ -1604,7 +1610,7 @@ async function opened(page: Page) {
 	await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeEnabled();
 }
 
-test('reads the person\'s site in the web window, saves its logo, and leaves typing the password to the person', async ({ page, request }) => {
+test('reads the person\'s site in the web window, saves its logo, and leaves signing in to the person', async ({ page, request }) => {
 	// OfficeAssistant starts again part way
 	test.setTimeout(600_000);
 	await control(request, '/rules', { rules: [...WEB_RULES, ...RULES] });
@@ -1635,25 +1641,37 @@ test('reads the person\'s site in the web window, saves its logo, and leaves typ
 		]);
 	}
 
-	// The AI types the user name, is refused the password, so asks the person,
-	// who signs in and presses Done, so the AI carries on
+	// The AI goes to the sign in, but only looks, never typing nor pressing a
+	// button, as it is not offered typing, so asks the person
 	await send(page, 'Please sign in to our shop\'s account');
-	await answered(page, request, 'Your password is yours to type. Please sign in in the web window, then press Done.');
+	await answered(page, request, 'Signing in is yours to do. Please press Browse the web, sign in, then press Done.');
 	expect(await calls(request, 'account')).toEqual([
 		['web.browser_navigate', null, false],
-		['web.browser_type', null, false],
-		['web.browser_type', 'take_over', true]
+		['web.browser_press_key', 'only_looking', true],
+		['web.browser_click', 'only_looking', true]
 	]);
-	await expect(page.getByText(/^OfficeAssistant needs you to do a part in the web window/)).toBeVisible({ timeout: 10_000 });
+	expect(await (await request.get(`${ASSISTANT}/api/web`)).json()).toEqual({ open: true, takeOver: false });
+
+	// The person presses Browse the web, so has the window, and the AI only sees it
+	await page.getByRole('button', { name: 'Browse the web' }).click();
+	await expect(page.getByText(/^The web window is yours/)).toBeVisible({ timeout: 10_000 });
 	expect(await (await request.get(`${ASSISTANT}/api/web`)).json()).toEqual({ open: true, takeOver: true });
-	// The password box is left empty for the person
-	expect(signInToSite()).toEqual({ username: SITE_USER, password: '', signedIn: true });
+	await send(page, 'What do you see?');
+	await answered(page, request, 'I see your shop\'s sign in.');
+	expect(await calls(request, 'see')).toEqual([
+		['web.browser_snapshot', null, false],
+		['web.browser_take_screenshot', null, false],
+		['web.browser_click', 'take_over', true]
+	]);
+
+	// The person signs in, the boxes left empty for them, and presses Done, so the AI carries on
+	expect(signInToSite()).toEqual({ username: '', password: '', signedIn: true });
 	await page.getByRole('button', { name: 'Done', exact: true }).click();
 	await expect(page.locator('.person-said').last()).toHaveText(WEB_DONE);
 	await expect(page.locator('.ai-answer').last()).toHaveText('Thank you. You are signed in, so I can carry on.', { timeout: 60_000 });
 	await noMockFailures(request);
 	expect(await calls(request, 'carry on')).toEqual([['web.browser_wait_for', null, false], ['web.browser_snapshot', null, false]]);
-	await expect(page.getByText(/^OfficeAssistant needs you to do a part in the web window/)).toBeHidden();
+	await expect(page.getByText(/^The web window is yours/)).toBeHidden();
 	expect(await (await request.get(`${ASSISTANT}/api/web`)).json()).toEqual({ open: true, takeOver: false });
 
 	// Still signed in once OfficeAssistant starts again, as the person signs in once
