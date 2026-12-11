@@ -191,7 +191,14 @@ jobs:
       # OfficeCloud's Vite plugin. None is published until step 13 of
       # OfficeAssistant's lifecycle, so each is built from its repository, into
       # a Maven repository run.sh gives OfficeAssistant, and the plugin into
-      # the local registry, as OfficeAssistant's own image build does.
+      # the local registry, as OfficeAssistant's own image build does. OfficeCloud
+      # is made on OfficeFloor's next version, not yet released, so it is first.
+      - name: Check out OfficeFloor
+        uses: actions/checkout@v7
+        with:
+          repository: officefloor/OfficeFloor
+          path: .deps/OfficeFloor
+
       - name: Check out OfficeCloud
         uses: actions/checkout@v7
         with:
@@ -213,6 +220,7 @@ jobs:
       - name: Build what is not yet published
         run: |
           REPOSITORY=${{ runner.temp }}/unpublished-m2
+          mvn -B -ntp -f .deps/OfficeFloor/bom/pom.xml install -DskipTests -Dmaven.repo.local=$REPOSITORY
           mvn -B -ntp -f .deps/OfficeCloud/bom/pom.xml install -DskipTests -Dmaven.repo.local=$REPOSITORY
           mvn -B -ntp -f .deps/OfficeBuild/bom/pom.xml install -DskipTests -Dmaven.repo.local=$REPOSITORY
           mvn -B -ntp -f .deps/OfficeTemplate/release/pom.xml install -Dmaven.repo.local=$REPOSITORY

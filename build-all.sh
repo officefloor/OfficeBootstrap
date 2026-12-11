@@ -30,6 +30,7 @@ ROOT="$(dirname "$PWD")"
 
 # The parts, in the order each depends on the ones before it
 PARTS=(
+	OfficeFloor
 	OfficeCloud
 	OfficeTemplate
 	OfficeBuild
