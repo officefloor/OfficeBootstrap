@@ -228,6 +228,12 @@ jobs:
       - name: Start the local registry, with the Vite plugin
         run: .deps/OfficeCloud/frontend/vite-plugin/install-local.sh --skip-tests
 
+      # The release pipeline's build image, which the stand in for CodePipeline deploys with
+      - name: Build the release pipeline's build image
+        env:
+          OFFICEBUILD_M2: ${{ runner.temp }}/unpublished-m2
+        run: .deps/OfficeBuild/build-image/build.sh
+
       - name: Run end to end
         env:
           OFFICEBOOTSTRAP: ${{ github.workspace }}/target/officebootstrap

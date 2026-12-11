@@ -34,7 +34,10 @@
 # touch a running OfficeAssistant. Sites on the internet are stood in for by
 # e2e/build/site, served on the test's network as bloom.test and reviews.test.
 # AWS's sign in is stood in for by e2e/build/aws, as signin.aws.test, and AWS
-# by AWS Emulator in OfficeAssistant's container.
+# by AWS Emulator in OfficeAssistant's container. AWS Emulator can not run the
+# release pipeline, so CodePipeline is stood in for by e2e/build/pipeline, run
+# in the release pipeline's build image, public.ecr.aws/officefloor/officebuild,
+# which OfficeBuild's build-local.sh builds. Set OFFICEBUILD_IMAGE for another.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -43,6 +46,7 @@ ASSISTANT_IMAGE="${OFFICEASSISTANT_IMAGE:-ghcr.io/officefloor/officeassistant:lo
 MOCK_IMAGE="${OFFICEAI_MOCK_IMAGE:-ghcr.io/officefloor/officeai-mock:local}"
 ASSISTANT_REPO="${OFFICEASSISTANT_REPO:-$HOME/OfficeAssistant}"
 MOCK_REPO="${OFFICEAI_MOCK_REPO:-$HOME/OfficeAI_Mock}"
+BUILD_IMAGE="${OFFICEBUILD_IMAGE:-public.ecr.aws/officefloor/officebuild:1.0.0-SNAPSHOT}"
 OFFICEBOOTSTRAP="${OFFICEBOOTSTRAP:-./target/officebootstrap}"
 
 if [[ ! -x "$OFFICEBOOTSTRAP" ]]; then
@@ -53,6 +57,7 @@ fi
 REGISTRY="officeassistant-registry"
 SITE="officeassistant-site-e2e"
 AWS="officeassistant-aws-e2e"
+PIPELINE="officeassistant-pipeline-e2e"
 LOCAL=false
 if [[ "$ASSISTANT_IMAGE" == *:local ]]; then
 	LOCAL=true
@@ -71,9 +76,11 @@ DEV_FOLDER="$TMP/dev"
 CONFIG="$TMP/configuration.json"
 SETTINGS="$HOME/.officeassistant"
 BACKUP="$TMP/officeassistant-settings"
-mkdir -p "$USER_FOLDER" "$DEV_FOLDER"
+# AWS Emulator's folder is made here, so the stand in for CodePipeline can be
+# given it before the emulator starts in OfficeAssistant's container
+mkdir -p "$USER_FOLDER/.aws/emulator" "$DEV_FOLDER"
 # The containers run as their own user, which is not the user running this script
-chmod 0777 "$USER_FOLDER" "$DEV_FOLDER"
+chmod 0777 "$USER_FOLDER" "$USER_FOLDER/.aws" "$USER_FOLDER/.aws/emulator" "$DEV_FOLDER"
 if [[ -d "$SETTINGS" ]]; then
 	cp -a "$SETTINGS" "$BACKUP"
 fi
@@ -85,8 +92,10 @@ cleanup() {
 		docker logs --tail 80 officeassistant-e2e 2>&1 || true
 		echo "===== Mock AI log =====" >&2
 		docker logs --tail 80 officeassistant-ai-e2e 2>&1 || true
+		echo "===== CodePipeline stand in log =====" >&2
+		docker logs --tail 80 "$PIPELINE" 2>&1 || true
 	fi
-	docker rm --force officeassistant-e2e officeassistant-ai-e2e "$SITE" "$AWS" > /dev/null 2>&1 || true
+	docker rm --force "$PIPELINE" officeassistant-e2e officeassistant-ai-e2e "$SITE" "$AWS" > /dev/null 2>&1 || true
 	docker network disconnect officeassistant-e2e "$REGISTRY" > /dev/null 2>&1 || true
 	docker network rm officeassistant-e2e > /dev/null 2>&1 || true
 	rm -rf "$SETTINGS"
@@ -118,8 +127,13 @@ elif ! docker image inspect "$MOCK_IMAGE" > /dev/null 2>&1; then
 	docker pull "$MOCK_IMAGE"
 fi
 
+if ! docker image inspect "$BUILD_IMAGE" > /dev/null 2>&1; then
+	echo "No release pipeline build image $BUILD_IMAGE. Build it with ~/OfficeBuild/build-image/build.sh" >&2
+	exit 1
+fi
+
 # Only this test's containers and network
-docker rm --force officeassistant-e2e officeassistant-ai-e2e "$SITE" "$AWS" > /dev/null 2>&1 || true
+docker rm --force "$PIPELINE" officeassistant-e2e officeassistant-ai-e2e "$SITE" "$AWS" > /dev/null 2>&1 || true
 docker network rm officeassistant-e2e > /dev/null 2>&1 || true
 
 # The configuration with this test's folders and images
@@ -208,6 +222,21 @@ docker run --detach --name "$AWS" --network officeassistant-e2e \
 	--network-alias signin.aws.test --publish 127.0.0.1:17880:8080 \
 	--volume "$PWD/e2e/build/aws:/aws:ro" --entrypoint node \
 	"$ASSISTANT_IMAGE" /aws/server.cjs > /dev/null
+
+# CodePipeline, stood in for in the build image, sharing the network of
+# OfficeAssistant's container, so it reaches AWS Emulator there, and
+# OfficeAssistant reaches it, both on 127.0.0.1. It is given only AWS
+# Emulator's folder, read only, for its keys and certificate.
+REGISTRY_ENV=()
+if [[ "$USE_REGISTRY" == true ]]; then
+	REGISTRY_ENV=(--env "pnpm_config_registry=http://$REGISTRY:4873/" \
+		--env 'pnpm_config_minimum_release_age_exclude=["@officefloor/*"]')
+fi
+docker run --detach --name "$PIPELINE" --network container:officeassistant-e2e \
+	--volume "$PWD/e2e/build/pipeline:/pipeline:ro" \
+	--volume "$USER_FOLDER/.aws/emulator:/root/.aws/emulator:ro" \
+	"${REGISTRY_ENV[@]}" --env EMULATOR_PORT=9397 --entrypoint node \
+	"$BUILD_IMAGE" /pipeline/server.cjs > /dev/null
 
 # Wait for both to answer
 for _ in $(seq 1 60); do

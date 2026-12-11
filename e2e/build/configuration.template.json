@@ -69,7 +69,9 @@
 				"--env",
 				"OFFICEASSISTANT_AWS_ACCOUNT=http://signin.aws.test:8080",
 				"--env",
-				"OFFICEASSISTANT_AWS_EMULATOR_PORT=9397"
+				"OFFICEASSISTANT_AWS_EMULATOR_PORT=9397",
+				"--env",
+				"OFFICEASSISTANT_PIPELINE_ENDPOINT=http://127.0.0.1:17881"
 			],
 			"ready": "http://localhost:17878/api/status",
 			"timeoutSeconds": 120

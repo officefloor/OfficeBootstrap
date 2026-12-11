@@ -977,11 +977,21 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	expect(await releaseState(request)).toMatchObject({ stage: 'going_live', status: 'free_account_plan' });
 	await expect(continueRelease).toBeVisible();
 
-	// Upgraded in AWS, so going live carries on
+	// Upgraded in AWS, so going live carries on, until the release pipeline,
+	// not yet in the account, is approved by the person, with what it costs
 	await request.post(`${AWS_CONTROL}/control/upgrade`);
 	await continueRelease.click();
+	await expect.poll(async () => (await releaseState(request)).status, { timeout: 60_000 }).toBe('approve_pipeline');
+	expect(await releaseState(request)).toMatchObject({ stage: 'going_live', outcome: 'paused' });
+	await expect(page.getByText(/Before your application goes live, a release pipeline is set up in your AWS account\..*one or two US cents/))
+		.toBeVisible({ timeout: 30_000 });
+	await page.getByRole('button', { name: 'Approve and go live' }).click();
+
+	// Set up, then its code is kept in AWS, which puts it live, in the stand in
+	// for CodePipeline, deploying with the release pipeline's build image
 	expect(await nextRunEnded(request, reviewedRun)).toMatchObject({ outcome: 'live', stage: 'ready' });
-	expect(await awsSignIn(request)).toMatchObject({ opened: 1, sessions: 1, accountPlan: 'PAID', planAsked: 3 });
+	// Asked once more as approving carries on, as going live starts with the account
+	expect(await awsSignIn(request)).toMatchObject({ opened: 1, sessions: 1, accountPlan: 'PAID', planAsked: 4 });
 	await expect(page.getByRole('button', { name: 'Open the AWS window again' })).toHaveCount(0);
 	await expect(page.locator('.ai-answer').last()).toHaveText(LIVE, { timeout: 30_000 });
 	const live = (await (await request.get(`${ASSISTANT}/api/release/live`)).json()) as { address: string; administratorNeeded: boolean };
