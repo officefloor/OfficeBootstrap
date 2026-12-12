@@ -111,7 +111,43 @@ const SIGN_IN_IN_THE_WINDOW = [
 /** The first question, which the AI asks as OfficeAssistant opens the conversation. */
 const FIRST_QUESTION = 'What does your business do?';
 
+/** The AI guiding the person at the Free plan's pause, by itself. */
+const GUIDE = 'Your AWS account needs moving to the Paid plan. Sign in to the AWS window with the email address you made it with.';
+
+/** The AI's advice, when the person asks where to upgrade. */
+const ADVICE = 'Press Upgrade plan, at the top of Billing and Cost Management.';
+
+/** The AI's look into a failed deploy, finding something in AWS for the person to change. */
+const LOOKED_INTO = 'Your account stopped the deploy. In the web window, allow it, then press Try again.';
+
 const RULES = [
+	{
+		// Going live paused for the Free plan, so the AI guides the person by itself
+		name: 'guide',
+		match: "on AWS's Free plan, so the application can not go live yet",
+		reply: GUIDE
+	},
+	{
+		// The person asks with Get Advice, in the same conversation
+		name: 'advice',
+		match: 'They ask:\nWhere is the upgrade button?',
+		reply: ADVICE
+	},
+	{
+		// A deploy failed, so the AI looks into it, and finds it is in AWS
+		name: 'look into',
+		match: "The release pipeline's run in the person's AWS account failed",
+		reply: LOOKED_INTO,
+		writeFiles: [{ path: '.release/going-live.json', content: JSON.stringify({ reason: 'in_aws' }) }]
+	},
+	{
+		// A push failed, such as AWS Emulator refusing the first push just after
+		// the release pipeline was made, so tried again
+		name: 'push looked into',
+		match: 'Keeping the code in the person\'s AWS account, in CodeCommit, failed',
+		reply: 'That looks like a hiccup, so trying again.',
+		writeFiles: [{ path: '.release/going-live.json', content: JSON.stringify({ reason: 'hiccup' }) }]
+	},
 	{
 		// OfficeAssistant opens the conversation while the questions are worked through
 		name: 'opening',
@@ -964,6 +1000,15 @@ test('works through the questions, builds an application, fixes its mistake, rel
 		.toBeVisible({ timeout: 30_000 });
 	const continueRelease = page.getByRole('button', { name: "Continue release, once I've upgraded" });
 	await expect(continueRelease).toBeVisible();
+
+	// The AI guided the person by itself, and they ask it more with Get Advice
+	await expect(page.locator('.ai-answer', { hasText: GUIDE })).toHaveCount(1, { timeout: 60_000 });
+	await page.getByRole('textbox', { name: 'Your prompt' }).fill('Where is the upgrade button?');
+	await page.getByRole('button', { name: 'Get Advice' }).click();
+	await expect(page.locator('.person-said').last()).toHaveText('Where is the upgrade button?');
+	await expect(page.locator('.ai-answer').last()).toHaveText(ADVICE, { timeout: 60_000 });
+	await noMockFailures(request);
+	expect(await releaseState(request), 'Advice changes nothing').toMatchObject({ outcome: 'paused', status: 'free_account_plan' });
 	await expect(page.getByRole('button', { name: 'Release', exact: true })).toHaveCount(0);
 	expect(await awsSignIn(request)).toMatchObject({ accountPlan: 'FREE', planAsked: 1 });
 
@@ -977,6 +1022,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	await expect.poll(async () => (await releaseState(request)).outcome, { timeout: 60_000 }).toBe('paused');
 	expect(await releaseState(request)).toMatchObject({ stage: 'going_live', status: 'free_account_plan' });
 	await expect(continueRelease).toBeVisible();
+	await expect(page.locator('.ai-answer', { hasText: GUIDE }), 'Guided again').toHaveCount(2, { timeout: 60_000 });
 
 	// Upgraded in AWS, so going live carries on, setting up the release pipeline,
 	// not yet in the account, with nothing asked
@@ -1060,7 +1106,8 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	await answered(page, request, 'Which days should the opening hours show?');
 	// Shown once, though carried into the new conversation
 	await expect(page.locator('.person-said', { hasText: 'Please show our opening hours' })).toHaveCount(1);
-	await expect(page.locator('.ai-answer')).toHaveCount(18);
+	// With the AI's guiding twice, and its advice, while going live
+	await expect(page.locator('.ai-answer')).toHaveCount(21);
 
 	// Tried again, as released, so what the person does before the next
 	// change's first prompt belongs to the released change's last prompt
@@ -1264,8 +1311,22 @@ test('releases a change only once its release passes, going back otherwise', asy
 	await expect(page.locator('.review-figures')).toHaveText(/^No test was needed, as only how it looks changed\./);
 	const reviewedRun = (await releaseState(request)).run;
 	const signIns = await awsSignIn(request);
+
+	// Its first deploy fails in AWS, so the AI looks into it, finds something in
+	// the account to change, and going live pauses for the person
+	inContainer('curl', '--silent', '--fail', '--request', 'POST', 'http://127.0.0.1:17881/control/fail-next');
 	await page.getByRole('button', { name: 'Looks good, release' }).click();
-	expect(await nextRunEnded(request, reviewedRun)).toMatchObject({ outcome: 'live', stage: 'ready' });
+	await expect.poll(async () => (await releaseState(request)).status, { timeout: 1_200_000, intervals: [2_000] })
+		.toBe('in_aws');
+	expect(await releaseState(request)).toMatchObject({ stage: 'going_live', outcome: 'paused', attempt: 1 });
+	await expect(page.locator('.ai-answer', { hasText: LOOKED_INTO })).toHaveCount(1, { timeout: 30_000 });
+	await expect(page.getByText(/something in your AWS account needs changing/)).toBeVisible();
+	await noMockFailures(request);
+
+	// Changed in AWS, so tried again, still the first try
+	const pausedRun = (await releaseState(request)).run;
+	await page.getByRole('button', { name: 'Try again', exact: true }).click();
+	expect(await nextRunEnded(request, pausedRun)).toMatchObject({ outcome: 'live', stage: 'ready' });
 	// Still signed in to AWS, and live before, so it went live with nothing
 	// asked, the account not checked again. The session may have been
 	// refreshed by itself, which asks nothing of the person.

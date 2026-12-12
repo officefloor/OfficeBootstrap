@@ -19,6 +19,9 @@
 // the commands are run as written. Check version passes at once, as this is
 // the image of the version.
 //
+// The test asks it, with POST /control/fail-next, to fail the next run's
+// deploy, as a deploy failing in AWS would, so the AI looks into why.
+//
 // Usage: node server.cjs
 const http = require('node:http');
 const https = require('node:https');
@@ -31,6 +34,9 @@ const PORT = 17881;
 const EMULATOR_PORT = Number(process.env.EMULATOR_PORT || '9397');
 const EMULATOR = path.join(process.env.HOME, '.aws', 'emulator', String(EMULATOR_PORT));
 const WORK = '/tmp/pipeline';
+
+/** Runs whose deploy is failed, as the test asked. */
+let failing = 0;
 
 /** The emulator's keys, read when first needed, as it writes them once started. */
 function keys() {
@@ -128,9 +134,9 @@ function pipeline(name, region) {
 /** Where main is in CodeCommit, or null if nothing is kept yet. */
 async function head(state) {
 	if (!state.repository) {
-		const answer = await call('codecommit', 'CodeCommit_20150413.GetRepository', state.region,
-			{ repositoryName: state.name });
-		state.repository = answer.repositoryMetadata.cloneUrlHttp;
+		// Kept, as a pipeline's source must be there, then reached on the emulator, which serves Git itself
+		await call('codecommit', 'CodeCommit_20150413.GetRepository', state.region, { repositoryName: state.name });
+		state.repository = `https://127.0.0.1:${EMULATOR_PORT}/v1/repos/${state.name}`;
 	}
 	fs.mkdirSync(WORK, { recursive: true });
 	const line = git(WORK, state.repository, state.region, 'ls-remote', '--heads', state.repository, 'refs/heads/main');
@@ -183,7 +189,12 @@ async function next(state) {
 		}
 		console.log(`Run ${run.id} deploys ${run.commit} in ${project.environment.image}`);
 		let passed = true;
-		for (const command of commands(project.source.buildspec)) {
+		if (failing > 0) {
+			failing--;
+			console.log(`Run ${run.id} fails its deploy, as the test asked`);
+			passed = false;
+		}
+		for (const command of passed ? commands(project.source.buildspec) : []) {
 			console.log(`Running command ${command}`);
 			if (await shell(command, source, env) !== 0) {
 				passed = false;
@@ -434,6 +445,12 @@ http.createServer((request, response) => {
 	const chunks = [];
 	request.on('data', (chunk) => chunks.push(chunk));
 	request.on('end', async () => {
+		if (request.method === 'POST' && request.url === '/control/fail-next') {
+			failing++;
+			response.writeHead(204);
+			response.end();
+			return;
+		}
 		// CBOR names the call in the path, JSON in X-Amz-Target
 		const isCbor = String(request.headers['smithy-protocol'] || '') === 'rpc-v2-cbor';
 		const target = isCbor ? request.url.split('/').pop()
