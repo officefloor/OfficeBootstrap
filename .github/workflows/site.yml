@@ -1,5 +1,6 @@
-# Publishes site/ to https://bootstrap.officefloor.net, including the configuration
-# the program follows, so what is installed changes without a new release.
+# Publishes site/ to the gh-pages branch, served at https://bootstrap.officefloor.net.
+# It includes the configuration the program follows, so what is installed changes
+# without a new release.
 #
 # Run by hand from the Actions page, on main. Publishing the configuration
 # upgrades every person on their next start, so it is a planned upgrade, monthly
@@ -18,7 +19,7 @@ permissions:
 
 # One publish at a time, never cancelling one under way
 concurrency:
-  group: pages
+  group: gh-pages
   cancel-in-progress: false
 
 jobs:
@@ -61,19 +62,13 @@ jobs:
     needs: check
     runs-on: ubuntu-latest
     permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      contents: write
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/configure-pages@v6
-
-      - uses: actions/upload-pages-artifact@v5
+      # Replaces the gh-pages branch with site/, whose CNAME names bootstrap.officefloor.net
+      - uses: peaceiris/actions-gh-pages@v4
         with:
-          path: site
-
-      - id: deployment
-        uses: actions/deploy-pages@v5
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./site
+          publish_branch: gh-pages

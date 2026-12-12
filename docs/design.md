@@ -352,7 +352,7 @@ The page links to the files above.
 | --- | --- |
 | The AI container entries in the published `containers` | Need the `OfficeAI_` images published. The local configuration already offers Claude and Gemini |
 | Signing the configuration | Before people use it |
-| Publishing `bootstrap.officefloor.net` | Needs its DNS record and GitHub Pages set up |
+| Publishing `bootstrap.officefloor.net` | Published from the `gh-pages` branch by the Site workflow. Needs its DNS record, and GitHub Pages turned on for that branch |
 | Updating itself, and the signed `latest.json` | Nothing to update until a second release |
 | Signing, then the `.app` and `.dmg` for Mac | Needs the certificates registered |
 | Windows and Mac steps in the configuration, proven on real computers | As decided: Linux first |
