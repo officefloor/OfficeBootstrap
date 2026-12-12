@@ -11,8 +11,15 @@
 // OFFICEASSISTANT_AWS_ACCOUNT. The account starts on AWS's Free account plan,
 // so going live stops until the test says the person upgraded it.
 //
+// Its page sets a cookie, as AWS's sign in remembers who signed in, and says
+// whether it was sent back, so the test sees OfficeAssistant forget AWS's sign
+// in after a root sign in.
+//
 // The test controls it on its published port:
-//   POST /control/sign-in  the person signs in, so the waiting page goes back
+//   POST /control/sign-in  the person signs in, so the waiting page goes back.
+//                          With {"as":"root"}, as the account's root user, for
+//                          the next session only, and the page after waits
+//                          again
 //   POST /control/reset    the next sign in waits again
 //   POST /control/upgrade  the person upgrades the account to the Paid plan
 //   GET  /control          how often it was opened, sessions given, the
@@ -24,8 +31,12 @@ const http = require('node:http');
 const PORT = 8080;
 const CODE = 'stand-in-code';
 const PRINCIPAL = 'arn:aws:iam::000000000000:user/person';
+const ROOT = 'arn:aws:iam::000000000000:root';
 
-const state = { signedIn: false, opened: 0, sessions: 0, accountPlan: 'FREE', planAsked: 0 };
+const state = {
+	signedIn: false, opened: 0, sessions: 0, accountPlan: 'FREE', planAsked: 0,
+	asRoot: false, rootSessions: 0, revoked: 0, cookieSent: []
+};
 
 function send(response, status, type, content) {
 	response.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store' });
@@ -79,6 +90,8 @@ http
 		const url = new URL(request.url, `http://${request.headers.host}`);
 		if (request.method === 'GET' && url.pathname === '/v1/authorize') {
 			state.opened++;
+			state.cookieSent.push((request.headers.cookie ?? '').includes('aws-signin=remembered'));
+			response.setHeader('Set-Cookie', 'aws-signin=remembered; Path=/; HttpOnly');
 			send(response, 200, 'text/html; charset=utf-8', signInPage(url.searchParams));
 		} else if (request.method === 'POST' && url.pathname === '/v1/token') {
 			// The code exchanged, as AWS's CreateOAuth2Token answers
@@ -89,7 +102,15 @@ http
 				return;
 			}
 			state.sessions++;
-			const identity = `${base64url({ alg: 'none' })}.${base64url({ sub: PRINCIPAL })}.signature`;
+			let principal = PRINCIPAL;
+			if (tokenInput.grantType === 'authorization_code' && state.asRoot) {
+				// Root for this session only, and the next sign in waits for the person
+				principal = ROOT;
+				state.asRoot = false;
+				state.signedIn = false;
+				state.rootSessions++;
+			}
+			const identity = `${base64url({ alg: 'none' })}.${base64url({ sub: principal })}.signature`;
 			json(response, 200, {
 				accessToken: { accessKeyId: 'ASIA-STAND-IN', secretAccessKey: 'stand-in', sessionToken: 'stand-in' },
 				tokenType: 'aws_sigv4',
@@ -110,8 +131,12 @@ http
 			state.accountPlan = 'PAID';
 			json(response, 200, state);
 		} else if (request.method === 'POST' && url.pathname === '/v1/revoke') {
+			await body(request);
+			state.revoked++;
 			send(response, 200, 'application/json', '{}');
 		} else if (request.method === 'POST' && url.pathname === '/control/sign-in') {
+			const given = JSON.parse((await body(request)) || '{}');
+			state.asRoot = given.as === 'root';
 			state.signedIn = true;
 			json(response, 200, state);
 		} else if (request.method === 'POST' && url.pathname === '/control/reset') {

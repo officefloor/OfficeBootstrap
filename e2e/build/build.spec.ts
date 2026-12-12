@@ -387,9 +387,13 @@ async function releaseEnded(request: APIRequestContext) {
  */
 async function awsSignIn(request: APIRequestContext): Promise<{
 	signedIn: boolean; opened: number; sessions: number; accountPlan: string; planAsked: number;
+	rootSessions: number; revoked: number; cookieSent: boolean[];
 }> {
 	return (await request.get(`${AWS_CONTROL}/control`)).json();
 }
+
+/** The person's administrator of their AWS account, made from a root sign in, typed by the person. */
+const AWS_ADMINISTRATOR = { username: 'shopkeeper', password: 'Keep-the-Account-Safe-1' };
 
 /** The first administrator of the live application, typed by the person, never seen by the AI. */
 const ADMINISTRATOR = { username: 'owner', password: 'look-after-the-shop' };
@@ -986,8 +990,32 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	await expect.poll(async () => (await awsSignIn(request)).opened, { timeout: 60_000 }).toBe(1);
 	await expect(page.locator('.ai-answer', { hasText: 'I attacked your application.' })).toHaveCount(1);
 
-	// The person signs in, in the web window. The account is still on AWS's
-	// Free account plan, so going live stops before anything is deployed.
+	// The person signs in as the account's root user, with which AWS lets no
+	// tool take a role. So the page asks them for their own administrator.
+	await request.post(`${AWS_CONTROL}/control/sign-in`, { data: { as: 'root' } });
+	await expect(page.getByText(/You signed in to account 0000-0000-0000 as its owner\./)).toBeVisible({ timeout: 60_000 });
+	expect(await awsSignIn(request)).toMatchObject({ rootSessions: 1, revoked: 0 });
+	expect(await releaseState(request), 'Waits, as not connected').toMatchObject({ outcome: 'needs_aws', status: 'not_connected' });
+	const administratorForm = page.locator('.connect-aws, .going-live').locator('form.aws-administrator');
+	await administratorForm.getByLabel('User name').fill(AWS_ADMINISTRATOR.username);
+	await administratorForm.getByLabel('Password', { exact: true }).fill(AWS_ADMINISTRATOR.password);
+	await administratorForm.getByLabel('Password again').fill('Something-else-1');
+	await administratorForm.getByRole('button', { name: 'Make my administrator' }).click();
+	await expect(administratorForm.getByText('The passwords differ. Type them again.')).toBeVisible();
+	await administratorForm.getByLabel('Password again').fill(AWS_ADMINISTRATOR.password);
+	await administratorForm.getByRole('button', { name: 'Make my administrator' }).click();
+
+	// Made, root's session ends, the web window forgets AWS's sign in, and AWS's
+	// sign in opens again, for the person to sign in as their administrator
+	await expect(page.getByText('Your administrator is made. In the web window, choose to sign in as an IAM user, '
+		+ `with account 0000-0000-0000, user name ${AWS_ADMINISTRATOR.username} and the password you chose.`))
+		.toBeVisible({ timeout: 120_000 });
+	await expect.poll(async () => (await awsSignIn(request)).opened, { timeout: 60_000 }).toBe(2);
+	expect(await awsSignIn(request)).toMatchObject({ revoked: 1, cookieSent: [false, false] });
+
+	// The person signs in as their administrator, in the web window. The account
+	// is still on AWS's Free account plan, so going live stops before anything
+	// is deployed.
 	await request.post(`${AWS_CONTROL}/control/sign-in`);
 	await expect.poll(async () => (await releaseState(request)).outcome, { timeout: 120_000, intervals: [1_000] })
 		.toBe('paused');
@@ -1032,7 +1060,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	// Set up, then its code is kept in AWS, which puts it live, in the stand in
 	// for CodePipeline, deploying with the release pipeline's build image
 	expect(await nextRunEnded(request, reviewedRun)).toMatchObject({ outcome: 'live', stage: 'ready' });
-	expect(await awsSignIn(request)).toMatchObject({ opened: 1, sessions: 1, accountPlan: 'PAID', planAsked: 3 });
+	expect(await awsSignIn(request)).toMatchObject({ opened: 2, sessions: 2, rootSessions: 1, accountPlan: 'PAID', planAsked: 3 });
 	await expect(page.getByRole('button', { name: "Open AWS's sign in again" })).toHaveCount(0);
 	await expect(page.locator('.ai-answer').last()).toHaveText(LIVE, { timeout: 30_000 });
 	const live = (await (await request.get(`${ASSISTANT}/api/release/live`)).json()) as { address: string; administratorNeeded: boolean };
