@@ -415,6 +415,20 @@ function inContainer(...command: string[]): string {
 }
 
 /**
+ * Controls the stand in for CodePipeline, reached inside OfficeAssistant's
+ * container, answering what it says, if anything.
+ */
+function pipelineControl(path: string, body?: object): string {
+	return inContainer('curl', '--silent', '--fail', ...(body ? ['--request', 'POST', '--data', JSON.stringify(body)]
+		: path === 'branches' ? [] : ['--request', 'POST']), `http://127.0.0.1:17881/control/${path}`);
+}
+
+/** The branches kept in the person's AWS account, by name, with their commit. */
+function keptBranches(): Record<string, string> {
+	return JSON.parse(pipelineControl('branches'));
+}
+
+/**
  * Signs in from the list of seed users in the application's window, as the
  * person would, then signs out again. Run in OfficeAssistant's container,
  * where the window's browser is.
@@ -606,7 +620,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	expect(first).toEqual({
 		state: 'ready', reason: null, active: PROJECT, projects: [PROJECT], named: false,
 		// Its first change started, with its questions
-		change: { stage: 'new', id: expect.stringMatching(CHANGE_ID), building: false }
+		change: { stage: 'new', id: expect.stringMatching(CHANGE_ID), building: false, joining: false }
 	});
 	if (DEV) {
 		const seeded = join(DEV, PROJECT);
@@ -667,7 +681,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	]);
 	expect(await projects(request)).toEqual({
 		state: 'ready', reason: null, active: NAMED, projects: [NAMED], named: true,
-		change: { stage: 'prototyping', id: first.change.id, building: true }
+		change: { stage: 'prototyping', id: first.change.id, building: true, joining: false }
 	});
 	await expect(page.getByRole('progressbar', { name: 'OfficeAssistant is working' })).toBeVisible();
 	// The release button is there, greyed while the AI builds
@@ -715,7 +729,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	await tried(page, request, WELCOME);
 	// Not the person's words, so not shown as said by them
 	await expect(page.locator('.person-said', { hasText: 'Build what the requirements ask for.' })).toHaveCount(0);
-	expect((await projects(request)).change).toEqual({ stage: 'prototyping', id: first.change.id, building: false });
+	expect((await projects(request)).change).toEqual({ stage: 'prototyping', id: first.change.id, building: false, joining: false });
 	if (DEV) {
 		// Kept as the change's first prompt, committed with what the AI changed
 		// for it, and with what the person did in the template before it
@@ -885,7 +899,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	await expect(page.getByText(READY)).toBeVisible();
 	// Told what to do, as the person must act
 	await expect(page.locator('.ai-answer', { hasText: FINAL_REVIEW })).toHaveCount(1);
-	expect((await projects(request)).change).toEqual({ stage: 'releasing', id, building: false });
+	expect((await projects(request)).change).toEqual({ stage: 'releasing', id, building: false, joining: false });
 	// What the AI said in each step, in the conversation as any answer is
 	for (const said of ['I wrote a test of the greeting.', 'I made the change again cleanly.']) {
 		await expect(page.locator('.ai-answer', { hasText: said })).toHaveCount(1);
@@ -904,10 +918,11 @@ test('works through the questions, builds an application, fixes its mistake, rel
 			.toEqual([`Write the tests of the change ${id}|tests`]);
 		expect(git(named, 'rev-parse', `change/${id}~1`)).toEqual([prototype]);
 		// The release branch holds the change made again, and none of the prototype's commits
-		expect(git(named, 'branch', '--show-current')).toEqual([`release/${id}`]);
-		expect(git(named, 'log', '--format=%s', `main..release/${id}`)).toEqual([`Make the change ${id} again cleanly`]);
+		expect(git(named, 'branch', '--show-current')).toEqual(['release']);
+		expect(git(named, 'log', '--format=%s', 'main..release'))
+			.toEqual([`Make the change ${id} again cleanly`, `Release the change ${id}`]);
 		// The tests as written
-		expect(git(named, 'diff', '--name-status', `change/${id}`, `release/${id}`, '--', 'tests')).toEqual([]);
+		expect(git(named, 'diff', '--name-status', `change/${id}`, 'release', '--', 'tests')).toEqual([]);
 		expect(readFileSync(join(named, WELCOME_TEST.path), 'utf8')).toBe(WELCOME_TEST.content);
 		const changeFolder = join(named, 'changes', id);
 		expect(JSON.parse(readFileSync(join(changeFolder, 'release.json'), 'utf8')).summary)
@@ -966,7 +981,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	}
 	if (DEV) {
 		const named = join(DEV, NAMED);
-		expect(git(named, 'log', '--format=%s|%(trailers:key=Release-Stage,valueonly)', '-2', `release/${id}`)).toEqual([
+		expect(git(named, 'log', '--format=%s|%(trailers:key=Release-Stage,valueonly)', '-2', 'release')).toEqual([
 			`Check the fixes of the change ${id} in final review|review`,
 			`Prompt 0008 of the change ${id}|`
 		]);
@@ -1020,6 +1035,12 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	await expect.poll(async () => (await releaseState(request)).outcome, { timeout: 120_000, intervals: [1_000] })
 		.toBe('paused');
 	expect(await releaseState(request)).toMatchObject({ stage: 'going_live', status: 'free_account_plan', attempt: 1 });
+	if (DEV) {
+		// main changes only once live
+		const named = join(DEV, NAMED);
+		expect(git(named, 'log', '--format=%s', 'main')).not.toContain(`Go live with the change ${id}`);
+		expect(git(named, 'branch', '--show-current')).toEqual(['release']);
+	}
 	await expect(page.getByText("Your release is paused, with everything done so far kept. Your AWS account is on AWS's Free plan, "
 		+ "so your application can not go live yet. In the AWS window that has opened, sign in with your account's root user, "
 		+ 'the email address you made it with, then in Billing and Cost Management press Upgrade plan '
@@ -1085,7 +1106,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 		expect(said).not.toContain(ADMINISTRATOR.password);
 	}
 	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
-		.toEqual({ stage: 'released', id: null, building: false });
+		.toEqual({ stage: 'released', id: null, building: false, joining: false });
 	await expect(page.getByRole('button', { name: 'Release' })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Looks good, release' })).toHaveCount(0);
 	{
@@ -1101,6 +1122,8 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	if (DEV) {
 		const named = join(DEV, NAMED);
 		expect(git(named, 'branch', '--show-current')).toEqual(['main']);
+		// Merged into main only once live. AWS Emulator has no hosting, so
+		// there is no address to keep in live.json.
 		expect(git(named, 'log', '-1', '--format=%s')).toEqual([`Go live with the change ${id}`]);
 		// The change made again, the person's fix, the security stage's, then
 		// where it runs, set from the person's time zone
@@ -1112,7 +1135,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 			`Prompt 0008 of the change ${id}`,
 			`Make the change ${id} again cleanly`
 		]);
-		expect(git(named, 'branch', '--list', `release/${id}`)).toEqual([]);
+		expect(git(named, 'branch', '--list', 'release')).toEqual([]);
 		// The tests as written, with the heading's and the security stage's
 		expect(git(named, 'diff', '--name-status', `change/${id}`, 'HEAD', '--', 'tests'))
 			.toEqual([`A\t${SECURITY_TEST.path}`, `M\t${HOME_TEST}`].sort());
@@ -1147,7 +1170,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 		expect([last.change, last.prompt]).toEqual([first.change.id, '0008']);
 	}
 	const next = (await projects(request)).change;
-	expect(next).toEqual({ stage: 'gathering', id: expect.stringMatching(CHANGE_ID), building: false });
+	expect(next).toEqual({ stage: 'gathering', id: expect.stringMatching(CHANGE_ID), building: false, joining: false });
 	expect(next.id).not.toBe(first.change.id);
 	if (DEV) {
 		const named = join(DEV, NAMED);
@@ -1164,7 +1187,7 @@ test('releases a change only once its release passes, going back otherwise', asy
 	await page.goto(ASSISTANT);
 	await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeEnabled({ timeout: 60_000 });
 	const id = (await projects(request)).change.id;
-	expect((await projects(request)).change).toEqual({ stage: 'gathering', id, building: false });
+	expect((await projects(request)).change).toEqual({ stage: 'gathering', id, building: false, joining: false });
 
 	// The change's lighter questions answered, then the words changed, only how it looks
 	await control(request, '/rules', {
@@ -1193,11 +1216,11 @@ test('releases a change only once its release passes, going back otherwise', asy
 	await expect(page.locator('.ai-answer', { hasText: 'Thank you. I have what I need to change it.' })).toHaveCount(1,
 		{ timeout: 120_000 });
 	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
-		.toEqual({ stage: 'prototyping', id, building: true });
+		.toEqual({ stage: 'prototyping', id, building: true, joining: false });
 	// Its first build starts at once, without the person saying anything
 	await expect(page.getByRole('progressbar', { name: 'OfficeAssistant is working' })).toBeVisible();
 	await answered(page, request, `I changed the words. Built ${NAMED}`);
-	expect((await projects(request)).change).toEqual({ stage: 'prototyping', id, building: false });
+	expect((await projects(request)).change).toEqual({ stage: 'prototyping', id, building: false, joining: false });
 	await tried(page, request, GOOD_MORNING);
 	// What the change holds as Release is pressed. What the person did in the
 	// window since is kept first, in the change's history, so its commit moves on.
@@ -1208,14 +1231,14 @@ test('releases a change only once its release passes, going back otherwise', asy
 	};
 	const asItWas = async () => {
 		await expect(page.getByRole('button', { name: 'Release', exact: true })).toBeVisible({ timeout: 600_000 });
-		expect((await projects(request)).change).toEqual({ stage: 'prototyping', id, building: false });
+		expect((await projects(request)).change).toEqual({ stage: 'prototyping', id, building: false, joining: false });
 		if (DEV) {
 			const named = join(DEV, NAMED);
 			expect(git(named, 'branch', '--show-current')).toEqual([`change/${id}`]);
 			expect(git(named, 'diff', '--name-only', prototype, 'HEAD', '--', '.', ':!changes')).toEqual([]);
 			expect(git(named, 'merge-base', '--is-ancestor', prototype, 'HEAD')).toEqual([]);
 			expect(git(named, 'status', '--porcelain', '--untracked-files=all', '--', '.', ':!.release')).toEqual([]);
-			expect(git(named, 'branch', '--list', `release/${id}`)).toEqual([]);
+			expect(git(named, 'branch', '--list', 'release')).toEqual([]);
 		}
 		await tried(page, request, GOOD_MORNING);
 	};
@@ -1224,8 +1247,22 @@ test('releases a change only once its release passes, going back otherwise', asy
 	// tests then pass without the change, so test nothing of it, three times,
 	// and the change goes back to being tried, as it was
 	await control(request, '/rules', { rules: [{ name: 'busy', match: 'the tests stage', error: 'busy' }, ...RULES] });
+
+	// Another computer is releasing another change, so the person is asked
+	// first, and releases theirs in its place, taking the release branch
+	const other = '2026-12-01T08-00-00Z';
+	pipelineControl('hold-release', { change: other });
+	const held = keptBranches().release;
 	await pressRelease();
+	await expect(page.getByText(/^Another change is being released, from this computer or another/))
+		.toBeVisible({ timeout: 60_000 });
+	expect((await releaseState(request)).outcome, 'Nothing started').not.toBe('running');
+	expect(keptBranches().release, 'Left as it was').toBe(held);
+	await page.getByRole('button', { name: 'Release mine in its place' }).click();
 	await expect(page.getByText('Your AI is busy, so waiting a moment, then trying again.')).toBeVisible({ timeout: 120_000 });
+	if (DEV) {
+		expect(keptBranches().release, 'Taken by this change').toBe(git(join(DEV, NAMED), 'rev-parse', 'release')[0]);
+	}
 	await control(request, '/rules', {
 		rules: [{ name: 'untested', match: 'the tests stage', reply: 'I wrote a test.', writeFiles: [UNCHANGED_TEST] }, ...RULES]
 	});
@@ -1233,6 +1270,8 @@ test('releases a change only once its release passes, going back otherwise', asy
 	expect(await releaseEnded(request)).toMatchObject({ outcome: 'went_back', stage: 'tests', status: 'not_testing_change' });
 	await expect(page.locator('.ai-error').last()).toHaveText(
 		'The tests written did not test your change. Your change is back as it was, so you can keep trying it, then press Release again.');
+	// Gone back, so the release branch is let go, for another to take
+	expect(keptBranches().release).toBeUndefined();
 	{
 		const turns: { text: string; rule: string }[] = (await (await request.get(`${CONTROL}/record`)).json()).turns;
 		// Only this change's, as the first change's release is recorded too
@@ -1281,7 +1320,8 @@ test('releases a change only once its release passes, going back otherwise', asy
 	await expect(page.getByText(READY)).toBeVisible();
 	if (DEV) {
 		const named = join(DEV, NAMED);
-		expect(git(named, 'log', '--format=%s', `main..release/${id}`)).toEqual([`Make the change ${id} again cleanly`]);
+		expect(git(named, 'log', '--format=%s', 'main..release'))
+			.toEqual([`Make the change ${id} again cleanly`, `Release the change ${id}`]);
 		expect(JSON.parse(readFileSync(join(named, 'changes', id, 'tests.json'), 'utf8')).reason).toBe('looks_only');
 		expect(readFileSync(join(named, SIGN_IN_PAGE), 'utf8')).toContain(KINDER);
 		expect(existsSync(join(named, UNCHANGED_TEST.path))).toBe(false);
@@ -1304,11 +1344,11 @@ test('releases a change only once its release passes, going back otherwise', asy
 	await expect(page.locator('.ai-error').last()).toHaveText('Your fixes changed too much to go live safely. '
 		+ 'Your change, made again cleanly with its fixes, is back to being tried, so you can keep trying it, then press Release again.');
 	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
-		.toEqual({ stage: 'prototyping', id, building: false });
+		.toEqual({ stage: 'prototyping', id, building: false, joining: false });
 	if (DEV) {
 		const named = join(DEV, NAMED);
 		expect(git(named, 'branch', '--show-current')).toEqual([`change/${id}`]);
-		expect(git(named, 'branch', '--list', `release/${id}`)).toEqual([]);
+		expect(git(named, 'branch', '--list', 'release')).toEqual([]);
 		expect(git(named, 'log', '-1', '--format=%s')).toEqual([`Take the release candidate of the change ${id} back to prototyping`]);
 		expect(readFileSync(join(named, OPENING_HOURS.path), 'utf8')).toBe(OPENING_HOURS.content);
 		expect(readFileSync(join(named, SIGN_IN_PAGE), 'utf8')).toContain(KINDER);
@@ -1340,9 +1380,13 @@ test('releases a change only once its release passes, going back otherwise', asy
 	const reviewedRun = (await releaseState(request)).run;
 	const signIns = await awsSignIn(request);
 
+	// The person deleted the code's repository in AWS, so it is made again from
+	// this computer as the change goes live
+	pipelineControl('delete-repository');
+
 	// Its first deploy fails in AWS, so the AI looks into it, finds something in
 	// the account to change, and going live pauses for the person
-	inContainer('curl', '--silent', '--fail', '--request', 'POST', 'http://127.0.0.1:17881/control/fail-next');
+	pipelineControl('fail-next');
 	await page.getByRole('button', { name: 'Looks good, release' }).click();
 	await expect.poll(async () => (await releaseState(request)).status, { timeout: 1_200_000, intervals: [2_000] })
 		.toBe('in_aws');
@@ -1364,9 +1408,13 @@ test('releases a change only once its release passes, going back otherwise', asy
 	await expect(page.locator('.ai-answer').last()).toHaveText(LIVE, { timeout: 30_000 });
 	await expect(page.locator('.first-administrator')).toHaveCount(0);
 	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
-		.toEqual({ stage: 'released', id: null, building: false });
+		.toEqual({ stage: 'released', id: null, building: false, joining: false });
 	if (DEV) {
 		expect(readFileSync(join(DEV, NAMED, OPENING_HOURS.path), 'utf8')).toBe(OPENING_HOURS.content);
+		// Kept again from this computer, with what went live, and the release branch let go
+		const kept = keptBranches();
+		expect(kept.main).toBe(git(join(DEV, NAMED), 'rev-parse', 'main')[0]);
+		expect(kept.release).toBeUndefined();
 	}
 });
 

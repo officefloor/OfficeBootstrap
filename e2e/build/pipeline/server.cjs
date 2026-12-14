@@ -11,16 +11,21 @@
 //
 // It answers CodePipeline's calls OfficeBuild makes to follow a run, in CBOR,
 // as AWS's Java SDK sends them, or in JSON, as AWS's command line does. As the
-// pipeline's trigger would, it starts a run when main moves in CodeCommit,
-// which it checks each time it is asked for the runs, and when asked to start
-// one. A run takes main from CodeCommit, as the Source action does, then runs
+// pipeline has no trigger, a run starts only when asked, naming the release
+// branch's commit, as OfficeAssistant does. A run takes that commit of the
+// release branch from CodeCommit, as the Source action does, then runs
 // the deploy project's own buildspec, with its environment, as read from AWS
 // Emulator's CodeBuild. Maven is pointed at AWS Emulator with MAVEN_ARGS, so
 // the commands are run as written. Check version passes at once, as this is
 // the image of the version.
 //
 // The test asks it, with POST /control/fail-next, to fail the next run's
-// deploy, as a deploy failing in AWS would, so the AI looks into why.
+// deploy, as a deploy failing in AWS would, so the AI looks into why. With
+// POST /control/hold-release, given the change, it keeps a release branch in
+// CodeCommit for that change, as another computer releasing it would. With
+// POST /control/delete-repository it deletes the code's repository, as the
+// person may in AWS. GET /control/branches answers the branches kept, by
+// name, with their commit. Each acts on the one pipeline asked about so far.
 //
 // Usage: node server.cjs
 const http = require('node:http');
@@ -126,24 +131,29 @@ const pipelines = new Map();
 
 function pipeline(name, region) {
 	if (!pipelines.has(name)) {
-		pipelines.set(name, { name, region, runs: [], queue: [], running: false, triggered: null, repository: null });
+		pipelines.set(name, { name, region, runs: [], queue: [], running: false, repository: null });
 	}
 	return pipelines.get(name);
 }
 
-/** Where main is in CodeCommit, or null if nothing is kept yet. */
+/** The branch the pipeline deploys. */
+const BRANCH = 'release';
+
+/**
+ * Where the release branch is in CodeCommit, or null if it is not there. The
+ * repository is looked up each time, as it may be deleted and made again.
+ */
 async function head(state) {
-	if (!state.repository) {
-		// Kept, as a pipeline's source must be there, then reached on the emulator, which serves Git itself
-		await call('codecommit', 'CodeCommit_20150413.GetRepository', state.region, { repositoryName: state.name });
-		state.repository = `https://127.0.0.1:${EMULATOR_PORT}/v1/repos/${state.name}`;
-	}
+	// Kept, as a pipeline's source must be there, then reached on the emulator, which serves Git itself
+	await call('codecommit', 'CodeCommit_20150413.GetRepository', state.region, { repositoryName: state.name });
+	state.repository = `https://127.0.0.1:${EMULATOR_PORT}/v1/repos/${state.name}`;
 	fs.mkdirSync(WORK, { recursive: true });
-	const line = git(WORK, state.repository, state.region, 'ls-remote', '--heads', state.repository, 'refs/heads/main');
+	const line = git(WORK, state.repository, state.region, 'ls-remote', '--heads', state.repository,
+		`refs/heads/${BRANCH}`);
 	return line.trim() ? line.trim().split(/\s+/)[0] : null;
 }
 
-/** Starts a run of main as it is in CodeCommit. */
+/** Starts a run of a commit of the release branch. */
 function start(state, commit) {
 	const run = {
 		id: crypto.randomUUID(), commit, status: 'InProgress', started: Date.now() / 1000,
@@ -171,14 +181,14 @@ async function next(state) {
 		run.actions.push({ stage: 'CheckVersion', name: 'CheckVersion', status: 'InProgress' });
 		run.actions[run.actions.length - 1].status = 'Succeeded';
 
-		// Deploy, as the deploy project says, from main as kept
+		// Deploy, as the deploy project says, from the release branch as kept
 		const deploy = { stage: 'Deploy', name: 'Deploy', status: 'InProgress', build: `${state.name}-deploy:${run.id}` };
 		run.actions.push(deploy);
 		const source = path.join(WORK, state.name);
 		fs.rmSync(source, { recursive: true, force: true });
 		fs.mkdirSync(source, { recursive: true });
 		execFileSync('git', ['init', '--quiet'], { cwd: source });
-		git(source, state.repository, state.region, 'fetch', '--quiet', state.repository, 'refs/heads/main');
+		git(source, state.repository, state.region, 'fetch', '--quiet', state.repository, `refs/heads/${BRANCH}`);
 		execFileSync('git', ['checkout', '--quiet', '--detach', run.commit], { cwd: source });
 		const projects = await call('codebuild', 'CodeBuild_20161006.BatchGetProjects', state.region,
 			{ names: [`${state.name}-deploy`] });
@@ -233,15 +243,6 @@ function shell(command, cwd, env) {
 		const child = spawn('sh', ['-c', command], { cwd, env, stdio: ['ignore', 'inherit', 'inherit'] });
 		child.on('close', (code) => resolve(code));
 	});
-}
-
-/** Starts a run when main moved, as the trigger on the branch does. */
-async function trigger(state) {
-	const commit = await head(state);
-	if (commit && (commit !== state.triggered)) {
-		state.triggered = commit;
-		start(state, commit);
-	}
 }
 
 /** A time, sent as seconds since 1970, tagged as a time in CBOR. */
@@ -419,13 +420,19 @@ function summary(run) {
 const handlers = {
 	async ListPipelineExecutions(body, region) {
 		const state = pipeline(body.pipelineName, region);
-		await trigger(state);
 		return { pipelineExecutionSummaries: state.runs.map(summary) };
 	},
 	async StartPipelineExecution(body, region) {
 		const state = pipeline(body.name, region);
-		const commit = await head(state);
-		state.triggered = commit;
+		// The commit named, as the Source action's revision, else the branch as kept
+		const named = (body.sourceRevisions || []).find((revision) => revision.actionName === 'Source'
+			&& revision.revisionType === 'COMMIT_ID');
+		// Where the repository is, looked up each time, as it may be made again
+		const kept = await head(state);
+		const commit = named ? named.revisionValue : kept;
+		if (!commit) {
+			throw new Error(`No ${BRANCH} branch to run`);
+		}
 		return { pipelineExecutionId: start(state, commit).id };
 	},
 	async ListActionExecutions(body, region) {
@@ -441,14 +448,80 @@ const handlers = {
 	}
 };
 
+/** The one pipeline asked about so far, as the test controls it. */
+function only() {
+	if (pipelines.size !== 1) {
+		throw new Error(`${pipelines.size} pipelines asked about, not one`);
+	}
+	return pipelines.values().next().value;
+}
+
+/** The branches kept in CodeCommit, by name, with their commit. */
+async function branches(state) {
+	await head(state);
+	const kept = {};
+	for (const line of git(WORK, state.repository, state.region, 'ls-remote', '--heads', state.repository)
+		.split('\n').filter((line) => line.trim())) {
+		const [commit, ref] = line.trim().split(/\s+/);
+		kept[ref.replace('refs/heads/', '')] = commit;
+	}
+	return kept;
+}
+
+/** Keeps a release branch for another change, from main, as another computer releasing it would. */
+async function holdRelease(state, change) {
+	await head(state);
+	const folder = path.join(WORK, 'other');
+	fs.rmSync(folder, { recursive: true, force: true });
+	fs.mkdirSync(folder, { recursive: true });
+	execFileSync('git', ['init', '--quiet'], { cwd: folder });
+	git(folder, state.repository, state.region, 'fetch', '--quiet', state.repository, 'refs/heads/main');
+	const lock = execFileSync('git', ['-c', 'user.name=Another', '-c', 'user.email=another@example.com',
+		'commit-tree', 'FETCH_HEAD^{tree}', '-p', 'FETCH_HEAD', '-m',
+		`Release the change ${change}\n\nRelease-Change: ${change}`], { cwd: folder, encoding: 'utf8' }).trim();
+	git(folder, state.repository, state.region, 'push', '--quiet', '--force', state.repository,
+		`${lock}:refs/heads/${BRANCH}`);
+	console.log(`Release branch of ${state.name} held for ${change}, at ${lock}`);
+}
+
+/** Answers a call of the test. */
+async function controlled(request, body) {
+	if (request.method === 'POST' && request.url === '/control/fail-next') {
+		failing++;
+		return null;
+	} else if (request.method === 'POST' && request.url === '/control/hold-release') {
+		await holdRelease(only(), JSON.parse(body || '{}').change);
+		return null;
+	} else if (request.method === 'POST' && request.url === '/control/delete-repository') {
+		const state = only();
+		await call('codecommit', 'CodeCommit_20150413.DeleteRepository', state.region, { repositoryName: state.name });
+		console.log(`Repository ${state.name} deleted, as the person may in AWS`);
+		return null;
+	} else if (request.method === 'GET' && request.url === '/control/branches') {
+		return branches(only());
+	}
+	throw new Error(`No control ${request.method} ${request.url}`);
+}
+
 http.createServer((request, response) => {
 	const chunks = [];
 	request.on('data', (chunk) => chunks.push(chunk));
 	request.on('end', async () => {
-		if (request.method === 'POST' && request.url === '/control/fail-next') {
-			failing++;
-			response.writeHead(204);
-			response.end();
+		if (request.url.startsWith('/control/')) {
+			try {
+				const answer = await controlled(request, Buffer.concat(chunks).toString('utf8'));
+				if (answer === null) {
+					response.writeHead(204);
+					response.end();
+				} else {
+					response.writeHead(200, { 'Content-Type': 'application/json' });
+					response.end(JSON.stringify(answer));
+				}
+			} catch (error) {
+				console.log(`Control failed: ${error.message}`);
+				response.writeHead(500, { 'Content-Type': 'text/plain' });
+				response.end(error.message);
+			}
 			return;
 		}
 		// CBOR names the call in the path, JSON in X-Amz-Target
