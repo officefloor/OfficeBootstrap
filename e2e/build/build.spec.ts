@@ -483,7 +483,8 @@ async function application(request: APIRequestContext) {
  */
 async function tried(page: Page, request: APIRequestContext, greeting: string) {
 	await expect(page.getByText('Your application is open in its own window.')).toBeVisible({ timeout: 600_000 });
-	expect(await application(request)).toEqual({ state: 'running', reason: null });
+	// Waited for, as the page may still show it open from before it started again
+	await expect.poll(() => application(request), { timeout: 120_000 }).toEqual({ state: 'running', reason: null });
 	expect(JSON.parse(inContainer('curl', '--silent', '--insecure', 'https://localhost:8443/api/greeting')))
 		.toEqual({ message: greeting });
 	await expect.poll(windowShown, { timeout: 30_000 }).toBe(true);
