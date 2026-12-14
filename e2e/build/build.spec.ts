@@ -886,9 +886,9 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	await expect(progress.locator('.release-elapsed')).toHaveText(/^Time elapsed \d+:\d{2}$/);
 	await expect(progress.locator('.release-stage-current')).toHaveText('Tests');
 	expect(Number(await progress.getByRole('progressbar').getAttribute('aria-valuenow'))).toBeLessThan(25);
-	// Each step shows what is being done, and for how long, so it is never taken as stuck
-	await expect(page.locator('.release-doing')).toHaveText(/^Your AI is working on it… \d+:\d{2}$/);
-	await expect(page.locator('.release-doing')).toHaveText(/^Checking what was done\. This can take a few minutes… \d+:\d{2}$/,
+	// Each step shows what is being done, with the time taken above it, so it is never taken as stuck
+	await expect(page.locator('.release-doing')).toHaveText('Your AI is working on it…');
+	await expect(page.locator('.release-doing')).toHaveText('Checking what was done. This can take a few minutes…',
 		{ timeout: 60_000 });
 	await expect(page.getByRole('button', { name: 'Release', exact: true })).toHaveCount(0);
 
@@ -905,6 +905,12 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	// Made again cleanly, so the person tries it in final review, before it is attacked
 	expect(await releaseEnded(request)).toMatchObject({ outcome: 'ready', stage: 'review' });
 	await expect(page.getByText(READY)).toBeVisible();
+	// Its progress is still shown, greyed half way, waiting for the person to carry it on
+	await expect(progress.locator('.release-progress-stage')).toHaveText('Final review, before stage 3 of 4');
+	await expect(progress.locator('.release-elapsed')).toHaveText('Waiting for you');
+	await expect(progress.getByRole('progressbar', { name: 'Waiting for you to continue the release' }))
+		.toHaveAttribute('aria-valuenow', '50');
+	await expect(progress.locator('.release-stage-done')).toHaveText(['✓ Tests', '✓ Made cleanly']);
 	// Told what to do, as the person must act
 	await expect(page.locator('.ai-answer', { hasText: FINAL_REVIEW })).toHaveCount(1);
 	expect((await projects(request)).change).toEqual({ stage: 'releasing', id, building: false, joining: false });
@@ -1010,8 +1016,12 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	await expect(page.getByText('An AWS account is needed for OfficeAssistant to deploy your application, for everyone to use. '
 		+ 'A window has opened for you to sign in to AWS, or to create an account. '
 		+ 'Going live carries on by itself once you are signed in.')).toBeVisible({ timeout: 30_000 });
-	await expect(page.getByRole('progressbar', { name: 'Waiting for you to sign in to AWS' })).toBeVisible();
-	await expect(page.getByRole('button', { name: "Open AWS's sign in again" })).toBeVisible();
+	// In the release's progress, its bar greyed as it waits for the person
+	await expect(progress.locator('.release-progress-stage')).toHaveText('Stage 4 of 4: Going live');
+	await expect(progress.locator('.release-elapsed')).toHaveText('Waiting for you');
+	await expect(progress.getByRole('progressbar', { name: 'Waiting for you to sign in to AWS' })).toBeVisible();
+	await expect(progress.locator('.release-waiting')).toHaveCount(1);
+	await expect(progress.getByRole('button', { name: "Open AWS's sign in again" })).toBeVisible();
 	await expect.poll(async () => (await awsSignIn(request)).opened, { timeout: 60_000 }).toBe(1);
 	await expect(page.locator('.ai-answer', { hasText: 'I attacked your application.' })).toHaveCount(1);
 
@@ -1087,6 +1097,8 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	// not yet in the account, with nothing asked
 	await request.post(`${AWS_CONTROL}/control/upgrade`);
 	await continueRelease.click();
+	// Going live's steps counted as one, the pipeline's parts set up and the deploy's steps together
+	await expect(progress.locator('.parts-made')).toHaveText(/^\d+ of \d+ steps done$/, { timeout: 120_000 });
 
 	// Set up, then its code is kept in AWS, which puts it live, in the stand in
 	// for CodePipeline, deploying with the release pipeline's build image
@@ -1119,6 +1131,13 @@ test('works through the questions, builds an application, fixes its mistake, rel
 		.toEqual({ stage: 'released', id: null, building: false, joining: false });
 	await expect(page.getByRole('button', { name: 'Release' })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Looks good, release' })).toHaveCount(0);
+	// Its progress gives way to saying it is live, with all four stages done.
+	// AWS Emulator has no hosting, so there is no address in live.json to open.
+	const liveShown = page.getByRole('region', { name: 'Your change is live' });
+	await expect(liveShown.locator('.release-progress-stage')).toHaveText('Your change is live');
+	await expect(liveShown.locator('.release-stage-done')).toHaveText(['✓ Tests', '✓ Made cleanly', '✓ Safe from attack', '✓ Live']);
+	await expect(liveShown.getByRole('link')).toHaveCount(0);
+	await expect(page.getByRole('region', { name: 'Release progress' })).toHaveCount(0);
 	{
 		const turns: { rule: string; mcp: { name: string; isError: boolean }[] }[] =
 			(await (await request.get(`${CONTROL}/record`)).json()).turns;
@@ -1165,6 +1184,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	// as the change's questions are written into the project
 	await sendLeavingRunning(page, request, 'Please show our opening hours');
 	await answered(page, request, 'Which days should the opening hours show?');
+	await expect(liveShown, 'Gone, as the next change started').toHaveCount(0);
 	// Shown once, though carried into the new conversation
 	await expect(page.locator('.person-said', { hasText: 'Please show our opening hours' })).toHaveCount(1);
 	// With the AI's guiding twice, and its advice, while going live
