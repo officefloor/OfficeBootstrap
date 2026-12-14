@@ -31,6 +31,7 @@ const QUESTIONS = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta
 
 /** The container OfficeAssistant runs in, as the configuration names it. */
 const CONTAINER = 'officeassistant-e2e';
+const PIPELINE = 'officeassistant-pipeline-e2e';
 
 /** A change's identifier: when it started. */
 const CHANGE_ID = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z$/;
@@ -1394,6 +1395,20 @@ test('releases a change only once its release passes, going back otherwise', asy
 	await expect(page.locator('.ai-answer', { hasText: LOOKED_INTO })).toHaveCount(1, { timeout: 30_000 });
 	await expect(page.getByText(/something in your AWS account needs changing/)).toBeVisible();
 	await noMockFailures(request);
+	const lock = keptBranches().release;
+	expect(lock, 'Held in AWS').toBeDefined();
+	if (DEV) {
+		expect(lock, 'By this change').toBe(git(join(DEV, NAMED), 'rev-parse', 'release')[0]);
+	}
+
+	// OfficeAssistant starts again while paused, so the release is still paused
+	// where it was. AWS Emulator starts again empty with it, unlike AWS, so the
+	// code is kept again from this computer as it goes live.
+	await startedAgain(request);
+	await page.goto(ASSISTANT);
+	expect(await releaseState(request)).toMatchObject({ stage: 'going_live', outcome: 'paused', status: 'in_aws' });
+	await expect(page.getByText(/something in your AWS account needs changing/)).toBeVisible({ timeout: 60_000 });
+	await expect(page.getByRole('button', { name: 'Release', exact: true })).toHaveCount(0);
 
 	// Changed in AWS, so tried again, still the first try
 	const pausedRun = (await releaseState(request)).run;
@@ -1406,7 +1421,15 @@ test('releases a change only once its release passes, going back otherwise', asy
 	const { sessions: _after, ...askedNow } = await awsSignIn(request);
 	expect(askedNow).toEqual(asked);
 	await expect(page.locator('.ai-answer').last()).toHaveText(LIVE, { timeout: 30_000 });
-	await expect(page.locator('.first-administrator')).toHaveCount(0);
+	// AWS Emulator started again empty, so its sign in's users were made again
+	// with none, and the first administrator is asked for again
+	const administrator = page.locator('.first-administrator');
+	await expect(administrator).toBeVisible();
+	await administrator.getByLabel('User name').fill(ADMINISTRATOR.username);
+	await administrator.getByLabel('Password', { exact: true }).fill(ADMINISTRATOR.password);
+	await administrator.getByLabel('Password again').fill(ADMINISTRATOR.password);
+	await administrator.getByRole('button', { name: 'Add' }).click();
+	await expect(administrator).toHaveCount(0, { timeout: 600_000 });
 	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
 		.toEqual({ stage: 'released', id: null, building: false, joining: false });
 	if (DEV) {
@@ -1741,6 +1764,23 @@ async function calls(request: APIRequestContext, rule: string): Promise<[string,
 }
 
 /** Opens OfficeAssistant's page, waiting for the AI's first question, as the project's questions are still asked. */
+/**
+ * Starts OfficeAssistant's container again, as when the computer restarts.
+ * The stand in for CodePipeline shares its network, so is started again too.
+ * AWS Emulator runs inside it, so starts again empty.
+ */
+async function startedAgain(request: APIRequestContext) {
+	execFileSync('docker', ['restart', CONTAINER]);
+	await expect.poll(async () => {
+		try {
+			return (await request.get(`${ASSISTANT}/api/status`)).ok();
+		} catch {
+			return false;
+		}
+	}, { timeout: 120_000 }).toBe(true);
+	execFileSync('docker', ['restart', PIPELINE]);
+}
+
 async function opened(page: Page) {
 	await page.goto(ASSISTANT);
 	await expect(page.locator('.ai-answer').last()).toHaveText(FIRST_QUESTION, { timeout: 60_000 });
@@ -1812,14 +1852,7 @@ test('reads the person\'s site in the web window, saves its logo, and leaves sig
 	expect(await (await request.get(`${ASSISTANT}/api/web`)).json()).toEqual({ open: true, takeOver: false });
 
 	// Still signed in once OfficeAssistant starts again, as the person signs in once
-	execFileSync('docker', ['restart', CONTAINER]);
-	await expect.poll(async () => {
-		try {
-			return (await request.get(`${ASSISTANT}/api/status`)).ok();
-		} catch {
-			return false;
-		}
-	}, { timeout: 120_000 }).toBe(true);
+	await startedAgain(request);
 	await opened(page);
 	await send(page, 'Are we still signed in to our shop?');
 	await answered(page, request, 'Yes, you are still signed in.');
