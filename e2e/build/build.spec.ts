@@ -880,7 +880,12 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	await page.getByRole('button', { name: 'Release', exact: true }).click();
 	await expect(page.getByText(/^This is a large change, of [\d,]+ lines, where 50 or more is large\./)).toBeVisible();
 	await page.getByRole('button', { name: 'Release anyway' }).click();
-	await expect(page.getByText(/Getting your change ready to go live\. Step 1 of 4: Writing tests/)).toBeVisible({ timeout: 30_000 });
+	// Its progress is above the box: the stage of four, the time taken, and a bar a quarter of which is each stage
+	const progress = page.getByRole('region', { name: 'Release progress' });
+	await expect(progress.locator('.release-progress-stage')).toHaveText('Stage 1 of 4: Writing tests', { timeout: 30_000 });
+	await expect(progress.locator('.release-elapsed')).toHaveText(/^Time elapsed \d+:\d{2}$/);
+	await expect(progress.locator('.release-stage-current')).toHaveText('Tests');
+	expect(Number(await progress.getByRole('progressbar').getAttribute('aria-valuenow'))).toBeLessThan(25);
 	// Each step shows what is being done, and for how long, so it is never taken as stuck
 	await expect(page.locator('.release-doing')).toHaveText(/^Your AI is working on it… \d+:\d{2}$/);
 	await expect(page.locator('.release-doing')).toHaveText(/^Checking what was done\. This can take a few minutes… \d+:\d{2}$/,
@@ -893,7 +898,9 @@ test('works through the questions, builds an application, fixes its mistake, rel
 		.toBeVisible({ timeout: 600_000 });
 	expect(await releaseState(request)).toMatchObject({ outcome: 'paused', stage: 'clean_code', status: 'signed_out' });
 	await page.getByRole('button', { name: 'Carry on' }).click();
-	await expect(page.getByText(/Step 2 of 4: Making your change again, cleanly/)).toBeVisible({ timeout: 30_000 });
+	await expect(progress.locator('.release-progress-stage')).toHaveText('Stage 2 of 4: Making your change again, cleanly',
+		{ timeout: 30_000 });
+	await expect(progress.locator('.release-stage-done')).toHaveText(['✓ Tests']);
 
 	// Made again cleanly, so the person tries it in final review, before it is attacked
 	expect(await releaseEnded(request)).toMatchObject({ outcome: 'ready', stage: 'review' });
@@ -991,7 +998,9 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	// Looks good, so it is attacked once, then goes live, and the page is ready for the next change
 	const reviewedRun = (await releaseState(request)).run;
 	await page.getByRole('button', { name: 'Looks good, release' }).click();
-	await expect(page.getByText(/Step 3 of 4: Checking your change is safe from attack/)).toBeVisible({ timeout: 30_000 });
+	await expect(progress.locator('.release-progress-stage')).toHaveText('Stage 3 of 4: Checking your change is safe from attack',
+		{ timeout: 30_000 });
+	expect(Number(await progress.getByRole('progressbar').getAttribute('aria-valuenow'))).toBeGreaterThanOrEqual(50);
 
 	// Secured, so going live needs AWS. Its sign in opens by itself, and the
 	// page says why, with nothing for the person to press.
