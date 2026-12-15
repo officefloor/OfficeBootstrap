@@ -19,6 +19,13 @@ The instructions name the versions of the images to run, so everyone gets the sa
 Changing them needs no new download.
 The architecture is in OfficeAssistant's [docs/architecture.md](https://github.com/officefloor/OfficeAssistant/blob/main/docs/architecture.md).
 
+## Why
+
+AI is taking over much of the work junior developers once learned on, so fewer of them get the chance to gain experience.
+AI also brings down what custom software costs to build.
+OfficeAssistant aims to make custom software affordable for small businesses, a market that could rarely pay for it before.
+A bigger market means more work where junior developers can help small businesses with their IT, and gain experience doing it.
+
 ## Already know containers?
 
 You do not need this program. Run OfficeAssistant's image directly, as its README describes.
