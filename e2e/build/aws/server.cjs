@@ -19,7 +19,9 @@
 //   POST /control/sign-in  the person signs in, so the waiting page goes back.
 //                          With {"as":"root"}, as the account's root user, for
 //                          the next session only, and the page after waits
-//                          again
+//                          again. With {"as":"new"}, as the person of an
+//                          account from AWS's new sign up, AccountFullAccessRole,
+//                          until signed in otherwise
 //   POST /control/reset    the next sign in waits again
 //   POST /control/upgrade  the person upgrades the account to the Paid plan
 //   GET  /control          how often it was opened, sessions given, the
@@ -32,10 +34,11 @@ const PORT = 8080;
 const CODE = 'stand-in-code';
 const PRINCIPAL = 'arn:aws:iam::000000000000:user/person';
 const ROOT = 'arn:aws:iam::000000000000:root';
+const NEW_SIGN_UP = 'arn:aws:sts::000000000000:assumed-role/AccountFullAccessRole/person';
 
 const state = {
 	signedIn: false, opened: 0, sessions: 0, accountPlan: 'FREE', planAsked: 0,
-	asRoot: false, rootSessions: 0, revoked: 0, cookieSent: []
+	asRoot: false, asNew: false, rootSessions: 0, revoked: 0, cookieSent: []
 };
 
 function send(response, status, type, content) {
@@ -102,7 +105,7 @@ http
 				return;
 			}
 			state.sessions++;
-			let principal = PRINCIPAL;
+			let principal = state.asNew ? NEW_SIGN_UP : PRINCIPAL;
 			if (tokenInput.grantType === 'authorization_code' && state.asRoot) {
 				// Root for this session only, and the next sign in waits for the person
 				principal = ROOT;
@@ -137,6 +140,7 @@ http
 		} else if (request.method === 'POST' && url.pathname === '/control/sign-in') {
 			const given = JSON.parse((await body(request)) || '{}');
 			state.asRoot = given.as === 'root';
+			state.asNew = given.as === 'new';
 			state.signedIn = true;
 			json(response, 200, state);
 		} else if (request.method === 'POST' && url.pathname === '/control/reset') {

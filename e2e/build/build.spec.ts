@@ -1889,3 +1889,45 @@ test('reads the person\'s site in the web window, saves its logo, and leaves sig
 	expect(await calls(request, 'still')).toEqual([['web.browser_navigate', null, false], ['web.browser_wait_for', null, false]]);
 	expect(webPages()).toContainEqual({ url: SITE_ACCOUNT, title: 'Your account' });
 });
+
+test('sends the person of an account from AWS\'s new sign up to AWS\'s Billing page for their costs', async ({ page, request }) => {
+	await control(request, '/rules', { rules: [{
+		name: 'costs',
+		match: 'what does it cost',
+		reply: 'Your costs are on AWS\'s Billing page. Open it from the menu, with See your costs.',
+		mcp: [{ name: 'costs', arguments: {} }]
+	}, ...RULES] });
+	await opened(page);
+
+	// Connected afresh, as the person of an account from AWS's new sign up, who
+	// signs in as AccountFullAccessRole
+	await request.delete(`${ASSISTANT}/api/aws`);
+	await request.post(`${AWS_CONTROL}/control/reset`);
+	await page.getByRole('button', { name: 'Settings' }).click();
+	const settings = page.getByRole('dialog', { name: 'Settings' });
+	await expect(settings.getByText('See your costs')).toHaveCount(0);
+	await settings.getByRole('button', { name: 'Connect to AWS' }).click();
+	await request.post(`${AWS_CONTROL}/control/sign-in`, { data: { as: 'new' } });
+	await expect(settings.getByRole('heading', { name: 'AWS connected' })).toBeVisible({ timeout: 60_000 });
+
+	// Its costs are only on AWS's Billing page, which opens in the web window,
+	// where the person signed in
+	await expect(settings.getByText("Your running costs are on AWS's Billing page, where you can also set a spend limit."))
+		.toBeVisible({ timeout: 30_000 });
+	expect(await (await request.get(`${ASSISTANT}/api/aws/costs`)).json())
+		.toEqual({ status: 'billing_page', address: 'https://settings.aws.com/billing' });
+	await settings.getByRole('button', { name: 'See your costs' }).click();
+	await expect.poll(() => webPages().map((open) => open.url), { timeout: 30_000 })
+		.toContainEqual(expect.stringMatching(/^https:\/\/settings\.aws\.com\/billing/));
+	await page.getByRole('button', { name: 'Settings' }).click();
+
+	// The AI is given the same, from what was kept, never asking AWS
+	await send(page, 'What does it cost to run?');
+	await answered(page, request, "Your costs are on AWS's Billing page. Open it from the menu, with See your costs.");
+	expect(await calls(request, 'costs')).toEqual([['costs', 'billing_page', false]]);
+
+	// Disconnected, the costs are forgotten, so another account's are never shown
+	await request.delete(`${ASSISTANT}/api/aws`);
+	expect(await (await request.get(`${ASSISTANT}/api/aws/costs`)).json()).toEqual({ status: 'not_read' });
+	await request.post(`${AWS_CONTROL}/control/reset`);
+});
