@@ -125,6 +125,52 @@ public class OfficeBootstrapTest {
 	}
 
 	@Test
+	public void agreesToTheTermsOnce() {
+		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
+		assertHeard("TERMS: OfficeAssistant is free, and given as is");
+		assertTrue(this.person.heard.indexOf(this.person.heard.stream().filter((line) -> line.startsWith("TERMS: "))
+				.findFirst().orElseThrow()) < this.person.heard.indexOf("HEADING: Starting OfficeAssistant"),
+				"Agreed before anything starts");
+
+		// Not asked again, even when setting up again
+		this.person.heard.clear();
+		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
+		assertFalse(this.person.heard().contains("TERMS: "), this.person.heard());
+		this.person.choices.add(0); // Docker, shown again when setting up again
+		assertEquals(OfficeBootstrap.SUCCESS, this.run("--setup", "--config", ConfigurationTest.PUBLISHED.toString()));
+		assertFalse(this.person.heard().contains("TERMS: "), this.person.heard());
+	}
+
+	@Test
+	public void asksAgainWhenTheTermsChange() throws IOException {
+		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
+		String json = Files.readString(ConfigurationTest.PUBLISHED).replace("You use it at your own risk.",
+				"You use it at your own risk, as changed.");
+		Path changed = Files.writeString(this.home.resolve("changed.json"), json);
+
+		this.person.heard.clear();
+		assertEquals(OfficeBootstrap.SUCCESS, this.run("--config", changed.toString()));
+		assertHeard("TERMS: ");
+		assertHeard("as changed.");
+	}
+
+	@Test
+	public void nothingIsDoneWithoutAgreeingToTheTerms() {
+		this.person.agreesToTerms = false;
+		assertEquals(OfficeBootstrap.NOT_APPROVED, this.runPublished());
+		assertHeard("HEADING: OfficeAssistant was not set up");
+		assertHeard("You did not agree to OfficeAssistant's terms.");
+		assertTrue(this.computer.commands.isEmpty(), "Nothing run: " + this.computer.describe());
+		assertFalse(Files.exists(this.user), "No folder created");
+
+		// Asked again on the next start
+		this.person.agreesToTerms = true;
+		this.person.heard.clear();
+		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
+		assertHeard("TERMS: ");
+	}
+
+	@Test
 	public void setsUpAgainWhenAsked() {
 		this.person.setUpAgainRequests = 1;
 		this.person.choices.add(0); // Docker, shown again when setting up again
@@ -216,8 +262,9 @@ public class OfficeBootstrapTest {
 		assertFalse(reports.isEmpty(), "Progress is reported");
 		assertEquals("0/0 Checking the setup instructions", reports.get(0),
 				"Nothing is known to count until the setup instructions are read");
-		assertTrue(reports.get(1).startsWith("0/"), "Counting starts once the instructions are read: " + reports.get(1));
-		assertTrue(reports.get(1).endsWith("Creating the folders OfficeAssistant keeps your files in"), reports.toString());
+		assertEquals("0/0 Asking you to agree to the terms", reports.get(1), "The terms come before anything is done");
+		assertTrue(reports.get(2).startsWith("0/"), "Counting starts once the instructions are read: " + reports.get(2));
+		assertTrue(reports.get(2).endsWith("Creating the folders OfficeAssistant keeps your files in"), reports.toString());
 		assertTrue(reports.stream().anyMatch((report) -> report.endsWith("Checking Docker")), reports.toString());
 		assertTrue(reports.stream().anyMatch((report) -> report.endsWith("Checking xpra")), reports.toString());
 		assertTrue(reports.stream().anyMatch((report) -> report.endsWith("Waiting for OfficeAssistant to answer")),

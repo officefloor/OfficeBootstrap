@@ -38,6 +38,7 @@ Publishing it needs no release of the program.
 | `display` | The xpra command showing the application's window, one for every system or one for each, and the address and xpra command that answer once its xpra server is ready. On Linux the client runs through XWayland, with `--env=GDK_BACKEND=x11`, as only then is it told where the desktop put a window, so OfficeAssistant can open the application's window again in place |
 | `aiDisplay` | The same for the AI's own browser, naming the container it belongs to. It is skipped when that container is not running |
 | `handover` | The address opened in the person's browser |
+| `terms` | The terms the person agrees to before anything is done, with the address of the full terms. Agreeing is remembered, and asked again only when the terms change |
 
 OfficeAssistant's container is also given how its release is tuned: the lines from which a change is warned of as large, in `OFFICEASSISTANT_RELEASE_WARN_LINES`, the least severity of a security finding that must be fixed, in `OFFICEASSISTANT_RELEASE_FOLLOW_UP`, and the most lines the fixes of final review may change, in `OFFICEASSISTANT_REVIEW_FIX_LINES`. Changing any reaches people when the configuration is published, with no release of either program. `ConfigurationTest` checks each configuration gives valid values.
 

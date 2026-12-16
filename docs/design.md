@@ -128,6 +128,7 @@ Published at `https://bootstrap.officefloor.net/configuration.json`, from `site/
 | `display` | The xpra client command showing the application's window, the address and xpra command answering once its xpra server is ready, and the timeout |
 | `aiDisplay` | The same for the AI's own browser. It names the container it belongs to, so it is skipped when that container is not running |
 | `handover` | The address opened in the person's browser |
+| `terms` | The terms the person agrees to before anything is done, and the address of the full terms, over HTTPS |
 
 **Steps are data, never scripts.** Installing and starting use only the steps the program knows:
 
@@ -140,6 +141,8 @@ Published at `https://bootstrap.officefloor.net/configuration.json`, from `site/
 | `mergeJson` | Merges an entry into a JSON settings file, keeping all else in it |
 
 Nothing is installed without the person approving it, with its cost shown.
+
+**The terms come first.** Before any folder is made or command run, the person reads the terms and presses I agree, with a link to the full terms, the Apache License 2.0. The terms say OfficeAssistant is free and given as is, that the AI can make mistakes, and that the person is responsible for their AWS account, its costs, and the applications they put live. Agreeing is kept in `~/.officeassistant/settings.json` as the SHA 256 of the terms, so a change to the wording asks everyone again, and Set up again does not. Saying no stops with nothing done. The wording is in the configuration, so it changes without a release.
 Values such as `{home}`, `{user}`, `{dev}`, `{program}`, `{arch}`, `{engine}` and `{xpra}` are filled in, and a list is spliced into a command with `{name...}`.
 `{userName}` and `{userFullName}` are the person's login and full name, which OfficeAssistant's container gets to say who asked for each change. `{configurationFolder}` is the folder of a configuration read from a file.
 

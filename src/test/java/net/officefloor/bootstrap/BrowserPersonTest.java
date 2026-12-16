@@ -140,6 +140,18 @@ public class BrowserPersonTest {
 	}
 
 	@Test
+	public void agree() throws Exception {
+		CompletableFuture<Boolean> agreed = CompletableFuture
+				.supplyAsync(() -> this.person.agree("Given as is.", "https://example.com/terms"));
+		Map<?, ?> question = this.waitForQuestion();
+		assertEquals("agree", question.get("kind"));
+		assertEquals("Given as is.", question.get("text"));
+		assertEquals("https://example.com/terms", question.get("link"));
+		assertEquals(204, this.answer("{\"id\": " + question.get("id") + ", \"answer\": true}", this.origin()));
+		assertTrue(agreed.get(5, TimeUnit.SECONDS));
+	}
+
+	@Test
 	public void choose() throws Exception {
 		CompletableFuture<Integer> chosen = CompletableFuture
 				.supplyAsync(() -> this.person.choose("Choose your AI", List.of("Free one", "Paid one")));

@@ -383,5 +383,9 @@
 	},
 	"handover": {
 		"open": "http://localhost:7878"
+	},
+	"terms": {
+		"text": "OfficeAssistant is free, and given as is, with no warranty, under the Apache License 2.0. You use it at your own risk. The AI can make mistakes, so try each change yourself before it goes live. You are responsible for your AWS account and what it costs, and for the applications you put live and the data they keep.",
+		"link": "https://github.com/officefloor/OfficeAssistant/blob/main/LICENSE.txt"
 	}
 }

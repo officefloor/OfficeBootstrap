@@ -4,7 +4,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -143,6 +146,41 @@ public class UserSettings {
 		choices.put(group, choice);
 		this.values.put("choices", choices);
 		this.save();
+	}
+
+	/**
+	 * Determines whether the person agreed to these terms.
+	 *
+	 * @param terms Terms.
+	 * @return <code>true</code> if agreed to these terms, and not since changed.
+	 */
+	public boolean isAgreed(Configuration.Terms terms) {
+		return fingerprint(terms).equals(this.values.get("terms"));
+	}
+
+	/**
+	 * Keeps that the person agreed to these terms.
+	 *
+	 * @param terms Terms.
+	 */
+	public void agree(Configuration.Terms terms) {
+		this.values.put("terms", fingerprint(terms));
+		this.save();
+	}
+
+	/**
+	 * Obtains the fingerprint of the terms, so a change to them is asked again.
+	 *
+	 * @param terms Terms.
+	 * @return SHA 256 of the terms.
+	 */
+	private static String fingerprint(Configuration.Terms terms) {
+		try {
+			return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+					.digest((terms.text() + "\n" + terms.link()).getBytes(StandardCharsets.UTF_8)));
+		} catch (NoSuchAlgorithmException ex) {
+			throw new IllegalStateException("SHA-256 is always available", ex);
+		}
 	}
 
 	/**

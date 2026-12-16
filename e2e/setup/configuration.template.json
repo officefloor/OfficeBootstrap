@@ -325,5 +325,9 @@
 	},
 	"handover": {
 		"open": "http://localhost:__ASSISTANT_PORT__"
+	},
+	"terms": {
+		"text": "Stand in terms for the setup test.",
+		"link": "https://example.com/terms"
 	}
 }

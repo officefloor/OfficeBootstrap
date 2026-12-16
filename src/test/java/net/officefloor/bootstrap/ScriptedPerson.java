@@ -23,6 +23,11 @@ public class ScriptedPerson implements Person {
 	final Deque<Integer> choices = new ArrayDeque<>();
 
 	/**
+	 * Whether the person agrees to the terms.
+	 */
+	boolean agreesToTerms = true;
+
+	/**
 	 * Everything told, asked and offered, in order.
 	 */
 	final List<String> heard = new ArrayList<>();
@@ -94,6 +99,12 @@ public class ScriptedPerson implements Person {
 	public boolean approve(String question) {
 		this.heard.add("ASKED: " + question);
 		return !this.approvals.isEmpty() && this.approvals.removeFirst();
+	}
+
+	@Override
+	public boolean agree(String terms, String link) {
+		this.heard.add("TERMS: " + terms + " " + link);
+		return this.agreesToTerms;
 	}
 
 	@Override

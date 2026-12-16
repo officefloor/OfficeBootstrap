@@ -161,6 +161,11 @@ test.describe('starting three times in one home', () => {
 		await expect(page.locator('#activity')).not.toBeEmpty();
 		await expect(page.getByRole('button', { name: 'Set up again' })).toBeVisible();
 
+		// The terms, agreed to before anything else, with a link to the full terms
+		await expect(page.locator('#question-text')).toHaveText('Stand in terms for the setup test.', STARTING);
+		await expect(page.getByRole('link', { name: 'Read the full terms' })).toHaveAttribute('href', 'https://example.com/terms');
+		await page.getByRole('button', { name: 'I agree' }).click();
+
 		// Which AI, asked before anything starts, once what is installed is checked
 		await expect(page.locator('#question-text')).toHaveText('Which AI would you like to use?', STARTING);
 		await page.locator('#choices button', { hasText: 'Second AI' }).click();
@@ -253,9 +258,20 @@ test.describe('setting up in the console', () => {
 
 	test.afterEach(() => home?.remove());
 
+	test('nothing is done without the person agreeing to the terms', async () => {
+		home = new Home(await ports());
+		const run = home.run(['--console'], 'no\n');
+		expect(await run.ended()).toBe(2);
+		expect(run.output).toContain('Stand in terms for the setup test.');
+		expect(run.output).toContain('The full terms are at https://example.com/terms');
+		expect(run.output).toContain("You did not agree to OfficeAssistant's terms.");
+		expect(existsSync(join(home.folder, 'officefloor', 'user'))).toBe(false);
+		expect(home.engineCommands()).toEqual([]);
+	});
+
 	test('nothing is installed without the person approving it', async () => {
 		home = new Home(await ports());
-		const run = home.run(['--console'], '2\nno\n');
+		const run = home.run(['--console'], 'yes\n2\nno\n');
 		expect(await run.ended()).toBe(2);
 		expect(run.output).toContain('Install Stand in engine now?');
 		expect(run.output).toContain('OfficeAssistant was not set up');
@@ -266,7 +282,7 @@ test.describe('setting up in the console', () => {
 
 	test('a failed step gives a message for the AI, without personal details', async () => {
 		home = new Home(await ports(), '0'.repeat(64));
-		const run = home.run(['--console'], '1\nyes\n');
+		const run = home.run(['--console'], 'yes\n1\nyes\n');
 		expect(await run.ended()).toBe(1);
 		expect(run.output).toContain('Something went wrong while trying to install Stand in engine.');
 		expect(run.output).toContain('Paste the message below into your AI');

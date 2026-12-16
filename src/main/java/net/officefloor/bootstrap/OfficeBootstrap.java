@@ -552,6 +552,18 @@ public class OfficeBootstrap {
 					+ "current setup. Download the newest OfficeAssistant, then run it.");
 		}
 		UserSettings settings = UserSettings.load(this.environment.home());
+
+		// The person agrees to the terms once, before anything is installed
+		Configuration.Terms terms = configuration.terms();
+		if ((terms != null) && !settings.isAgreed(terms)) {
+			this.progress("Asking you to agree to the terms");
+			if (!this.person.agree(terms.text(), terms.link())) {
+				this.checkSetUpAgain();
+				throw new NotApproved("You did not agree to OfficeAssistant's terms.");
+			}
+			settings.agree(terms);
+		}
+
 		// Who is running this, so OfficeAssistant can say who asked for each change
 		this.userFullName = FullName.read(this.environment.commands(), this.environment.osName(),
 				this.environment.userName());

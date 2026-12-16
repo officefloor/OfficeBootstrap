@@ -370,6 +370,15 @@ public class BrowserPerson implements Person, AutoCloseable {
 	}
 
 	@Override
+	public boolean agree(String terms, String link) {
+		Map<String, Object> asked = new LinkedHashMap<>();
+		asked.put("kind", "agree");
+		asked.put("text", terms);
+		asked.put("link", link);
+		return Boolean.TRUE.equals(this.ask(asked));
+	}
+
+	@Override
 	public int choose(String title, List<String> options) {
 		Map<String, Object> asked = new LinkedHashMap<>();
 		asked.put("kind", "choose");

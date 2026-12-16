@@ -25,6 +25,20 @@ public interface Person {
 	boolean approve(String question);
 
 	/**
+	 * Asks the person to agree to the terms, before anything is installed.
+	 *
+	 * @param terms Terms, in plain words.
+	 * @param link  Address of the full terms.
+	 * @return <code>true</code> if agreed.
+	 */
+	default boolean agree(String terms, String link) {
+		this.tell("");
+		this.tell(terms);
+		this.tell("The full terms are at " + link);
+		return this.approve("Do you agree to these terms?");
+	}
+
+	/**
 	 * Asks the person to choose one of several options.
 	 *
 	 * @param title   Title of the choice.

@@ -55,6 +55,8 @@
 		ul.progress li:last-child { color: var(--text); font-weight: 600; }
 		.log-title { margin: 0 0 0.6rem; font-size: 0.8rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
 		.question p { margin: 0 0 1rem; font-weight: 600; }
+		.question p.terms { font-weight: normal; }
+		.question a { color: var(--accent); }
 		.choices { display: grid; gap: 0.5rem; }
 		button { font: inherit; border-radius: 8px; padding: 0.6rem 1rem; cursor: pointer; border: 1px solid var(--border); background: var(--surface); color: var(--text); text-align: left; }
 		button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
@@ -93,6 +95,7 @@
 
 	<section class="card question" id="question" hidden aria-live="polite">
 		<p id="question-text"></p>
+		<p id="question-link" hidden><a id="terms-link" target="_blank" rel="noopener noreferrer">Read the full terms</a></p>
 		<div class="buttons" id="approve-buttons">
 			<button class="primary" id="yes">Yes</button>
 			<button id="no">No</button>
@@ -205,8 +208,20 @@
 
 		// A question, until answered
 		if (question && question.id !== answeredId) {
-			document.getElementById('question-text').textContent = question.kind === 'choose' ? question.title : question.text;
-			show('approve-buttons', question.kind === 'approve');
+			const isAgree = question.kind === 'agree';
+			const text = document.getElementById('question-text');
+			text.textContent = question.kind === 'choose' ? question.title : question.text;
+			text.classList.toggle('terms', isAgree);
+			const link = document.getElementById('terms-link');
+			if (isAgree && /^https:\/\//.test(question.link)) {
+				link.href = question.link;
+				show('question-link', true);
+			} else {
+				link.removeAttribute('href');
+				show('question-link', false);
+			}
+			document.getElementById('yes').textContent = isAgree ? 'I agree' : 'Yes';
+			show('approve-buttons', question.kind === 'approve' || isAgree);
 			const choices = document.getElementById('choices');
 			choices.replaceChildren();
 			if (question.kind === 'choose') {

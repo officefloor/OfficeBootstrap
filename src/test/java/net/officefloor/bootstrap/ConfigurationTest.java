@@ -76,6 +76,24 @@ public class ConfigurationTest {
 	}
 
 	@Test
+	public void asksToAgreeToTheTerms() throws Exception {
+		Configuration.Terms terms = read(PUBLISHED).terms();
+		assertNotNull(terms, "The person agrees to the terms before anything is installed");
+		assertTrue(terms.text().contains("as is"), terms.text());
+		assertTrue(terms.text().contains("AWS account"), terms.text());
+		assertTrue(terms.link().startsWith("https://"), terms.link());
+	}
+
+	@Test
+	public void termsMustBeOverHttps() {
+		String json = minimal(tool("{}", "{}")).replace("\"handover\"",
+				"\"terms\": { \"text\": \"Terms\", \"link\": \"http://example.com\" }, \"handover\"");
+		ConfigurationException failure = assertThrows(ConfigurationException.class, () -> Configuration.read(json));
+		assertTrue(failure.getMessage().contains("https"), failure.getMessage());
+		assertNull(Configuration.read(minimal(tool("{}", "{}"))).terms(), "Terms are optional");
+	}
+
+	@Test
 	public void tunesTheRelease() throws Exception {
 		for (Path file : List.of(PUBLISHED, LOCAL, Path.of("e2e/build/configuration.template.json"))) {
 			Configuration.Container officeAssistant = read(file).containers().stream()
@@ -116,6 +134,7 @@ public class ConfigurationTest {
 		assertEquals(published.tools(), local.tools());
 		assertEquals(published.display(), local.display());
 		assertEquals(published.handover(), local.handover());
+		assertEquals(published.terms(), local.terms());
 
 		// The AIs join locally, before their images are published
 		assertEquals(List.of("{home}/.officefloor/ai/claude/home", "{home}/.officefloor/ai/gemini/home"),

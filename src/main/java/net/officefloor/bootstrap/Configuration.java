@@ -31,10 +31,12 @@ import java.util.Set;
  *                         <code>null</code>.
  * @param aiDisplay        How the AI's browser is shown, or <code>null</code>.
  * @param handover         Handing over to OfficeAssistant.
+ * @param terms            Terms the person agrees to before anything is
+ *                         installed, or <code>null</code> for none.
  */
 public record Configuration(int version, String minimumBootstrap, String user, String dev, List<String> folders,
 		String network, List<ToolGroup> tools, List<Container> containers, Display display, Display aiDisplay,
-		Handover handover) {
+		Handover handover, Terms terms) {
 
 	/**
 	 * Version of the configuration's format this program reads.
@@ -217,6 +219,16 @@ public record Configuration(int version, String minimumBootstrap, String user, S
 	}
 
 	/**
+	 * Terms the person agrees to once, before anything is installed. They are
+	 * asked again only when the terms change.
+	 *
+	 * @param text Terms, in plain words.
+	 * @param link Address of the full terms, such as the licence.
+	 */
+	public record Terms(String text, String link) {
+	}
+
+	/**
 	 * Step types this program knows.
 	 */
 	public static final Set<String> STEP_TYPES = Set.of(Step.TELL, Step.DOWNLOAD, Step.RUN, Step.WAIT, Step.MERGE_JSON);
@@ -301,7 +313,24 @@ public record Configuration(int version, String minimumBootstrap, String user, S
 		return new Configuration(version, node.string("minimumBootstrap"), node.string("user"), node.string("dev"),
 				node.optionalStrings("folders"), node.optionalString("network"), tools, containers,
 				display(node.optionalObject("display")), display(node.optionalObject("aiDisplay")),
-				new Handover(handover.string("open")));
+				new Handover(handover.string("open")), terms(node.optionalObject("terms")));
+	}
+
+	/**
+	 * Reads the terms, whose full terms must be over HTTPS.
+	 *
+	 * @param node Node of the terms, or <code>null</code> for none.
+	 * @return {@link Terms}, or <code>null</code> for none.
+	 */
+	private static Terms terms(Node node) {
+		if (node == null) {
+			return null;
+		}
+		String link = node.string("link");
+		if (!link.startsWith("https://")) {
+			throw new ConfigurationException("The full terms must be at an https address, not " + link);
+		}
+		return new Terms(node.string("text"), link);
 	}
 
 	/**
