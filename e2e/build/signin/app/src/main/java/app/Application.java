@@ -1,8 +1,10 @@
 package app;
 
 import net.officefloor.cloud.authentication.CognitoHttpSecurity;
+import net.officefloor.cloud.dynamodb.KeyValueStoreManagedObjectSource;
 import net.officefloor.cloud.secrets.SecretsManagedObjectSource;
 import net.officefloor.compile.spi.office.OfficeArchitect;
+import net.officefloor.compile.spi.office.OfficeManagedObjectSource;
 import net.officefloor.frame.api.source.ServiceContext;
 import net.officefloor.frame.internal.structure.ManagedObjectScope;
 import net.officefloor.woof.WoofContext;
@@ -36,6 +38,12 @@ public class Application implements WoofExtensionServiceFactory, WoofExtensionSe
 		// Keeps the secrets sign in needs, such as its app client's
 		office.addOfficeManagedObjectSource("SECRETS", SecretsManagedObjectSource.class.getName())
 				.addOfficeManagedObject("SECRETS", ManagedObjectScope.THREAD);
+
+		// Keeps the shop's data, such as its name
+		OfficeManagedObjectSource store = office.addOfficeManagedObjectSource("STORE",
+				KeyValueStoreManagedObjectSource.class.getName());
+		store.addProperty(KeyValueStoreManagedObjectSource.PROPERTY_TABLE, "data");
+		store.addOfficeManagedObject("STORE", ManagedObjectScope.THREAD);
 
 		// Signs people in, with a session held on the server
 		CognitoHttpSecurity.addCognitoSecurity("SIGN_IN", context.getHttpSecurityArchitect(), office, (signIn) -> {

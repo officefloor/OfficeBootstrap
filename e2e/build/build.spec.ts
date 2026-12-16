@@ -200,7 +200,7 @@ const RULES = [
 		reply: 'I added sign in. {mcp}',
 		writeFiles: filesOf(join(here, 'signin')),
 		mcp: [{ name: 'list_components', arguments: {} }, { name: 'add_component', arguments: { name: 'authentication' } },
-			{ name: 'build', arguments: {} }]
+			{ name: 'add_component', arguments: { name: 'key-value-store' } }, { name: 'build', arguments: {} }]
 	},
 	{
 		// In the window the person sees, so nothing is changed or built
@@ -269,6 +269,14 @@ test('a missing page still says so', async ({ page }) => {
 const SIGN_IN_PAGE = 'web/src/routes/index.tsx';
 const UNREACHED = 'The application could not be reached. Please try again.';
 const KINDER = 'Sorry, the shop can not be reached just now. Please try again soon.';
+
+/** The key value store's seed data, live with sign in, so the shape of what is kept there is released. */
+const STORE = 'seed/store/data.json';
+const STORE_LIVE = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'signin', STORE), 'utf8');
+/** A field added by a later change, which keeps what is live. */
+const STORE_ADDED = JSON.stringify({ shop: { name: 'Welcome Shop', unreached: KINDER } }, null, 2) + '\n';
+/** The shop's name renamed, so what is already kept would no longer be read. */
+const STORE_RENAMED = JSON.stringify({ shop: { title: 'Welcome Shop', unreached: KINDER } }, null, 2) + '\n';
 
 
 /** The heading of the shop's page, fixed in final review: one line, so within the limit of fixes. */
@@ -789,6 +797,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	});
 	if (DEV) {
 		expect(readFileSync(join(DEV, NAMED, 'app', 'pom.xml'), 'utf8')).toContain('<artifactId>officecloud_authentication</artifactId>');
+		expect(readFileSync(join(DEV, NAMED, 'app', 'pom.xml'), 'utf8')).toContain('<artifactId>officecloud_dynamodb</artifactId>');
 	}
 
 	// The AI signs in as the seeded user in the window the person sees, which
@@ -835,8 +844,8 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	const builds = record.turns.flatMap((turn: { mcp: { name: string; isError: boolean }[] }) => turn.mcp);
 	expect(builds.map((call: { name: string; isError: boolean }) => [call.name, call.isError]))
 		.toEqual([['build', false], ['build', false], ['window.browser_snapshot', false], ['build', false],
-			['run', false], ['window.browser_wait_for', false], ['window.browser_snapshot', false], ['list_components', false], ['add_component', false], ['build', false],
-			...SIGN_IN_IN_THE_WINDOW.map((call) => [call.name, false]), ['usage', false]]);
+			['run', false], ['window.browser_wait_for', false], ['window.browser_snapshot', false], ['list_components', false], ['add_component', false],
+			['add_component', false], ['build', false], ...SIGN_IN_IN_THE_WINDOW.map((call) => [call.name, false]), ['usage', false]]);
 
 	// What was built, in the person's own folder
 	if (DEV) {
@@ -1219,6 +1228,9 @@ test('releases a change only once its release passes, going back otherwise', asy
 	await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeEnabled({ timeout: 60_000 });
 	const id = (await projects(request)).change.id;
 	expect((await projects(request)).change).toEqual({ stage: 'gathering', id, building: false, joining: false });
+	if (DEV) {
+		expect(git(join(DEV, NAMED), 'show', `main:${STORE}`).join('\n') + '\n', 'Live with sign in').toBe(STORE_LIVE);
+	}
 
 	// The change's lighter questions answered, then the words changed, only how it looks
 	await control(request, '/rules', {
@@ -1236,8 +1248,10 @@ test('releases a change only once its release passes, going back otherwise', asy
 				mode: 'exact',
 				delaySeconds: 30,
 				reply: 'I changed the words. {mcp}',
-				// From the page as it went live, with its heading fixed in final review
-				writeFiles: [{ path: SIGN_IN_PAGE, content: inContainer('cat', `/work/${NAMED}/${SIGN_IN_PAGE}`).replace(UNREACHED, KINDER) }],
+				// From the page as it went live, with its heading fixed in final
+				// review, and the words kept beside the shop's name, a field added
+				writeFiles: [{ path: SIGN_IN_PAGE, content: inContainer('cat', `/work/${NAMED}/${SIGN_IN_PAGE}`).replace(UNREACHED, KINDER) },
+					{ path: STORE, content: STORE_ADDED }],
 				mcp: [{ name: 'build', arguments: {} }]
 			},
 			...RULES
@@ -1325,6 +1339,42 @@ test('releases a change only once its release passes, going back otherwise', asy
 	expect(await releaseEnded(request)).toMatchObject({ outcome: 'cancelled' });
 	await expect(page.locator('.ai-error').last()).toHaveText(
 		'The release was cancelled. Your change is back as it was, so you can keep trying it, then press Release again.');
+	await asItWas();
+
+	// Made again cleanly, the shop's name is renamed in the key value store, so
+	// what is already kept would no longer be read, three times, and the change
+	// goes back to being tried, as it was. No check runs, as it is told first.
+	await control(request, '/rules', {
+		rules: [
+			{
+				name: 'looks only',
+				match: 'the tests stage',
+				reply: 'Only the words changed, so no test is needed.',
+				writeFiles: [{ path: `changes/${id}/tests.json`, content: JSON.stringify({ version: 1, reason: 'looks_only' }) }]
+			},
+			{
+				name: 'renamed',
+				match: 'the clean code stage',
+				reply: 'I made the change again cleanly, naming the shop\'s title.',
+				writeFiles: [...madeAgain(NAMED, id), { path: STORE, content: STORE_RENAMED },
+					releaseSummary(id, 'Kinder words when the shop can not be reached.')]
+			},
+			...RULES
+		]
+	});
+	await pressRelease();
+	expect(await releaseEnded(request)).toMatchObject({ outcome: 'went_back', stage: 'clean_code', status: 'store_shape_changed' });
+	await expect(page.locator('.ai-error').last()).toHaveText('Your change would stop your application reading what it already keeps.'
+		+ ' Your change is back as it was, so you can keep trying it, then press Release again.');
+	{
+		const turns: { text: string; rule: string }[] = (await (await request.get(`${CONTROL}/record`)).json()).turns;
+		const cleaned = turns.filter((turn) => turn.text.includes(`Release the change ${id}: the clean code stage`));
+		expect(cleaned.map((turn) => turn.rule)).toEqual(['renamed', 'renamed', 'renamed']);
+		expect(cleaned.at(-1)!.text).toContain('The last try failed: store_shape_changed');
+	}
+	if (DEV) {
+		expect(readFileSync(join(DEV, NAMED, STORE), 'utf8'), 'The prototype keeps the field added').toBe(STORE_ADDED);
+	}
 	await asItWas();
 
 	// Only how it looks changed, so no test is needed, and it is in final review
@@ -1464,6 +1514,8 @@ test('releases a change only once its release passes, going back otherwise', asy
 		.toEqual({ stage: 'released', id: null, building: false, joining: false });
 	if (DEV) {
 		expect(readFileSync(join(DEV, NAMED, OPENING_HOURS.path), 'utf8')).toBe(OPENING_HOURS.content);
+		// The field added went live, keeping what was there
+		expect(git(join(DEV, NAMED), 'show', `main:${STORE}`).join('\n') + '\n').toBe(STORE_ADDED);
 		// Kept again from this computer, with what went live, and the release branch let go
 		const kept = keptBranches();
 		expect(kept.main).toBe(git(join(DEV, NAMED), 'rev-parse', 'main')[0]);
