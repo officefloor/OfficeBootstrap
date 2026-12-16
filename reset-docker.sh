@@ -7,7 +7,8 @@
 # Usage: reset-docker.sh [--registry]
 #
 # Removes OfficeAssistant's container, the AI's, the registry of packages built
-# on this computer, and the AWS Emulator containers the tests start. The
+# on this computer, and the AWS Emulator and PostgreSQL containers the tests
+# and local runs start, PostgreSQL standing in for the application's DSQL. The
 # registry's packages are kept in its volume, so they are there when it starts
 # again. --registry removes them too, so put OfficeCloud's Vite plugin back
 # after with ~/OfficeCloud/frontend/vite-plugin/install-local.sh.
@@ -29,7 +30,7 @@ VOLUME=officeassistant-registry
 
 # Only OfficeAssistant's own, never another project's containers
 mapfile -t CONTAINERS < <("$ENGINE" ps -a --format '{{.Names}}' \
-	| grep -E '^(officeassistant|officeassistant-ai|officeassistant-registry|officecloud-aws-emulator-[0-9]+)$' || true)
+	| grep -E '^(officeassistant|officeassistant-ai|officeassistant-registry|officecloud-aws-emulator-[0-9]+|officecloud-postgres-[0-9]+)$' || true)
 HAS_NETWORK="$("$ENGINE" network ls --format '{{.Name}}' | grep -x "$NETWORK" || true)"
 HAS_VOLUME=""
 if [[ "$REGISTRY" == "--registry" ]]; then
