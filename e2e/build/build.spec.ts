@@ -1521,6 +1521,45 @@ test('releases a change only once its release passes, going back otherwise', asy
 		expect(kept.main).toBe(git(join(DEV, NAMED), 'rev-parse', 'main')[0]);
 		expect(kept.release).toBeUndefined();
 	}
+
+	// Having learnt a lot, the person removes it all from AWS, to start again.
+	// Only listed until they type the application's name.
+	// Kept under Advanced, so never pressed by accident
+	await page.getByRole('button', { name: 'Settings' }).click();
+	const settings = page.getByRole('dialog', { name: 'Settings' });
+	await expect(settings.getByRole('button', { name: 'Remove from AWS…' })).toBeHidden();
+	await settings.getByText('Advanced', { exact: true }).click();
+	await settings.getByRole('button', { name: 'Remove from AWS…' }).click();
+	const removal = page.getByRole('dialog', { name: 'Remove from AWS' });
+	await expect(removal.getByText('This is removed from AWS:')).toBeVisible({ timeout: 300_000 });
+	await expect(removal.getByRole('alert')).toContainText('This removes your application from AWS for good.');
+	await expect(removal.getByRole('alert')).toContainText('Check in the AWS console yourself that everything is gone.');
+	const application: string = (await (await request.get(`${ASSISTANT}/api/aws/removal`)).json()).application;
+	await expect(removal.getByText(`Part of your application: ${application} in`)).toBeVisible();
+	const remove = removal.getByRole('button', { name: 'Remove from AWS for good' });
+	await expect(remove).toBeDisabled();
+	await removal.getByLabel('Name of the application to remove').fill(application.slice(1));
+	await expect(remove).toBeDisabled();
+	expect(await releaseState(request)).toMatchObject({ outcome: 'live' });
+	await removal.getByLabel('Name of the application to remove').fill(application);
+	await removal.getByLabel(/Also delete your code kept in AWS/).check();
+	await remove.click();
+	await expect(removal.getByText(`Removed ${application} from AWS. Your next release sets it up again from the start.`))
+		.toBeVisible({ timeout: 1_200_000 });
+	await removal.getByRole('button', { name: 'Close' }).click();
+	await expect(removal).toHaveCount(0);
+
+	// Nothing named after it is left in AWS, its code included, and the
+	// project forgets it was live, so the next release starts afresh
+	expect((await request.post(`${ASSISTANT}/api/aws/removal`)).status()).toBe(202);
+	await expect.poll(async () => (await (await request.get(`${ASSISTANT}/api/aws/removal`)).json()).state,
+		{ timeout: 300_000, intervals: [2_000] }).toBe('nothing');
+	await request.delete(`${ASSISTANT}/api/aws/removal`);
+	expect((await request.get(`${ASSISTANT}/api/release/live`)).status()).toBe(404);
+	if (DEV) {
+		expect(git(join(DEV, NAMED), 'ls-tree', '--name-only', 'main')).not.toContain('pipeline.json');
+		expect(git(join(DEV, NAMED), 'ls-tree', '--name-only', 'main')).not.toContain('live.json');
+	}
 });
 
 test('asks the person to sign in while the AI is signed out', async ({ page, request }) => {
