@@ -40,7 +40,7 @@ From the [latest release](https://github.com/officefloor/OfficeBootstrap/release
 | Windows | `OfficeAssistant-windows-x64.exe` |
 | Mac, Apple silicon or Intel | `OfficeAssistant-macos.zip` |
 
-The Mac and Windows programs are not signed yet, so your computer will warn about them.
+The Windows program is not signed yet, so Windows will warn about it.
 
 ## Building
 
