@@ -1839,45 +1839,6 @@ test('releases a change only once its release passes, going back otherwise', asy
 		expect(kept.main).toBe(git(join(DEV, NAMED), 'rev-parse', 'main')[0]);
 		expect(kept.release).toBeUndefined();
 	}
-
-	// Having learnt a lot, the person removes it all from AWS, to start again.
-	// Only listed until they type the application's name.
-	// Kept under Advanced, so never pressed by accident
-	await page.getByRole('button', { name: 'Settings' }).click();
-	const settings = page.getByRole('dialog', { name: 'Settings' });
-	await expect(settings.getByRole('button', { name: 'Remove from AWS…' })).toBeHidden();
-	await settings.getByText('Advanced', { exact: true }).click();
-	await settings.getByRole('button', { name: 'Remove from AWS…' }).click();
-	const removal = page.getByRole('dialog', { name: 'Remove from AWS' });
-	await expect(removal.getByText('This is removed from AWS:')).toBeVisible({ timeout: 300_000 });
-	await expect(removal.getByRole('alert')).toContainText('This removes your application from AWS for good.');
-	await expect(removal.getByRole('alert')).toContainText('Check in the AWS console yourself that everything is gone.');
-	const application: string = (await (await request.get(`${ASSISTANT}/api/aws/removal`)).json()).application;
-	await expect(removal.getByText(`Part of your application: ${application} in`)).toBeVisible();
-	const remove = removal.getByRole('button', { name: 'Remove from AWS for good' });
-	await expect(remove).toBeDisabled();
-	await removal.getByLabel('Name of the application to remove').fill(application.slice(1));
-	await expect(remove).toBeDisabled();
-	expect(await releaseState(request)).toMatchObject({ outcome: 'live' });
-	await removal.getByLabel('Name of the application to remove').fill(application);
-	await removal.getByLabel(/Also delete your code kept in AWS/).check();
-	await remove.click();
-	await expect(removal.getByText(`Removed ${application} from AWS. Your next release sets it up again from the start.`))
-		.toBeVisible({ timeout: 1_200_000 });
-	await removal.getByRole('button', { name: 'Close' }).click();
-	await expect(removal).toHaveCount(0);
-
-	// Nothing named after it is left in AWS, its code included, and the
-	// project forgets it was live, so the next release starts afresh
-	expect((await request.post(`${ASSISTANT}/api/aws/removal`)).status()).toBe(202);
-	await expect.poll(async () => (await (await request.get(`${ASSISTANT}/api/aws/removal`)).json()).state,
-		{ timeout: 300_000, intervals: [2_000] }).toBe('nothing');
-	await request.delete(`${ASSISTANT}/api/aws/removal`);
-	expect((await request.get(`${ASSISTANT}/api/release/live`)).status()).toBe(404);
-	if (DEV) {
-		expect(git(join(DEV, NAMED), 'ls-tree', '--name-only', 'main')).not.toContain('pipeline.json');
-		expect(git(join(DEV, NAMED), 'ls-tree', '--name-only', 'main')).not.toContain('live.json');
-	}
 });
 
 test('keeps the person\'s data in the database as the application changes, going back otherwise', async ({ page, request }) => {
@@ -1888,10 +1849,10 @@ test('keeps the person\'s data in the database as the application changes, going
 	const reviewedBack = 'Your change, made again cleanly with its fixes, is back to being tried, so you can keep trying it, then press Release again.';
 	await page.goto(ASSISTANT);
 	await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeEnabled({ timeout: 60_000 });
-	expect((await projects(request)).change, 'Removed from AWS before').toMatchObject({ stage: 'released' });
+	expect((await projects(request)).change, 'Released before').toMatchObject({ stage: 'released' });
 
 	// The database is added, with the shop's products, its first migration and
-	// its seed data, then released, setting up the release pipeline afresh
+	// its seed data, then released through the release pipeline already there
 	const first = await startChange(page, request, 'Please keep our products in a database', {
 		reply: 'I keep your products in a database.',
 		files: DATABASE_FILES,
@@ -1906,16 +1867,9 @@ test('keeps the person\'s data in the database as the application changes, going
 	});
 	expect(await nextRunEnded(request, await pressReleaseOf(page, request))).toMatchObject({ outcome: 'ready', stage: 'review' });
 	expect(await looksGood(page, request)).toMatchObject({ outcome: 'live', stage: 'ready' });
-	{
-		// Sign in was made again, with no administrator
-		const administrator = page.locator('.first-administrator');
-		await expect(administrator).toBeVisible({ timeout: 30_000 });
-		await administrator.getByLabel('User name').fill(ADMINISTRATOR.username);
-		await administrator.getByLabel('Password', { exact: true }).fill(ADMINISTRATOR.password);
-		await administrator.getByLabel('Password again').fill(ADMINISTRATOR.password);
-		await administrator.getByRole('button', { name: 'Add' }).click();
-		await expect(administrator).toHaveCount(0, { timeout: 600_000 });
-	}
+	// Its administrator kept, so none is asked for
+	await expect(page.locator('.ai-answer').last()).toHaveText(LIVE, { timeout: 30_000 });
+	await expect(page.locator('.first-administrator')).toHaveCount(0);
 	// Migrated in AWS, where the seed data never goes, and the history kept
 	// with the checksum Flyway gave it
 	expect(liveMigrations()).toEqual(['V1__create_product.sql']);
@@ -2138,6 +2092,54 @@ test('keeps the person\'s data in the database as the application changes, going
 		.toEqual({ stage: 'released', id: null, building: false, joining: false });
 });
 
+test('removes the application from AWS and from this computer, so the person starts again', async ({ page, request }) => {
+	test.setTimeout(1_800_000);
+	await page.goto(ASSISTANT);
+	await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeEnabled({ timeout: 60_000 });
+	expect((await projects(request)).active).toBe(NAMED);
+
+	// Having learnt a lot, the person removes it all from AWS, to start again.
+	// Only listed until they type the application's name.
+	// Kept under Advanced, so never pressed by accident
+	await page.getByRole('button', { name: 'Settings' }).click();
+	const settings = page.getByRole('dialog', { name: 'Settings' });
+	await expect(settings.getByRole('button', { name: 'Remove from AWS…' })).toBeHidden();
+	await settings.getByText('Advanced', { exact: true }).click();
+	await settings.getByRole('button', { name: 'Remove from AWS…' }).click();
+	const removal = page.getByRole('dialog', { name: 'Remove from AWS' });
+	await expect(removal.getByText('This is removed for good:')).toBeVisible({ timeout: 300_000 });
+	await expect(removal.getByRole('alert')).toContainText('This removes your application from AWS for good.');
+	await expect(removal.getByRole('alert')).toContainText('Your code is deleted too, both in AWS and on this computer');
+	await expect(removal.getByRole('alert')).toContainText('Check in the AWS console yourself that everything is gone.');
+	const application: string = (await (await request.get(`${ASSISTANT}/api/aws/removal`)).json()).application;
+	await expect(removal.getByText(`Part of your application: ${application} in`)).toBeVisible();
+	await expect(removal.getByText(/^Your code kept in AWS: /)).toBeVisible();
+	await expect(removal.getByText(`Your code on this computer: ${application}`)).toBeVisible();
+	const remove = removal.getByRole('button', { name: 'Remove from AWS for good' });
+	await expect(remove).toBeDisabled();
+	await removal.getByLabel('Name of the application to remove').fill(application.slice(1));
+	await expect(remove).toBeDisabled();
+	expect(await releaseState(request)).toMatchObject({ outcome: 'live' });
+	await removal.getByLabel('Name of the application to remove').fill(application);
+	await remove.click();
+	await expect(removal.getByText(`Removed ${application} from AWS and from this computer. You start again with a new project.`))
+		.toBeVisible({ timeout: 1_200_000 });
+	await removal.getByRole('button', { name: 'Close' }).click();
+	await expect(removal).toHaveCount(0);
+
+	// Gone from this computer, with the AWS profile taking its narrow role, so
+	// the person starts again with a new project, asked its first question
+	await expect.poll(async () => (await projects(request)).active, { timeout: 180_000 }).toBe(PROJECT);
+	expect((await projects(request)).projects).toEqual([PROJECT]);
+	if (DEV) {
+		expect(existsSync(join(DEV, NAMED))).toBe(false);
+	}
+	expect(execFileSync('docker', ['exec', CONTAINER, 'sh', '-c', 'cat "$HOME/.aws/config" 2>/dev/null || true'], { encoding: 'utf8' }))
+		.not.toContain('officeassistant-narrow');
+	await expect(page.locator('.ai-answer').last()).toHaveText(FIRST_QUESTION, { timeout: 60_000 });
+	expect((await request.get(`${ASSISTANT}/api/release/live`)).status()).toBe(404);
+});
+
 test('asks the person to sign in while the AI is signed out', async ({ page, request }) => {
 	await page.goto(ASSISTANT);
 	await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeVisible();
@@ -2163,10 +2165,10 @@ test('starts a new project, named by the person, from the projects menu', async 
 
 	await page.goto(ASSISTANT);
 	await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeVisible();
-	// The first project, named by the person's answer
-	await page.getByRole('button', { name: NAMED, exact: true }).click({ timeout: 30_000 });
+	// The project started again, with its default name
+	await page.getByRole('button', { name: PROJECT, exact: true }).click({ timeout: 30_000 });
 	const menu = page.getByRole('dialog', { name: 'Your projects' });
-	await expect(menu.getByRole('button', { name: NAMED, exact: true })).toHaveAttribute('aria-current', 'true');
+	await expect(menu.getByRole('button', { name: PROJECT, exact: true })).toHaveAttribute('aria-current', 'true');
 	await expect(menu.getByRole('button', { name: 'flower-shop', exact: true })).toBeVisible();
 
 	// The person names it in their own words
