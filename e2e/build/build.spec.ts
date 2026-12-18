@@ -1656,6 +1656,75 @@ test('releases a change only once its release passes, going back otherwise', asy
 		expect(readFileSync(join(named, SIGN_IN_PAGE), 'utf8')).toContain(KINDER);
 		expect(existsSync(join(named, UNCHANGED_TEST.path))).toBe(false);
 	}
+	// A fix in final review renaming the shop's name in the key value store is
+	// within the limit, but would stop what is already kept being read, so it
+	// goes back to being tried with its fixes, the AI not asked to fix it
+	await control(request, '/rules', {
+		rules: [{
+			name: 'title',
+			match: 'call the shop\'s name its title',
+			reply: 'I named the shop\'s title. {mcp}',
+			writeFiles: [{ path: STORE, content: STORE_RENAMED }],
+			mcp: [{ name: 'build', arguments: {} }]
+		}, ...RULES]
+	});
+	{
+		const titledRun = (await releaseState(request)).run;
+		await send(page, 'Please call the shop\'s name its title');
+		await answeredThenChecked(page, request, /^I named the shop's title\./);
+		expect(await nextRunEnded(request, titledRun))
+			.toMatchObject({ outcome: 'went_back', stage: 'review', status: 'store_shape_changed' });
+	}
+	await expect(page.locator('.ai-error').last()).toHaveText('Your change would stop your application reading what it already keeps. '
+		+ 'Your change, made again cleanly with its fixes, is back to being tried, so you can keep trying it, then press Release again.');
+	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
+		.toEqual({ stage: 'prototyping', id, building: false, joining: false });
+	{
+		const turns: { text: string }[] = (await (await request.get(`${CONTROL}/record`)).json()).turns;
+		expect(turns.filter((turn) => turn.text.includes(`Release the change ${id}: final review`)), 'Not the AI\'s to fix')
+			.toHaveLength(0);
+	}
+	if (DEV) {
+		const named = join(DEV, NAMED);
+		expect(git(named, 'branch', '--show-current')).toEqual([`change/${id}`]);
+		expect(git(named, 'log', '-1', '--format=%s')).toEqual([`Take the release candidate of the change ${id} back to prototyping`]);
+		expect(readFileSync(join(named, STORE), 'utf8'), 'The fix is kept').toBe(STORE_RENAMED);
+	}
+
+	// The name put back while prototyping, it is in final review again
+	await control(request, '/rules', {
+		rules: [{
+			name: 'name',
+			match: 'keep the shop\'s name',
+			reply: 'I kept the shop\'s name. {mcp}',
+			writeFiles: [{ path: STORE, content: STORE_ADDED }],
+			mcp: [{ name: 'build', arguments: {} }]
+		}, ...RULES]
+	});
+	await send(page, 'Please keep the shop\'s name as it was');
+	await answered(page, request, `I kept the shop's name. Built ${NAMED}`);
+	await tried(page, request, GOOD_MORNING);
+	await control(request, '/rules', {
+		rules: [
+			{
+				name: 'looks only',
+				match: 'the tests stage',
+				reply: 'Only the words changed, so no test is needed.',
+				writeFiles: [{ path: `changes/${id}/tests.json`, content: JSON.stringify({ version: 1, reason: 'looks_only' }) }]
+			},
+			{
+				name: 'clean',
+				match: 'the clean code stage',
+				reply: 'I made the change again cleanly.',
+				writeFiles: [...madeAgain(NAMED, id), releaseSummary(id, 'Kinder words when the shop can not be reached.')]
+			},
+			attackRule(id, [], []),
+			...RULES
+		]
+	});
+	await pressRelease();
+	expect(await releaseEnded(request)).toMatchObject({ outcome: 'ready', stage: 'review' });
+
 	// Fixes over the limit go back to being tried, with the release and its fixes
 	await control(request, '/rules', {
 		rules: [{
