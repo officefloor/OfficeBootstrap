@@ -104,7 +104,7 @@ The rules of OfficeCloud apply here too: see `~/OfficeCloud/CLAUDE.md`. In parti
 * Publishing `site/configuration.json` upgrades every person on their next start. Upgrades are planned, monthly or quarterly, so merging only moves `main` forward: see Upgrading people in [docs/design.md](docs/design.md).
 * While developing, the configuration may pin an image's next version before it is released. CI's end to end test then loads it from the artifact its repository's build of `main` keeps, with `e2e/fetch-image.sh`, which needs the secret `IMAGE_ARTIFACTS_TOKEN`. The mock's version is pinned in `e2e/build/mock-image`.
 * Resources the native program reads must be listed in `src/main/resources/META-INF/native-image/net.officefloor.bootstrap/officebootstrap/reachability-metadata.json`.
-* CI is `.github/workflows/build.yml`. A tag `v*` releases to GitHub Releases. Mac signing and notarising run there on every push but not for pull requests. Windows signing is written there, commented out until its certificate is registered.
+* CI is `.github/workflows/build.yml`. A tag `v*` releases to GitHub Releases. The Mac program is signed there on every push but not for pull requests, and notarised only for a release. Windows signing is written there, commented out until its certificate is registered.
 
 ## Status
 

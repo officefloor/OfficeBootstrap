@@ -3,7 +3,8 @@
 #   Every push and pull request: build, test and try the program on each system.
 #   A tag such as v0.1.0:        also publish the programs to GitHub Releases.
 #
-# The Mac program is signed and notarised on every push, but not for pull requests.
+# The Mac program is signed on every push, but not for pull requests, and
+# notarised only for a release.
 # Signing on Windows is written below but commented out, until its certificate
 # is registered. See docs/design.md, "Signing".
 
@@ -318,30 +319,44 @@ jobs:
           pnpm exec playwright install chromium
           pnpm exec playwright test --project=setup
 
-      # Apple checks the signed program. A bare program cannot have Apple's answer
-      # stapled to it, so the Mac asks Apple online when it is first opened.
-      # Wrapping it in an .app, which can be stapled, is the next step.
+      # Apple checks the signed program, only for a release, as only a release is
+      # downloaded. Every push still signs it and tests the signed program.
+      # A bare program cannot have Apple's answer stapled to it, so the Mac
+      # asks Apple online when it is first opened. Wrapping it in an .app,
+      # which can be stapled, is the next step.
       - name: Notarise for Mac
-        if: github.event_name != 'pull_request'
+        if: startsWith(github.ref, 'refs/tags/v')
+        timeout-minutes: 70
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
+          AUTH=(--apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD")
           ditto -c -k officebootstrap "$RUNNER_TEMP/notarise.zip"
-          xcrun notarytool submit "$RUNNER_TEMP/notarise.zip" \
-            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
-            --password "$APPLE_APP_PASSWORD" --wait --output-format json \
-            | tee "$RUNNER_TEMP/notarise.json"
-          # notarytool can succeed even when Apple refuses the program, so its answer is checked
-          ID="$(plutil -extract id raw "$RUNNER_TEMP/notarise.json")"
-          STATUS="$(plutil -extract status raw "$RUNNER_TEMP/notarise.json")"
-          if [ "$STATUS" != "Accepted" ]; then
-            xcrun notarytool log "$ID" \
-              --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
-            echo "Apple did not accept the program: $STATUS"
-            exit 1
-          fi
+
+          # Its id is shown at once, so a submission still being checked can be followed
+          xcrun notarytool submit "$RUNNER_TEMP/notarise.zip" "${AUTH[@]}" \
+            --output-format json > "$RUNNER_TEMP/submit.json"
+          ID="$(plutil -extract id raw "$RUNNER_TEMP/submit.json")"
+          echo "Sent to Apple as submission $ID"
+
+          # Waits at most an hour, then asks Apple where it is, as notarytool
+          # can succeed even when Apple refuses the program
+          xcrun notarytool wait "$ID" "${AUTH[@]}" --timeout 1h || true
+          xcrun notarytool info "$ID" "${AUTH[@]}" --output-format json > "$RUNNER_TEMP/info.json"
+          STATUS="$(plutil -extract status raw "$RUNNER_TEMP/info.json")"
+          case "$STATUS" in
+            Accepted)
+              echo "Apple accepted the program" ;;
+            "In Progress")
+              echo "Apple is still checking submission $ID after an hour. Run this job again once it is accepted."
+              exit 1 ;;
+            *)
+              xcrun notarytool log "$ID" "${AUTH[@]}" || true
+              echo "Apple did not accept the program: $STATUS"
+              exit 1 ;;
+          esac
 
       - uses: actions/upload-artifact@v7
         with:
