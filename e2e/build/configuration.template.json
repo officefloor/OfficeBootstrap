@@ -71,7 +71,9 @@
 				"--env",
 				"OFFICEASSISTANT_AWS_EMULATOR_PORT=9397",
 				"--env",
-				"OFFICEASSISTANT_PIPELINE_ENDPOINT=http://127.0.0.1:17881"
+				"OFFICEASSISTANT_PIPELINE_ENDPOINT=http://127.0.0.1:17881",
+				"--env",
+				"OFFICECLOUD_DATABASE_LOCAL=127.0.0.1:5690"
 			],
 			"ready": "http://localhost:17878/api/status",
 			"timeoutSeconds": 120

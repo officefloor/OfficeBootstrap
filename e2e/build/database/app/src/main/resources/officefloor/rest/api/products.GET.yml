@@ -1,0 +1,4 @@
+# GET /api/products, answered by ProductsApi
+service:
+  class: app.ProductsApi
+  method: list

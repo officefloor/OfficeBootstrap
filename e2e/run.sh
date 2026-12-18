@@ -38,6 +38,9 @@
 # release pipeline, so CodePipeline is stood in for by e2e/build/pipeline, run
 # in the release pipeline's build image, public.ecr.aws/officefloor/officebuild,
 # which OfficeBuild's build-local.sh builds. Set OFFICEBUILD_IMAGE for another.
+# AWS Emulator's DSQL can not run the migrations, so the live database is stood
+# in for by PostgreSQL, sharing the network of OfficeAssistant's container,
+# which the stand in pipeline migrates and OfficeAssistant reads.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -58,6 +61,9 @@ REGISTRY="officeassistant-registry"
 SITE="officeassistant-site-e2e"
 AWS="officeassistant-aws-e2e"
 PIPELINE="officeassistant-pipeline-e2e"
+DATABASE="officeassistant-database-e2e"
+# Where the live database is, as OfficeCloud is told for the database run locally
+DATABASE_LOCAL="127.0.0.1:5690"
 LOCAL=false
 if [[ "$ASSISTANT_IMAGE" == *:local ]]; then
 	LOCAL=true
@@ -95,7 +101,7 @@ cleanup() {
 		echo "===== CodePipeline stand in log =====" >&2
 		docker logs --tail 80 "$PIPELINE" 2>&1 || true
 	fi
-	docker rm --force "$PIPELINE" officeassistant-e2e officeassistant-ai-e2e "$SITE" "$AWS" > /dev/null 2>&1 || true
+	docker rm --force "$PIPELINE" "$DATABASE" officeassistant-e2e officeassistant-ai-e2e "$SITE" "$AWS" > /dev/null 2>&1 || true
 	docker network disconnect officeassistant-e2e "$REGISTRY" > /dev/null 2>&1 || true
 	docker network rm officeassistant-e2e > /dev/null 2>&1 || true
 	rm -rf "$SETTINGS"
@@ -227,6 +233,12 @@ docker run --detach --name "$AWS" --network officeassistant-e2e \
 # OfficeAssistant's container, so it reaches AWS Emulator there, and
 # OfficeAssistant reaches it, both on 127.0.0.1. It is given only AWS
 # Emulator's folder, read only, for its keys and certificate.
+# The live database, standing in for the application's DSQL cluster in AWS. A
+# deploy migrates it, but never loads the seed data, as in AWS.
+docker run --detach --name "$DATABASE" --network container:officeassistant-e2e \
+	--env POSTGRES_USER=admin --env POSTGRES_DB=postgres --env POSTGRES_HOST_AUTH_METHOD=trust \
+	postgres:16 -c port="${DATABASE_LOCAL##*:}" > /dev/null
+
 REGISTRY_ENV=()
 if [[ "$USE_REGISTRY" == true ]]; then
 	REGISTRY_ENV=(--env "pnpm_config_registry=http://$REGISTRY:4873/" \
@@ -235,10 +247,17 @@ fi
 docker run --detach --name "$PIPELINE" --network container:officeassistant-e2e \
 	--volume "$PWD/e2e/build/pipeline:/pipeline:ro" \
 	--volume "$USER_FOLDER/.aws/emulator:/root/.aws/emulator:ro" \
-	"${REGISTRY_ENV[@]}" --env EMULATOR_PORT=9397 --entrypoint node \
+	"${REGISTRY_ENV[@]}" --env EMULATOR_PORT=9397 --env OFFICECLOUD_DATABASE_LOCAL="$DATABASE_LOCAL" \
+	--entrypoint node \
 	"$BUILD_IMAGE" /pipeline/server.cjs > /dev/null
 
-# Wait for both to answer
+# Wait for both to answer, and the live database
+for _ in $(seq 1 60); do
+	if docker exec "$DATABASE" pg_isready --quiet --port "${DATABASE_LOCAL##*:}" --username admin; then
+		break
+	fi
+	sleep 1
+done
 for _ in $(seq 1 60); do
 	if curl --fail --silent http://127.0.0.1:17878/api/status > /dev/null \
 		&& curl --fail --silent http://127.0.0.1:14502/health > /dev/null; then
@@ -260,6 +279,7 @@ curl --fail --silent http://127.0.0.1:14502/health > /dev/null
 	OFFICEAI_MOCK_CONTROL_URL=http://127.0.0.1:14502 \
 	OFFICEASSISTANT_AWS_CONTROL_URL=http://127.0.0.1:17880 \
 	OFFICEASSISTANT_DEV="$DEV_FOLDER" \
+	OFFICEASSISTANT_DATABASE="$DATABASE" \
 		pnpm exec playwright test --project=build "$@"
 )
 

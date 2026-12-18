@@ -314,18 +314,18 @@ const ENDPOINTS = [
  * The security stage's attack: each endpoint signed out and as the seed user,
  * the sign in itself with a wrong password, and the pages through the window.
  */
-function attackRule(id: string, findings: unknown[], files: { path: string; content: string }[]) {
+function attackRule(id: string, findings: unknown[], files: { path: string; content: string }[], endpoints = ENDPOINTS) {
 	const json = { 'Content-Type': 'application/json' };
 	const mcp = [
 		{ name: 'window.browser_snapshot', arguments: {} },
-		...ENDPOINTS.flatMap((attacked) => ['signed_out', SEEDED.username].map((as) => ({
+		...endpoints.flatMap((attacked) => ['signed_out', SEEDED.username].map((as) => ({
 			name: 'request',
 			arguments: { method: attacked.method, path: attacked.path, as, ...(attacked.body ? { headers: json, body: attacked.body } : {}) }
 		}))),
 		{ name: 'request', arguments: { method: 'POST', path: '/api/auth/login', as: 'signed_out', headers: json,
 			body: JSON.stringify({ username: SEEDED.username, password: 'not-the-password' }) } }
 	];
-	const attacks = ENDPOINTS.flatMap((attacked) => ['signed_out', SEEDED.username].map((as) => ({
+	const attacks = endpoints.flatMap((attacked) => ['signed_out', SEEDED.username].map((as) => ({
 		endpoint: attacked.endpoint, as, tried: `Sent ${attacked.endpoint} as ${as}`, outcome: 'allowed'
 	})));
 	return {
@@ -575,6 +575,252 @@ async function answered(page: Page, request: APIRequestContext, text: string | R
 	await expect(page.locator('.ai-answer').last()).toHaveText(text);
 	await expect(prompt).toHaveValue('');
 	await expect(page.getByRole('progressbar', { name: 'OfficeAssistant is working' })).toBeHidden();
+}
+
+/** The live database, standing in for the application's DSQL cluster in AWS, as run.sh starts it. */
+const DATABASE = 'officeassistant-database-e2e';
+
+/** Runs SQL on the live database, giving each row, its columns split by |. */
+function liveDatabase(sql: string): string[] {
+	return execFileSync('docker', ['exec', DATABASE, 'psql', '--port', '5690', '--username', 'admin', '--dbname', 'postgres',
+		'--tuples-only', '--no-align', '--set', 'ON_ERROR_STOP=1', '--command', sql], { encoding: 'utf8' })
+		.split('\n').filter((line) => line.length > 0);
+}
+
+/** The migrations applied to the live database, in order, leaving out any that failed. */
+function liveMigrations(): string[] {
+	return liveDatabase('SELECT script FROM flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank');
+}
+
+/** The columns of the live database's products. */
+function liveColumns(): string[] {
+	return liveDatabase("SELECT column_name FROM information_schema.columns WHERE table_name = 'product' ORDER BY column_name");
+}
+
+/** Flyway's checksum of a migration: a CRC32 of its lines, without their line breaks. */
+function flywayChecksum(content: string): number {
+	const table = Array.from({ length: 256 }, (_, n) => {
+		let c = n;
+		for (let k = 0; k < 8; k++) {
+			c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+		}
+		return c >>> 0;
+	});
+	let crc = 0xffffffff;
+	for (const byte of Buffer.from(content.replace(/^﻿/, '').split(/\r\n|\n|\r/).join(''), 'utf8')) {
+		crc = (table[(crc ^ byte) & 0xff] ^ (crc >>> 8)) >>> 0;
+	}
+	return (crc ^ 0xffffffff) | 0;
+}
+
+/** The migrations applied to the live database, as live.json on main keeps them for prototyping. */
+function keptLive(): { version: string; script: string; checksum: number }[] {
+	return JSON.parse(onMain('live.json') ?? '{}').applied;
+}
+
+/** The database, an entity of the shop's products, its first migration, and its seed data. */
+const DATABASE_FILES = filesOf(join(here, 'database'));
+const MIGRATIONS = 'app/src/main/resources/db/migration';
+const PRODUCT = 'app/src/main/java/app/Product.java';
+const PRODUCT_SEED = 'seed/database/1-products.sql';
+const V1 = `${MIGRATIONS}/V1__create_product.sql`;
+const V1_CONTENT = readFileSync(join(here, 'database', V1), 'utf8');
+
+/** A price added in a migration of its own, read as none for a product kept before. */
+const V2 = {
+	path: `${MIGRATIONS}/V2__add_product_price.sql`,
+	content: '-- What each product costs, added after the first release, allowing nulls and with no default\n'
+		+ 'ALTER TABLE product ADD COLUMN price NUMERIC(10, 2);\n'
+};
+/** The product with its price, no longer mapping its note, which is kept in the table for the code that is live. */
+const PRODUCT_PRICED = {
+	path: PRODUCT,
+	content: readFileSync(join(here, 'database', PRODUCT), 'utf8')
+		.replace('import java.util.UUID;', 'import java.math.BigDecimal;\nimport java.util.UUID;')
+		.replace('\tprivate String note;\n', '\t// Added after the first release, so a product kept before has none\n\tprivate BigDecimal price;\n')
+		.replace('\tpublic String getNote() {\n\t\treturn this.note;\n\t}\n', '\tpublic BigDecimal getPrice() {\n\t\treturn this.price;\n\t}\n')
+};
+/** The seed data with a price, keeping a product without one, so its default is tried. */
+const SEED_PRICED = {
+	path: PRODUCT_SEED,
+	content: readFileSync(join(here, 'database', PRODUCT_SEED), 'utf8')
+		.replace("(id, name) VALUES ('00000000-0000-0000-0000-000000000002', 'Bread')",
+			"(id, name, price) VALUES ('00000000-0000-0000-0000-000000000002', 'Bread', 4.50)")
+};
+/** The first migration, changed once live, which the database can never follow. */
+const V1_CHANGED = { path: V1, content: V1_CONTENT.replace('note VARCHAR(255)', 'note VARCHAR(255),\n\tprice NUMERIC(10, 2)') };
+/** The note removed, which waits for a release whose code no longer maps it. */
+const V3 = {
+	path: `${MIGRATIONS}/V3__remove_product_note.sql`,
+	content: '-- The note is no longer kept, as the code that is live no longer maps it\nALTER TABLE product DROP COLUMN note;\n'
+};
+/** The seed data once the note is gone. */
+const SEED_NO_NOTE = {
+	path: PRODUCT_SEED,
+	content: SEED_PRICED.content.replace("(id, name, note) VALUES ('00000000-0000-0000-0000-000000000001', 'Cake', 'Baked each morning')",
+		"(id, name) VALUES ('00000000-0000-0000-0000-000000000001', 'Cake')")
+};
+/** The id of a product the shop already keeps in its live database, which a migration adding it again can not use. */
+const TAKEN_ID = '00000000-0000-0000-0000-000000000003';
+const GIFT_CARD_ID = '00000000-0000-0000-0000-000000000004';
+/** A gift card added by a migration of data only. */
+function giftCard(file: string, id: string) {
+	return {
+		path: `${MIGRATIONS}/${file}`,
+		content: `-- A gift card, sold from the new year\nINSERT INTO product (id, name, price) VALUES ('${id}', 'Gift card', 20.00);\n`
+	};
+}
+/** A migration another computer released first, applied to the live database. */
+const COLOUR = {
+	path: `${MIGRATIONS}/V5__add_product_colour.sql`,
+	script: 'V5__add_product_colour.sql',
+	description: 'add product colour',
+	content: '-- The colour of each product\nALTER TABLE product ADD COLUMN colour VARCHAR(255);\n'
+};
+
+/** The tests of each change, failing without it, as the tests stage needs. */
+function productsTest(names: string[]) {
+	return {
+		path: 'tests/api/products.spec.ts',
+		content: `import { expect, test } from '../fixtures';
+
+test('the shop lists its products', async ({ request }) => {
+  const response = await request.get('/api/products');
+  expect(response.status()).toBe(200);
+  expect((await response.json()).map((product: { name: string }) => product.name)).toEqual(${JSON.stringify(names)});
+});
+`
+	};
+}
+const PRICES_TEST = {
+	path: 'tests/api/prices.spec.ts',
+	content: `import { expect, test } from '../fixtures';
+
+test('the shop says what bread costs', async ({ request }) => {
+  const response = await request.get('/api/products');
+  expect(response.status()).toBe(200);
+  const bread = (await response.json()).find((product: { name: string }) => product.name === 'Bread');
+  expect(bread.price).toBe(4.5);
+});
+`
+};
+
+/** The tests' own products, in the same folder as the seed data's, so a change to the seed data never breaks a test. */
+function testsProducts(seed: string) {
+	return { path: 'tests/data/database/1-products.sql', content: seed };
+}
+const SEED_FIRST = readFileSync(join(here, 'database', PRODUCT_SEED), 'utf8');
+
+/** The endpoints once the shop lists its products, each attacked. */
+const PRODUCT_ENDPOINTS = [...ENDPOINTS, { endpoint: 'GET /api/products', method: 'GET', path: '/api/products' }];
+
+/** The products' names, as the application run locally answers them. */
+function localProducts(): { name: string; price?: number }[] {
+	return JSON.parse(inContainer('curl', '--silent', '--insecure', 'https://localhost:8443/api/products'));
+}
+
+/** The change made again cleanly, with files changed from the prototype's, and others left out. */
+function madeAgainWith(id: string, changed: { path: string; content: string }[], left: string[] = []) {
+	return [...madeAgain(NAMED, id).filter((file) => !left.includes(file.path) && !changed.some((each) => each.path === file.path)),
+		...changed];
+}
+
+/** The rules of a release: its tests, the change made again cleanly, and the attack. */
+function releaseRules(id: string, tests: { path: string; content: string }[], cleaned: { path: string; content: string }[],
+	summary: string, more: object[] = [], cleanMcp: object[] = []) {
+	return [
+		{ name: 'tests', match: 'the tests stage', reply: 'I wrote a test of the change.', writeFiles: tests },
+		{ name: 'clean', match: 'the clean code stage', reply: 'I made the change again cleanly.',
+			writeFiles: [...cleaned, releaseSummary(id, summary)], mcp: cleanMcp },
+		attackRule(id, [], [], PRODUCT_ENDPOINTS),
+		...more,
+		...RULES
+	];
+}
+
+/** Presses Release, releasing anyway should it be a large change, giving the run before it. */
+async function pressReleaseOf(page: Page, request: APIRequestContext): Promise<number> {
+	const before = (await releaseState(request)).run;
+	await page.getByRole('button', { name: 'Release', exact: true }).click();
+	const anyway = page.getByRole('button', { name: 'Release anyway' });
+	await anyway.waitFor({ state: 'visible', timeout: 5_000 }).then(() => anyway.click(), () => undefined);
+	return before;
+}
+
+/** Says it looks good in final review, giving how going live ended. */
+async function looksGood(page: Page, request: APIRequestContext) {
+	const before = (await releaseState(request)).run;
+	await page.getByRole('button', { name: 'Looks good, release' }).click();
+	return nextRunEnded(request, before);
+}
+
+/**
+ * Starts a change: the person asks, the AI asks its lighter questions, the
+ * person answers, and the AI makes it, building it at once.
+ */
+async function startChange(page: Page, request: APIRequestContext, ask: string,
+	made: { reply: string; files: { path: string; content: string }[]; mcp: object[] }): Promise<string> {
+	await control(request, '/rules', { rules: [{ name: 'asked', match: ask, reply: 'Anything else I should know?' }, ...RULES] });
+	await send(page, ask);
+	await answered(page, request, 'Anything else I should know?');
+	const id = (await projects(request)).change.id;
+	expect((await projects(request)).change).toEqual({ stage: 'gathering', id, building: false, joining: false });
+	await control(request, '/rules', {
+		rules: [
+			{
+				name: 'requirements',
+				match: 'nothing more',
+				reply: 'Thank you. I have what I need to change it.',
+				writeFiles: [{ path: `changes/${id}/requirements.json`, content: requirements('change') }]
+			},
+			{
+				name: 'made',
+				match: 'Build what the requirements ask for.',
+				mode: 'exact',
+				reply: `${made.reply} {mcp}`,
+				writeFiles: made.files,
+				mcp: made.mcp
+			},
+			...RULES
+		]
+	});
+	const thanked = await page.locator('.ai-answer', { hasText: 'Thank you. I have what I need to change it.' }).count();
+	await send(page, 'Nothing more');
+	await expect(page.locator('.ai-answer', { hasText: 'Thank you. I have what I need to change it.' }))
+		.toHaveCount(thanked + 1, { timeout: 120_000 });
+	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
+		.toEqual({ stage: 'prototyping', id, building: true, joining: false });
+	await answered(page, request, new RegExp(`^${made.reply.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s\\S]*Built ${NAMED}$`));
+	await tried(page, request, GOOD_MORNING);
+	return id;
+}
+
+/** Sends a prompt changing the prototype, which the AI builds, then tries it. */
+async function changePrototype(page: Page, request: APIRequestContext, ask: string, files: { path: string; content: string }[]) {
+	await control(request, '/rules', {
+		rules: [{ name: 'changed', match: ask, reply: 'I changed it. {mcp}', writeFiles: files, mcp: [{ name: 'build', arguments: {} }] },
+			...RULES]
+	});
+	await sendWhileTrying(page, request, ask);
+	await answered(page, request, new RegExp(`^I changed it\\.[\\s\\S]*Built ${NAMED}$`));
+	await tried(page, request, GOOD_MORNING);
+}
+
+/** What the clean code stage's tries of a change were told, and which rule answered. */
+async function cleanCodeTurns(request: APIRequestContext, id: string): Promise<{ text: string; rule: string }[]> {
+	const turns: { text: string; rule: string }[] = (await (await request.get(`${CONTROL}/record`)).json()).turns;
+	return turns.filter((turn) => turn.text.includes(`Release the change ${id}: the clean code stage`));
+}
+
+/** A file on main, or null when main has none. */
+function onMain(path: string): string | null {
+	try {
+		return execFileSync('git', ['-c', 'safe.directory=*', 'show', `main:${path}`],
+			{ cwd: join(DEV as string, NAMED), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+				env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
+	} catch {
+		return null;
+	}
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -886,7 +1132,42 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	});
 	const prototype = DEV ? git(join(DEV, NAMED), 'rev-parse', 'HEAD')[0] : '';
 
-	// A large change, with sign in added, is warned of first
+	// Releasing first reads what is live in AWS, so AWS's sign in opens, and the
+	// page says why, with AWS's sign in below it, and nothing started
+	await page.getByRole('button', { name: 'Release', exact: true }).click();
+	await expect(page.getByText('Releasing first reads what is live in your AWS account, so nothing already there is changed. '
+		+ 'A window has opened for you to sign in to AWS, or to create an account. Once you are signed in, press Release again.'))
+		.toBeVisible({ timeout: 30_000 });
+	await expect(page.getByRole('button', { name: "Open AWS's sign in again" })).toBeVisible();
+	await expect.poll(async () => (await awsSignIn(request)).opened, { timeout: 60_000 }).toBe(1);
+	expect((await releaseState(request)).outcome, 'Nothing started').not.toBe('running');
+
+	// The person signs in as the account's root user, with which AWS lets no
+	// tool take a role. So the page asks them for their own administrator.
+	await request.post(`${AWS_CONTROL}/control/sign-in`, { data: { as: 'root' } });
+	await expect(page.getByText(/You signed in to account 0000-0000-0000 as its owner\./)).toBeVisible({ timeout: 60_000 });
+	expect(await awsSignIn(request)).toMatchObject({ rootSessions: 1, revoked: 0 });
+	const administratorForm = page.locator('form.aws-administrator');
+	await administratorForm.getByLabel('User name').fill(AWS_ADMINISTRATOR.username);
+	await administratorForm.getByLabel('Password', { exact: true }).fill(AWS_ADMINISTRATOR.password);
+	await administratorForm.getByLabel('Password again').fill('Something-else-1');
+	await administratorForm.getByRole('button', { name: 'Make my administrator' }).click();
+	await expect(administratorForm.getByText('The passwords differ. Type them again.')).toBeVisible();
+	await administratorForm.getByLabel('Password again').fill(AWS_ADMINISTRATOR.password);
+	await administratorForm.getByRole('button', { name: 'Make my administrator' }).click();
+
+	// Made, root's session ends, the web window forgets AWS's sign in, and AWS's
+	// sign in opens again, for the person to sign in as their administrator
+	await expect(page.getByText('Your administrator is made. In the web window, choose to sign in as an IAM user, '
+		+ `with account 0000-0000-0000, user name ${AWS_ADMINISTRATOR.username} and the password you chose.`))
+		.toBeVisible({ timeout: 120_000 });
+	await expect.poll(async () => (await awsSignIn(request)).opened, { timeout: 60_000 }).toBe(2);
+	expect(await awsSignIn(request)).toMatchObject({ revoked: 1, cookieSent: [false, false] });
+	await request.post(`${AWS_CONTROL}/control/sign-in`);
+	await expect.poll(async () => (await (await request.get(`${ASSISTANT}/api/aws`)).json()).state,
+		{ timeout: 120_000, intervals: [1_000] }).toBe('connected');
+
+	// Signed in, so pressed again. A large change, with sign in added, is warned of first
 	await page.getByRole('button', { name: 'Release', exact: true }).click();
 	await expect(page.getByText(/^This is a large change, of [\d,]+ lines, where 50 or more is large\./)).toBeVisible();
 	await page.getByRole('button', { name: 'Release anyway' }).click();
@@ -1018,51 +1299,11 @@ test('works through the questions, builds an application, fixes its mistake, rel
 		{ timeout: 30_000 });
 	expect(Number(await progress.getByRole('progressbar').getAttribute('aria-valuenow'))).toBeGreaterThanOrEqual(50);
 
-	// Secured, so going live needs AWS. Its sign in opens by itself, and the
-	// page says why, with nothing for the person to press.
-	await expect.poll(async () => (await releaseState(request)).outcome, { timeout: 1_200_000, intervals: [2_000] })
-		.toBe('needs_aws');
-	expect(await releaseState(request)).toMatchObject({ stage: 'going_live', status: 'not_connected' });
-	await expect(page.getByText('An AWS account is needed for OfficeAssistant to deploy your application, for everyone to use. '
-		+ 'A window has opened for you to sign in to AWS, or to create an account. '
-		+ 'Going live carries on by itself once you are signed in.')).toBeVisible({ timeout: 30_000 });
-	// In the release's progress, its bar greyed as it waits for the person
-	await expect(progress.locator('.release-progress-stage')).toHaveText('Stage 4 of 4: Going live');
-	await expect(progress.locator('.release-elapsed')).toHaveText('Waiting for you');
-	await expect(progress.getByRole('progressbar', { name: 'Waiting for you to sign in to AWS' })).toBeVisible();
-	await expect(progress.locator('.release-waiting')).toHaveCount(1);
-	await expect(progress.getByRole('button', { name: "Open AWS's sign in again" })).toBeVisible();
-	await expect.poll(async () => (await awsSignIn(request)).opened, { timeout: 60_000 }).toBe(1);
-	await expect(page.locator('.ai-answer', { hasText: 'I attacked your application.' })).toHaveCount(1);
-
-	// The person signs in as the account's root user, with which AWS lets no
-	// tool take a role. So the page asks them for their own administrator.
-	await request.post(`${AWS_CONTROL}/control/sign-in`, { data: { as: 'root' } });
-	await expect(page.getByText(/You signed in to account 0000-0000-0000 as its owner\./)).toBeVisible({ timeout: 60_000 });
-	expect(await awsSignIn(request)).toMatchObject({ rootSessions: 1, revoked: 0 });
-	expect(await releaseState(request), 'Waits, as not connected').toMatchObject({ outcome: 'needs_aws', status: 'not_connected' });
-	const administratorForm = page.locator('.connect-aws, .going-live').locator('form.aws-administrator');
-	await administratorForm.getByLabel('User name').fill(AWS_ADMINISTRATOR.username);
-	await administratorForm.getByLabel('Password', { exact: true }).fill(AWS_ADMINISTRATOR.password);
-	await administratorForm.getByLabel('Password again').fill('Something-else-1');
-	await administratorForm.getByRole('button', { name: 'Make my administrator' }).click();
-	await expect(administratorForm.getByText('The passwords differ. Type them again.')).toBeVisible();
-	await administratorForm.getByLabel('Password again').fill(AWS_ADMINISTRATOR.password);
-	await administratorForm.getByRole('button', { name: 'Make my administrator' }).click();
-
-	// Made, root's session ends, the web window forgets AWS's sign in, and AWS's
-	// sign in opens again, for the person to sign in as their administrator
-	await expect(page.getByText('Your administrator is made. In the web window, choose to sign in as an IAM user, '
-		+ `with account 0000-0000-0000, user name ${AWS_ADMINISTRATOR.username} and the password you chose.`))
-		.toBeVisible({ timeout: 120_000 });
-	await expect.poll(async () => (await awsSignIn(request)).opened, { timeout: 60_000 }).toBe(2);
-	expect(await awsSignIn(request)).toMatchObject({ revoked: 1, cookieSent: [false, false] });
-
-	// The person signs in as their administrator, in the web window. The account
-	// is still on AWS's Free account plan, so going live stops before anything
-	// is deployed.
-	await request.post(`${AWS_CONTROL}/control/sign-in`);
-	await expect.poll(async () => (await releaseState(request)).outcome, { timeout: 120_000, intervals: [1_000] })
+	// Secured, and signed in to AWS as the release started. The account is
+	// still on AWS's Free account plan, so going live stops before anything is
+	// deployed.
+	await expect(page.locator('.ai-answer', { hasText: 'I attacked your application.' })).toHaveCount(1, { timeout: 1_200_000 });
+	await expect.poll(async () => (await releaseState(request)).outcome, { timeout: 1_200_000, intervals: [1_000] })
 		.toBe('paused');
 	expect(await releaseState(request)).toMatchObject({ stage: 'going_live', status: 'free_account_plan', attempt: 1 });
 	if (DEV) {
@@ -1562,6 +1803,201 @@ test('releases a change only once its release passes, going back otherwise', asy
 	}
 });
 
+test('keeps the person\'s data in the database as the application changes, going back otherwise', async ({ page, request }) => {
+	test.skip(!DEV, 'Needs the folder of the projects');
+	test.setTimeout(7_200_000);
+	const named = join(DEV as string, NAMED);
+	const back = 'Your change is back as it was, so you can keep trying it, then press Release again.';
+	const reviewedBack = 'Your change, made again cleanly with its fixes, is back to being tried, so you can keep trying it, then press Release again.';
+	await page.goto(ASSISTANT);
+	await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeEnabled({ timeout: 60_000 });
+	expect((await projects(request)).change, 'Removed from AWS before').toMatchObject({ stage: 'released' });
+
+	// The database is added, with the shop's products, its first migration and
+	// its seed data, then released, setting up the release pipeline afresh
+	const first = await startChange(page, request, 'Please keep our products in a database', {
+		reply: 'I keep your products in a database.',
+		files: DATABASE_FILES,
+		mcp: [{ name: 'live_migrations', arguments: {} }, { name: 'add_component', arguments: { name: 'database' } },
+			{ name: 'build', arguments: {} }]
+	});
+	expect((await calls(request, 'made'))[0], 'Nothing live yet, so every migration is its own')
+		.toEqual(['live_migrations', 'no_database', false]);
+	expect(localProducts().map((product) => product.name), 'Seeded when run locally').toEqual(['Bread', 'Cake']);
+	await control(request, '/rules', {
+		rules: releaseRules(first, [productsTest(['Bread', 'Cake']), testsProducts(SEED_FIRST)], madeAgain(NAMED, first), 'The shop keeps its products.')
+	});
+	expect(await nextRunEnded(request, await pressReleaseOf(page, request))).toMatchObject({ outcome: 'ready', stage: 'review' });
+	expect(await looksGood(page, request)).toMatchObject({ outcome: 'live', stage: 'ready' });
+	{
+		// Sign in was made again, with no administrator
+		const administrator = page.locator('.first-administrator');
+		await expect(administrator).toBeVisible({ timeout: 30_000 });
+		await administrator.getByLabel('User name').fill(ADMINISTRATOR.username);
+		await administrator.getByLabel('Password', { exact: true }).fill(ADMINISTRATOR.password);
+		await administrator.getByLabel('Password again').fill(ADMINISTRATOR.password);
+		await administrator.getByRole('button', { name: 'Add' }).click();
+		await expect(administrator).toHaveCount(0, { timeout: 600_000 });
+	}
+	// Migrated in AWS, where the seed data never goes, and the history kept
+	// with the checksum Flyway gave it
+	expect(liveMigrations()).toEqual(['V1__create_product.sql']);
+	expect(liveDatabase('SELECT count(*) FROM product'), 'No seed data').toEqual(['0']);
+	expect(keptLive()).toEqual([expect.objectContaining({ script: 'V1__create_product.sql', checksum: flywayChecksum(V1_CONTENT) })]);
+	expect(onMain(V1)).toBe(V1_CONTENT);
+	// People use it, so the shop keeps a product of its own, with a note
+	liveDatabase("INSERT INTO product (id, name, note) VALUES ('00000000-0000-0000-0000-0000000000aa', 'Scones', 'With jam')");
+
+	// The next change adds a price in a second migration, keeping the seed data
+	// matching, and stops mapping the note, which stays in the table
+	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
+		.toEqual({ stage: 'released', id: null, building: false, joining: false });
+	const second = await startChange(page, request, 'Please show what each product costs', {
+		reply: 'I added the prices.',
+		files: [PRODUCT_PRICED, V2, SEED_PRICED],
+		mcp: [{ name: 'live_migrations', arguments: {} }, { name: 'build', arguments: {} }]
+	});
+	// Told the first migration is live, from live.json on main, with no AWS sign in
+	expect((await calls(request, 'made'))[0]).toEqual(['live_migrations', 'live', false]);
+	expect(await mcpContent(request, 'made', 'live_migrations')).toContain('V1__create_product.sql');
+	expect(localProducts().find((product) => product.name === 'Bread')?.price).toBe(4.5);
+
+	// Made again cleanly with the first migration changed, which the live
+	// database can not follow, three times, telling the AI which, before any
+	// check runs
+	await control(request, '/rules', {
+		rules: releaseRules(second, [PRICES_TEST, testsProducts(SEED_PRICED.content)], madeAgainWith(second, [V1_CHANGED]), 'Each product says what it costs.',
+			[], [{ name: 'live_migrations', arguments: {} }])
+	});
+	expect(await nextRunEnded(request, await pressReleaseOf(page, request)))
+		.toMatchObject({ outcome: 'went_back', stage: 'clean_code', status: 'migration_changed' });
+	// Told what is live as read from AWS as the release started, so the AI
+	// changing the first migration all the same is caught
+	expect(await calls(request, 'clean')).toEqual([['live_migrations', 'live', false]]);
+	expect(await mcpContent(request, 'clean', 'live_migrations')).toContain('V1__create_product.sql');
+	await expect(page.locator('.ai-error').last())
+		.toHaveText(`Your change would change how your live application's database was already set up. ${back}`);
+	{
+		const cleaned = await cleanCodeTurns(request, second);
+		expect(cleaned.map((turn) => turn.rule)).toEqual(['clean', 'clean', 'clean']);
+		expect(cleaned.at(-1)!.text).toContain('The last try failed: migration_changed');
+		expect(cleaned.at(-1)!.text).toContain('Migration V1__create_product.sql was changed.');
+	}
+	await tried(page, request, GOOD_MORNING);
+
+	// Made again cleanly with the note removed in the same release that stops
+	// mapping it, so the code that is live would fail part way, three times
+	await control(request, '/rules', {
+		rules: releaseRules(second, [PRICES_TEST, testsProducts(SEED_PRICED.content)], madeAgainWith(second, [V3]), 'Each product says what it costs.')
+	});
+	expect(await nextRunEnded(request, await pressReleaseOf(page, request)))
+		.toMatchObject({ outcome: 'went_back', stage: 'clean_code', status: 'schema_cleaned_too_soon' });
+	await expect(page.locator('.ai-error').last()).toHaveText('Your change would remove from your database what your live '
+		+ `application still uses, while it is being replaced. ${back}`);
+	{
+		const cleaned = (await cleanCodeTurns(request, second)).slice(3);
+		expect(cleaned.map((turn) => turn.rule)).toEqual(['clean', 'clean', 'clean']);
+		expect(cleaned.at(-1)!.text).toContain('The last try failed: schema_cleaned_too_soon');
+		expect(cleaned.at(-1)!.text).toContain('After migration V3__remove_product_note.sql, the code that is live no longer matches the database');
+	}
+	expect(liveMigrations(), 'Nothing applied').toEqual(['V1__create_product.sql']);
+	await tried(page, request, GOOD_MORNING);
+
+	// Made again cleanly as prototyped, so it goes live, the note kept, with the shop's own product
+	await control(request, '/rules', {
+		rules: releaseRules(second, [PRICES_TEST, testsProducts(SEED_PRICED.content)], madeAgain(NAMED, second), 'Each product says what it costs.')
+	});
+	expect(await nextRunEnded(request, await pressReleaseOf(page, request))).toMatchObject({ outcome: 'ready', stage: 'review' });
+	expect(await looksGood(page, request)).toMatchObject({ outcome: 'live', stage: 'ready' });
+	expect(liveMigrations()).toEqual(['V1__create_product.sql', 'V2__add_product_price.sql']);
+	expect(liveColumns()).toEqual(['id', 'name', 'note', 'price']);
+	expect(liveDatabase("SELECT name, note FROM product WHERE name = 'Scones'")).toEqual(['Scones|With jam']);
+	expect(onMain(V1), 'The first migration as it went live').toBe(V1_CONTENT);
+	expect(onMain(V2.path)).toBe(V2.content);
+	expect(keptLive().map((applied) => applied.script)).toEqual(['V1__create_product.sql', 'V2__add_product_price.sql']);
+
+	// The next change removes the note, now the code that is live no longer
+	// maps it, and adds a gift card in a migration of data only. The shop
+	// already keeps a product with the gift card's id, so its migration fails
+	// in AWS, after the note's migration applied.
+	liveDatabase(`INSERT INTO product (id, name) VALUES ('${TAKEN_ID}', 'Gift voucher')`);
+	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
+		.toEqual({ stage: 'released', id: null, building: false, joining: false });
+	const third = await startChange(page, request, 'Please sell gift cards, and stop keeping notes', {
+		reply: 'I added the gift card.',
+		files: [V3, giftCard('V4__add_gift_card.sql', TAKEN_ID), SEED_NO_NOTE],
+		mcp: [{ name: 'build', arguments: {} }]
+	});
+	expect(localProducts().map((product) => product.name)).toEqual(['Bread', 'Cake', 'Gift card']);
+	const tests = [productsTest(['Bread', 'Cake', 'Gift card']), testsProducts(SEED_NO_NOTE.content)];
+	const inChange = {
+		name: 'in change',
+		match: "The release pipeline's run in the person's AWS account failed",
+		reply: 'The gift card\'s migration adds a product by an id the shop already keeps. It needs changing.',
+		writeFiles: [{ path: '.release/going-live.json', content: JSON.stringify({ reason: 'in_change' }) }]
+	};
+	await control(request, '/rules', {
+		rules: releaseRules(third, tests, madeAgain(NAMED, third), 'Gift cards are sold.', [inChange])
+	});
+	expect(await nextRunEnded(request, await pressReleaseOf(page, request))).toMatchObject({ outcome: 'ready', stage: 'review' });
+	expect(await looksGood(page, request)).toMatchObject({ outcome: 'went_back', stage: 'going_live', status: 'deploy_failed' });
+	await expect(page.locator('.ai-error').last())
+		.toHaveText(`Your application could not be put on AWS, so it stays as it was. ${reviewedBack}`);
+	// The live code keeps running on what applied, the note gone, the shop's products kept
+	expect(liveMigrations()).toEqual(['V1__create_product.sql', 'V2__add_product_price.sql', 'V3__remove_product_note.sql']);
+	expect(liveColumns()).toEqual(['id', 'name', 'price']);
+	expect(liveDatabase('SELECT name FROM product ORDER BY name')).toEqual(['Gift voucher', 'Scones']);
+	// The release branch let go, so only the migration the database reached is
+	// put on main, for the next release to follow
+	expect(keptBranches().release).toBeUndefined();
+	expect(onMain(V3.path)).toBe(V3.content);
+	expect(onMain(`${MIGRATIONS}/V4__add_gift_card.sql`)).toBeNull();
+	expect(git(named, 'log', '-2', '--format=%s', 'main')).toEqual(['The database that is live is at V3__remove_product_note.sql',
+		`Keep the migration V3__remove_product_note.sql, applied by the release of the change ${third}`]);
+	expect(keptLive().map((applied) => applied.script), 'So prototyping keeps it, without AWS')
+		.toEqual(['V1__create_product.sql', 'V2__add_product_price.sql', 'V3__remove_product_note.sql']);
+	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
+		.toEqual({ stage: 'prototyping', id: third, building: false, joining: false });
+	await tried(page, request, GOOD_MORNING);
+
+	// The gift card gets its own id, which was never applied, so may change,
+	// and the release checks through the note's migration already applied
+	await changePrototype(page, request, 'Please give the gift card its own id', [giftCard('V4__add_gift_card.sql', GIFT_CARD_ID)]);
+	await control(request, '/rules', {
+		rules: releaseRules(third, tests, madeAgain(NAMED, third), 'Gift cards are sold.')
+	});
+	expect(await nextRunEnded(request, await pressReleaseOf(page, request))).toMatchObject({ outcome: 'ready', stage: 'review' });
+
+	// Another computer releases a migration first, while this change is in
+	// final review, so it is found under the release branch lock
+	expect(flywayChecksum(V2.content), 'As Flyway works it out').toBe(keptLive()[1].checksum);
+	liveDatabase(COLOUR.content.split('\n').filter((line) => !line.startsWith('--')).join(' '));
+	liveDatabase('INSERT INTO flyway_schema_history (installed_rank, version, description, type, script, checksum, installed_by,'
+		+ ` execution_time, success) SELECT max(installed_rank) + 1, '5', '${COLOUR.description}', 'SQL', '${COLOUR.script}',`
+		+ ` ${flywayChecksum(COLOUR.content)}, 'admin', 1, true FROM flyway_schema_history`);
+	expect(await looksGood(page, request)).toMatchObject({ outcome: 'went_back', stage: 'going_live', status: 'migration_missing' });
+	await expect(page.locator('.ai-error').last()).toHaveText('Another release changed your database since your change was checked, '
+		+ `so it was not put live. ${reviewedBack}`);
+	expect(liveDatabase(`SELECT count(*) FROM product WHERE id = '${GIFT_CARD_ID}'`), 'Never deployed').toEqual(['0']);
+	await tried(page, request, GOOD_MORNING);
+
+	// Made again cleanly with the other computer's migration, and the gift
+	// card's after it, so it goes live
+	await control(request, '/rules', {
+		rules: releaseRules(third, tests, madeAgainWith(third, [{ path: COLOUR.path, content: COLOUR.content }, giftCard('V6__add_gift_card.sql', GIFT_CARD_ID)],
+			[`${MIGRATIONS}/V4__add_gift_card.sql`]), 'Gift cards are sold.')
+	});
+	expect(await nextRunEnded(request, await pressReleaseOf(page, request))).toMatchObject({ outcome: 'ready', stage: 'review' });
+	expect(await looksGood(page, request)).toMatchObject({ outcome: 'live', stage: 'ready' });
+	expect(liveMigrations()).toEqual(['V1__create_product.sql', 'V2__add_product_price.sql', 'V3__remove_product_note.sql',
+		COLOUR.script, 'V6__add_gift_card.sql']);
+	expect(liveDatabase('SELECT name FROM product ORDER BY name')).toEqual(['Gift card', 'Gift voucher', 'Scones']);
+	expect(onMain(COLOUR.path)).toBe(COLOUR.content);
+	expect(onMain(`${MIGRATIONS}/V4__add_gift_card.sql`)).toBeNull();
+	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
+		.toEqual({ stage: 'released', id: null, building: false, joining: false });
+});
+
 test('asks the person to sign in while the AI is signed out', async ({ page, request }) => {
 	await page.goto(ASSISTANT);
 	await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeVisible();
@@ -1876,6 +2312,13 @@ function signInToSite(): { username: string; password: string; signedIn: boolean
 }
 
 /** What each of the last turn's calls of a rule answered: its status when it gives one, and whether it is an error. */
+/** What a tool answered in the mock's last turn of a rule. */
+async function mcpContent(request: APIRequestContext, rule: string, name: string): Promise<string> {
+	const turns: { rule: string; mcp: { name: string; content?: string }[] }[] =
+		(await (await request.get(`${CONTROL}/record`)).json()).turns;
+	return turns.filter((each) => each.rule === rule).at(-1)?.mcp.find((call) => call.name === name)?.content ?? '';
+}
+
 async function calls(request: APIRequestContext, rule: string): Promise<[string, string | null, boolean][]> {
 	const turns: { rule: string; mcp: { name: string; status?: string; isError?: boolean; error?: string }[] }[] =
 		(await (await request.get(`${CONTROL}/record`)).json()).turns;
@@ -1887,7 +2330,8 @@ async function calls(request: APIRequestContext, rule: string): Promise<[string,
 /** Opens OfficeAssistant's page, waiting for the AI's first question, as the project's questions are still asked. */
 /**
  * Starts OfficeAssistant's container again, as when the computer restarts.
- * The stand in for CodePipeline shares its network, so is started again too.
+ * The stand ins for CodePipeline and the live database share its network,
+ * so are started again too, the database keeping its data, as in AWS.
  * AWS Emulator runs inside it, so starts again empty.
  */
 async function startedAgain(request: APIRequestContext) {
@@ -1899,7 +2343,7 @@ async function startedAgain(request: APIRequestContext) {
 			return false;
 		}
 	}, { timeout: 120_000 }).toBe(true);
-	execFileSync('docker', ['restart', PIPELINE]);
+	execFileSync('docker', ['restart', PIPELINE, DATABASE]);
 }
 
 async function opened(page: Page) {
