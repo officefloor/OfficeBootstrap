@@ -654,6 +654,8 @@ const V3 = {
 	path: `${MIGRATIONS}/V3__remove_product_note.sql`,
 	content: '-- The note is no longer kept, as the code that is live no longer maps it\nALTER TABLE product DROP COLUMN note;\n'
 };
+/** The note's migration edited, once the live database has applied it, which it can never follow. */
+const V3_EDITED = { path: V3.path, content: V3.content.replace('DROP COLUMN note;', 'DROP COLUMN IF EXISTS note;') };
 /** The seed data once the note is gone. */
 const SEED_NO_NOTE = {
 	path: PRODUCT_SEED,
@@ -670,6 +672,12 @@ function giftCard(file: string, id: string) {
 		content: `-- A gift card, sold from the new year\nINSERT INTO product (id, name, price) VALUES ('${id}', 'Gift card', 20.00);\n`
 	};
 }
+/** A gift hamper, added by a migration of data only, whose deploy stops before the stacks. */
+const HAMPER = {
+	path: `${MIGRATIONS}/V7__add_gift_hamper.sql`,
+	script: 'V7__add_gift_hamper.sql',
+	content: "-- A gift hamper, sold for the holidays\nINSERT INTO product (id, name, price) VALUES ('00000000-0000-0000-0000-000000000005', 'Gift hamper', 45.00);\n"
+};
 /** A migration another computer released first, applied to the live database. */
 const COLOUR = {
 	path: `${MIGRATIONS}/V5__add_product_colour.sql`,
@@ -1960,6 +1968,30 @@ test('keeps the person\'s data in the database as the application changes, going
 		.toEqual({ stage: 'prototyping', id: third, building: false, joining: false });
 	await tried(page, request, GOOD_MORNING);
 
+	// Made again cleanly with the note's migration edited. No code that went
+	// live has it, but the live database applied it, so it can never change,
+	// and the AI is told so, three times
+	await control(request, '/rules', {
+		rules: releaseRules(third, tests, madeAgainWith(third, [V3_EDITED]), 'Gift cards are sold.', [],
+			[{ name: 'live_migrations', arguments: {} }])
+	});
+	expect(await nextRunEnded(request, await pressReleaseOf(page, request)))
+		.toMatchObject({ outcome: 'went_back', stage: 'clean_code', status: 'migration_changed' });
+	expect(await mcpContent(request, 'clean', 'live_migrations'), 'Read from AWS, though it never went live')
+		.toContain('V3__remove_product_note.sql');
+	await expect(page.locator('.ai-error').last())
+		.toHaveText(`Your change would change how your live application's database was already set up. ${back}`);
+	{
+		const cleaned = (await cleanCodeTurns(request, third)).slice(-3);
+		expect(cleaned.map((turn) => turn.rule)).toEqual(['clean', 'clean', 'clean']);
+		expect(cleaned.at(-1)!.text).toContain('The last try failed: migration_changed');
+		expect(cleaned.at(-1)!.text).toContain('Migration V3__remove_product_note.sql was changed.');
+	}
+	expect(liveMigrations(), 'Nothing applied').toEqual(['V1__create_product.sql', 'V2__add_product_price.sql',
+		'V3__remove_product_note.sql']);
+	expect(onMain(V3.path), 'As the database applied it').toBe(V3.content);
+	await tried(page, request, GOOD_MORNING);
+
 	// The gift card gets its own id, which was never applied, so may change,
 	// and the release checks through the note's migration already applied
 	await changePrototype(page, request, 'Please give the gift card its own id', [giftCard('V4__add_gift_card.sql', GIFT_CARD_ID)]);
@@ -1994,6 +2026,45 @@ test('keeps the person\'s data in the database as the application changes, going
 	expect(liveDatabase('SELECT name FROM product ORDER BY name')).toEqual(['Gift card', 'Gift voucher', 'Scones']);
 	expect(onMain(COLOUR.path)).toBe(COLOUR.content);
 	expect(onMain(`${MIGRATIONS}/V4__add_gift_card.sql`)).toBeNull();
+	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
+		.toEqual({ stage: 'released', id: null, building: false, joining: false });
+
+	// The next change adds a gift hamper. Its deploy migrates the live
+	// database, then fails in AWS before any stack changes, so the code that is
+	// live keeps running on what migrated, and going live pauses for the person
+	const fourth = await startChange(page, request, 'Please sell gift hampers', {
+		reply: 'I added the gift hamper.',
+		files: [HAMPER],
+		mcp: [{ name: 'build', arguments: {} }]
+	});
+	expect(localProducts().map((product) => product.name)).toEqual(['Bread', 'Cake', 'Gift card', 'Gift hamper']);
+	await control(request, '/rules', {
+		rules: releaseRules(fourth, [productsTest(['Bread', 'Cake', 'Gift card', 'Gift hamper']), testsProducts(SEED_NO_NOTE.content)],
+			madeAgain(NAMED, fourth), 'Gift hampers are sold.')
+	});
+	expect(await nextRunEnded(request, await pressReleaseOf(page, request))).toMatchObject({ outcome: 'ready', stage: 'review' });
+	const wentLive = git(named, 'rev-parse', 'main')[0];
+	pipelineControl('fail-after-migrating-next');
+	await page.getByRole('button', { name: 'Looks good, release' }).click();
+	await expect.poll(async () => (await releaseState(request)).status, { timeout: 1_200_000, intervals: [2_000] })
+		.toBe('in_aws');
+	expect(await releaseState(request)).toMatchObject({ stage: 'going_live', outcome: 'paused' });
+	await expect(page.locator('.ai-answer', { hasText: LOOKED_INTO }).last()).toBeVisible({ timeout: 30_000 });
+	const migrated = ['V1__create_product.sql', 'V2__add_product_price.sql', 'V3__remove_product_note.sql', COLOUR.script,
+		'V6__add_gift_card.sql', HAMPER.script];
+	expect(liveMigrations(), 'Migrated before the stacks').toEqual(migrated);
+	expect(liveDatabase('SELECT name FROM product ORDER BY name')).toEqual(['Gift card', 'Gift hamper', 'Gift voucher', 'Scones']);
+	expect(git(named, 'rev-parse', 'main')[0], 'Not live, so main is as it was').toBe(wentLive);
+	expect(onMain(HAMPER.path)).toBeNull();
+
+	// Changed in AWS, so tried again: checked again against the database, its
+	// own migration already applied, and put live, migrating nothing again
+	const pausedRun = (await releaseState(request)).run;
+	await page.getByRole('button', { name: 'Try again', exact: true }).click();
+	expect(await nextRunEnded(request, pausedRun)).toMatchObject({ outcome: 'live', stage: 'ready' });
+	expect(liveMigrations(), 'Applied once').toEqual(migrated);
+	expect(onMain(HAMPER.path)).toBe(HAMPER.content);
+	expect(keptLive().map((applied) => applied.script)).toEqual(migrated);
 	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
 		.toEqual({ stage: 'released', id: null, building: false, joining: false });
 });

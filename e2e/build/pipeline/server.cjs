@@ -21,6 +21,9 @@
 //
 // The test asks it, with POST /control/fail-next, to fail the next run's
 // deploy, as a deploy failing in AWS would, so the AI looks into why. With
+// POST /control/fail-after-migrating-next, the next run's deploy migrates the
+// database, then is stopped before it changes any stack, as a stack failing
+// in AWS would, so the code that is live keeps running on what migrated. With
 // POST /control/hold-release, given the change, it keeps a release branch in
 // CodeCommit for that change, as another computer releasing it would. With
 // POST /control/delete-repository it deletes the code's repository, as the
@@ -42,6 +45,13 @@ const WORK = '/tmp/pipeline';
 
 /** Runs whose deploy is failed, as the test asked. */
 let failing = 0;
+
+/** Runs whose deploy is failed after migrating, before the stacks, as the test asked. */
+let failingAfterMigrating = 0;
+
+/** What the deploy says once the work before the stacks, such as migrating, is done. */
+const BEFORE_STACKS = /^\[INFO\] Running \S+ before the stacks$/;
+const STACKS = /^\[INFO\] (Uploading code of |Code of .* already uploaded|Updating |Creating )/;
 
 /** The emulator's keys, read when first needed, as it writes them once started. */
 function keys() {
@@ -204,12 +214,23 @@ async function next(state) {
 			console.log(`Run ${run.id} fails its deploy, as the test asked`);
 			passed = false;
 		}
+		const stopping = passed && (failingAfterMigrating > 0);
+		if (stopping) {
+			failingAfterMigrating--;
+		}
+		const stopped = { migrated: false, before: false };
 		for (const command of passed ? commands(project.source.buildspec) : []) {
 			console.log(`Running command ${command}`);
-			if (await shell(command, source, env) !== 0) {
+			if (await shell(command, source, env, stopping ? stopped : null) !== 0) {
 				passed = false;
 				break;
 			}
+		}
+		if (stopping) {
+			// Failed whether or not it reached the stacks, so the test learns of it
+			console.log(stopped.before ? `Run ${run.id} stopped before the stacks, after migrating, as the test asked`
+				: `Run ${run.id} never reached the stacks after migrating, so fails all the same`);
+			passed = false;
 		}
 		deploy.status = passed ? 'Succeeded' : 'Failed';
 		run.status = passed ? 'Succeeded' : 'Failed';
@@ -238,10 +259,32 @@ function commands(buildspec) {
 	return found;
 }
 
-function shell(command, cwd, env) {
+function shell(command, cwd, env, stopped) {
 	return new Promise((resolve) => {
-		const child = spawn('sh', ['-c', command], { cwd, env, stdio: ['ignore', 'inherit', 'inherit'] });
-		child.on('close', (code) => resolve(code));
+		if (!stopped) {
+			const child = spawn('sh', ['-c', command], { cwd, env, stdio: ['ignore', 'inherit', 'inherit'] });
+			child.on('close', (code) => resolve(code));
+			return;
+		}
+
+		// Stopped once the work before the stacks is done, its own process group
+		// killed, so no stack is changed
+		const child = spawn('sh', ['-c', command], { cwd, env, stdio: ['ignore', 'pipe', 'inherit'], detached: true });
+		let partial = '';
+		child.stdout.on('data', (chunk) => {
+			process.stdout.write(chunk);
+			const lines = (partial + chunk.toString('utf8')).split('\n');
+			partial = lines.pop();
+			for (const line of lines) {
+				if (BEFORE_STACKS.test(line)) {
+					stopped.migrated = true;
+				} else if (stopped.migrated && !stopped.before && STACKS.test(line)) {
+					stopped.before = true;
+					process.kill(-child.pid, 'SIGKILL');
+				}
+			}
+		});
+		child.on('close', (code) => resolve(stopped.before ? 1 : code));
 	});
 }
 
@@ -488,6 +531,9 @@ async function holdRelease(state, change) {
 async function controlled(request, body) {
 	if (request.method === 'POST' && request.url === '/control/fail-next') {
 		failing++;
+		return null;
+	} else if (request.method === 'POST' && request.url === '/control/fail-after-migrating-next') {
+		failingAfterMigrating++;
 		return null;
 	} else if (request.method === 'POST' && request.url === '/control/hold-release') {
 		await holdRelease(only(), JSON.parse(body || '{}').change);
