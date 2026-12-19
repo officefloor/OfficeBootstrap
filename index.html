@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>OfficeAssistant setup</title>
+	<style>
+		:root { --text: #1d1d1b; --muted: #5f5f5a; --background: #f7f7f5; --accent: #1f5fbf; color-scheme: light dark; }
+		@media (prefers-color-scheme: dark) { :root { --text: #ededea; --muted: #a3a39c; --background: #161615; --accent: #7fb0ff; } }
+		body { margin: 0; background: var(--background); color: var(--text); font-family: system-ui, sans-serif; line-height: 1.5; }
+		main { max-width: 40rem; margin: 0 auto; padding: 2rem 1rem; }
+		a { color: var(--accent); }
+		.muted { color: var(--muted); }
+	</style>
+</head>
+<body>
+<main>
+	<h1>OfficeAssistant setup</h1>
+	<p>OfficeAssistant is your small business's own IT team for its online presence.</p>
+	<p>Download it for your computer, and run it:</p>
+	<ul>
+		<li><a href="https://github.com/officefloor/OfficeBootstrap/releases/latest/download/OfficeAssistant-linux-x64.tar.gz">Linux</a></li>
+		<li><a href="https://github.com/officefloor/OfficeBootstrap/releases/latest/download/OfficeAssistant-windows-x64.exe">Windows</a></li>
+		<li><a href="https://github.com/officefloor/OfficeBootstrap/releases/latest/download/OfficeAssistant-macos.zip">Mac</a></li>
+	</ul>
+	<p>It installs Docker and xpra where they are needed, starts OfficeAssistant and your AI, each in a container, and shows OfficeAssistant's browser window on your screen.</p>
+	<p>The architecture is in <a href="https://github.com/officefloor/OfficeAssistant/blob/main/docs/architecture.md">OfficeAssistant's documentation</a>.</p>
+	<p class="muted">Not ready yet. Linux comes first, then Windows, then Mac.</p>
+	<p class="muted">This site also holds the <a href="configuration.json">setup instructions</a> the download follows, including the image versions, so what it installs can change without a new download.</p>
+</main>
+</body>
+</html>
