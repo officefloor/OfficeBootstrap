@@ -11,6 +11,7 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { userInfo } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -728,6 +729,127 @@ function localProducts(): { name: string; price?: number }[] {
 }
 
 /** The change made again cleanly, with files changed from the prototype's, and others left out. */
+/** The files the person gives while prototyping, which they already use for their shop. */
+const PRICE_LIST = 'Price list.xlsx';
+const ORDER_FORM = 'Order form.pdf';
+const EXAMPLES = join(here, 'examples');
+const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+/** What the AI says each file holds, and how it changes the requirements, describing its shape only. */
+const SUMMARIES: Record<string, { holds: string; changes: string }> = {
+	[PRICE_LIST]: { holds: 'A sheet named Prices, with a Product and a Price column, one row for each product.',
+		changes: 'Each product shows its price, in the order of the sheet.' },
+	[ORDER_FORM]: { holds: 'A one page form asking for a name, a product, how many, and the day to collect.',
+		changes: 'An order asks for the same, in the same order.' }
+};
+
+/** A call of one of the example file tools, on OfficeAssistant's own MCP server. */
+function examples(name: string, args: Record<string, unknown> = {}) {
+	return { name: `examples.${name}`, arguments: args, server: 'officeassistant' };
+}
+
+/** The AI looks at a file the person gave, as OfficeAssistant asks, then gives back its summary. */
+function lookedAt(name: string) {
+	return {
+		name: `looked at ${name}`,
+		match: `I gave you the file \`${name}\` for this change.`,
+		reply: `I looked at ${name}. Your prices already match it.`,
+		mcp: [examples('list'), examples('read', { name }), examples('summary', { name, ...SUMMARIES[name] })]
+	};
+}
+
+/** The SHA 256 of a file's bytes. */
+function sha256(content: Buffer): string {
+	return createHash('sha256').update(content).digest('hex');
+}
+
+/** What each call of the last turn of a rule gave as files, by their digest. */
+async function givenFiles(request: APIRequestContext, rule: string): Promise<unknown[][]> {
+	const turns: { rule: string; mcp: { files?: unknown[] }[] }[] = (await (await request.get(`${CONTROL}/record`)).json()).turns;
+	return turns.filter((each) => each.rule === rule).at(-1)!.mcp.map((call) => call.files ?? []);
+}
+
+/** Commits holding a path, on any branch. */
+function commitsOf(folder: string, path: string): string[] {
+	return git(folder, 'log', '--all', '--format=%H', '--', path);
+}
+
+/**
+ * Gives the person's files to OfficeAssistant: the price list picked with Give
+ * a file, then the order form dropped onto the page. Each asks the AI to look
+ * at it, and its summary is kept in the change's requirements.
+ */
+async function giveExamples(page: Page, request: APIRequestContext, id: string) {
+	const named = join(DEV as string, NAMED);
+	const priceList = readFileSync(join(EXAMPLES, PRICE_LIST));
+	const orderForm = readFileSync(join(EXAMPLES, ORDER_FORM));
+	await control(request, '/rules', { rules: [lookedAt(PRICE_LIST), lookedAt(ORDER_FORM), ...RULES] });
+
+	// Picked, then looked at by the AI, as a prompt of the change
+	await expect(page.getByRole('button', { name: 'Give a file' })).toBeEnabled();
+	await page.locator('input[type="file"]').setInputFiles(join(EXAMPLES, PRICE_LIST));
+	await expect(page.locator('.person-said').last()).toHaveText(`I gave you the file ${PRICE_LIST}.`, { timeout: 30_000 });
+	await answered(page, request, `I looked at ${PRICE_LIST}. Your prices already match it.`);
+	expect(await calls(request, `looked at ${PRICE_LIST}`)).toEqual([
+		['examples.list', 'listed', false], ['examples.read', 'given', false], ['examples.summary', 'summarised', false]
+	]);
+	// Given whole, the same bytes as the person's file
+	expect((await givenFiles(request, `looked at ${PRICE_LIST}`))[1]).toEqual([{
+		type: 'resource', mimeType: XLSX, size: priceList.length, sha256: sha256(priceList),
+		uri: 'officeassistant://examples/Price+list.xlsx'
+	}]);
+	await expect(page.locator('.example-file', { hasText: PRICE_LIST })).toBeVisible();
+	await tried(page, request, GOOD_MORNING);
+
+	// Dropped onto the page
+	const dropped = await page.evaluateHandle(({ name, data }) => {
+		const transfer = new DataTransfer();
+		transfer.items.add(new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], name, { type: 'application/pdf' }));
+		return transfer;
+	}, { name: ORDER_FORM, data: orderForm.toString('base64') });
+	const workspace = page.locator('section.workspace');
+	await workspace.dispatchEvent('dragover', { dataTransfer: dropped });
+	await expect(page.getByText('Drop your files to give them to OfficeAssistant.')).toBeVisible();
+	await workspace.dispatchEvent('drop', { dataTransfer: dropped });
+	await expect(page.locator('.person-said').last()).toHaveText(`I gave you the file ${ORDER_FORM}.`, { timeout: 30_000 });
+	await answered(page, request, `I looked at ${ORDER_FORM}. Your prices already match it.`);
+	expect(await calls(request, `looked at ${ORDER_FORM}`)).toEqual([
+		['examples.list', 'listed', false], ['examples.read', 'given', false], ['examples.summary', 'summarised', false]
+	]);
+	expect((await givenFiles(request, `looked at ${ORDER_FORM}`))[1]).toEqual([{
+		type: 'resource', mimeType: 'application/pdf', size: orderForm.length, sha256: sha256(orderForm),
+		uri: 'officeassistant://examples/Order+form.pdf'
+	}]);
+	await expect(page.locator('.example-file')).toHaveText([/^Order form\.pdf/, /^Price list\.xlsx/]);
+	await tried(page, request, GOOD_MORNING);
+
+	// Each summary committed with its prompt, in the change's requirements, and
+	// the files kept only on this computer, never committed nor pushed
+	const requirementsFile = `changes/${id}/requirements.json`;
+	for (const at of ['HEAD', 'HEAD~1']) {
+		const changed = git(named, 'show', '--name-only', '--format=', at);
+		expect(changed).toContain(requirementsFile);
+		expect(changed.filter((path) => !path.startsWith(`changes/${id}/`)), 'Only the summary and the prompt').toEqual([]);
+	}
+	const by = { name: expect.any(String), login: LOGIN };
+	expect(JSON.parse(readFileSync(join(named, requirementsFile), 'utf8')).files).toEqual([
+		{ name: PRICE_LIST, kind: XLSX, size: priceList.length, by, summarised: expect.any(String), ...SUMMARIES[PRICE_LIST] },
+		{ name: ORDER_FORM, kind: 'application/pdf', size: orderForm.length, by, summarised: expect.any(String),
+			...SUMMARIES[ORDER_FORM] }
+	]);
+	expect(readFileSync(join(named, '.examples', PRICE_LIST))).toEqual(priceList);
+	expect(readFileSync(join(named, '.examples', ORDER_FORM))).toEqual(orderForm);
+	expect(commitsOf(named, '.examples'), 'Never committed').toEqual([]);
+	// Ignored, so nothing is left to commit but the usage of trying the change,
+	// which is committed with the next prompt
+	expect(git(named, 'status', '--porcelain').filter((line) => !/^\?\? changes\/[^/]+\/\d{4}\.usage\.jsonl$/.test(line)),
+		'Ignored, so nothing is left to commit').toEqual([]);
+	const head = git(named, 'rev-parse', 'HEAD')[0];
+	await expect.poll(() => keptBranches()[`change/${id}`], { timeout: 60_000 }).toBe(head);
+	expect(git(named, 'ls-tree', '-r', '--name-only', head).filter((path) => path.startsWith('.examples')),
+		'Never pushed').toEqual([]);
+}
+
 function madeAgainWith(id: string, changed: { path: string; content: string }[], left: string[] = []) {
 	return [...madeAgain(NAMED, id).filter((file) => !left.includes(file.path) && !changed.some((each) => each.path === file.path)),
 		...changed];
@@ -1893,6 +2015,10 @@ test('keeps the person\'s data in the database as the application changes, going
 	expect(await mcpContent(request, 'made', 'live_migrations')).toContain('V1__create_product.sql');
 	expect(localProducts().find((product) => product.name === 'Bread')?.price).toBe(4.5);
 
+	// The person gives the price list and order form they already use, so what
+	// is built matches how they work
+	await giveExamples(page, request, second);
+
 	// Made again cleanly with the first migration changed, which the live
 	// database can not follow, three times, telling the AI which, before any
 	// check runs
@@ -1960,6 +2086,13 @@ test('keeps the person\'s data in the database as the application changes, going
 		mcp: [{ name: 'build', arguments: {} }]
 	});
 	expect(localProducts().map((product) => product.name)).toEqual(['Bread', 'Cake', 'Gift card']);
+	// The files' summaries went live with the change that was given them, so
+	// this change's AI finds what each showed, without the files
+	expect(JSON.parse(onMain(`changes/${second}/requirements.json`) ?? '{}').files.map((file: { name: string }) => file.name))
+		.toEqual([PRICE_LIST, ORDER_FORM]);
+	expect(JSON.parse(readFileSync(join(named, 'changes', second, 'requirements.json'), 'utf8')).files[0].holds)
+		.toBe(SUMMARIES[PRICE_LIST].holds);
+	expect(commitsOf(named, '.examples'), 'Never committed, nor released').toEqual([]);
 	const tests = [productsTest(['Bread', 'Cake', 'Gift card']), testsProducts(SEED_NO_NOTE.content)];
 	const inChange = {
 		name: 'in change',
