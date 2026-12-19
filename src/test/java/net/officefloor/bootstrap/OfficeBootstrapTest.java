@@ -86,9 +86,11 @@ public class OfficeBootstrapTest {
 
 	private int run(String... args) {
 		for (int i = 0; i + 1 < args.length; i++) {
+			if (!this.isSigningFiles || !"--config".equals(args[i]) || args[i + 1].contains("://")) {
+				continue;
+			}
 			Path file = this.home.resolve(args[i + 1]);
-			if (this.isSigningFiles && "--config".equals(args[i]) && file.startsWith(this.home)
-					&& Files.isRegularFile(file)) {
+			if (file.startsWith(this.home) && Files.isRegularFile(file)) {
 				TestKey.signFile(file);
 			}
 		}
