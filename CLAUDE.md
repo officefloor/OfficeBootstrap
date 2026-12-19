@@ -118,6 +118,7 @@ The page is shown for at least 3 seconds, so a quick setup still leaves time to 
 On failure, shows a message for the person's AI.
 Proven natively on Linux with the local image, and with a stand in for xpra.
 Builds natively on Linux, Windows and Mac in GitHub Actions, and releases on a tag.
-Next: signing the configuration, publishing `bootstrap.officefloor.net`, and the AI container entry in the published configuration. The order of the wider work is Building it, in OfficeAssistant's `docs/lifecycle.md`.
+`bootstrap.officefloor.net` serves a placeholder page, over HTTPS, until the Site workflow first publishes `site/`.
+Next: signing the configuration, publishing it to `bootstrap.officefloor.net`, and the AI container entry in the published configuration. The order of the wider work is Building it, in OfficeAssistant's `docs/lifecycle.md`.
 
 Commit directly to `main`, only when asked.
