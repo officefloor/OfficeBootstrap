@@ -1,0 +1,50 @@
+# Puts the configuration's key pair in target/configuration-key, where the
+# build, the tests and the end to end tests take it from. For a release, the
+# key pair of its generation, from the secret, so the program released is the
+# one tested. Otherwise this build's own key, from the build-key artifact.
+#
+# The private key is written only to a file only this job can read, and is
+# never printed. Remove it with the cleanup input when the job is done.
+
+name: Configuration's key
+description: Puts the configuration's key pair in target/configuration-key
+
+inputs:
+  private-key:
+    description: The release's private key, from its secret, or empty for this build's own
+    required: false
+    default: ''
+  public-key:
+    description: The release's public key, which the private key must match
+    required: false
+    default: ''
+  cleanup:
+    description: Remove the key pair, as the job is done
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v8
+      if: inputs.cleanup != 'true' && inputs.private-key == ''
+      with:
+        name: build-key
+        path: target/configuration-key
+
+    - name: Release's key
+      if: inputs.cleanup != 'true' && inputs.private-key != ''
+      shell: bash
+      env:
+        PRIVATE_KEY: ${{ inputs.private-key }}
+        PUBLIC_KEY: ${{ inputs.public-key }}
+      run: |
+        umask 077
+        mkdir -p target/configuration-key
+        printf '%s\n' "$PRIVATE_KEY" > target/configuration-key/private.pem
+        printf '%s\n' "$PUBLIC_KEY" > target/configuration-key/public.txt
+
+    - name: Remove the key
+      if: inputs.cleanup == 'true'
+      shell: bash
+      run: rm -rf target/configuration-key

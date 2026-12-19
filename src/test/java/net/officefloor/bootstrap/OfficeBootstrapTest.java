@@ -54,6 +54,14 @@ public class OfficeBootstrapTest {
 		throw new IOException("No internet in tests");
 	};
 
+	private ConfigurationKey key = TestKey.key();
+
+	/**
+	 * Whether a configuration file a test writes is signed, as one kept here is
+	 * by the build.
+	 */
+	private boolean isSigningFiles = true;
+
 	private Path downloaded;
 
 	@BeforeEach
@@ -77,12 +85,20 @@ public class OfficeBootstrapTest {
 	}
 
 	private int run(String... args) {
+		for (int i = 0; i + 1 < args.length; i++) {
+			Path file = this.home.resolve(args[i + 1]);
+			if (this.isSigningFiles && "--config".equals(args[i]) && file.startsWith(this.home)
+					&& Files.isRegularFile(file)) {
+				TestKey.signFile(file);
+			}
+		}
 		OfficeBootstrap.Environment environment = new OfficeBootstrap.Environment(this.computer,
 				(url, hosts, sha256) -> {
 					assertTrue(Downloader.isAllowed(java.net.URI.create(url).getHost(), hosts),
 							url + " must be from an allowed host " + hosts);
 					return this.downloaded;
-				}, (url) -> this.isAnswering, this.fetcher, this.person, this.home, "tester", "Linux", "amd64",
+				}, (url) -> this.isAnswering, this.fetcher, this.key, this.person, this.home, "tester", "Linux",
+				"amd64",
 				new PrintStream(this.output, true, StandardCharsets.UTF_8));
 		return new OfficeBootstrap(environment).run(args);
 	}
@@ -544,26 +560,162 @@ public class OfficeBootstrapTest {
 		assertFalse(this.computer.ran("xpra attach"));
 	}
 
+	/**
+	 * Serves the configuration at its address, with its signature.
+	 */
+	private void serve(String json, String signature) {
+		String location = this.key.location();
+		this.fetcher = (url) -> {
+			if (url.equals(location)) {
+				return json;
+			} else if (url.equals(location + ".sig")) {
+				return signature;
+			}
+			throw new IOException("Not found: " + url);
+		};
+	}
+
+	private void keep(String json, String signature) throws IOException {
+		Path folder = UserSettings.folder(this.home);
+		Files.createDirectories(folder);
+		Files.writeString(folder.resolve(UserSettings.CONFIGURATION_FILE), json);
+		Files.writeString(folder.resolve(UserSettings.CONFIGURATION_FILE + ".sig"), signature);
+	}
+
 	@Test
 	public void usesConfigurationFromLastTime() throws IOException {
-		Path kept = UserSettings.folder(this.home).resolve(UserSettings.CONFIGURATION_FILE);
-		Files.createDirectories(kept.getParent());
-		Files.copy(ConfigurationTest.PUBLISHED, kept);
+		String published = Files.readString(ConfigurationTest.PUBLISHED);
+		this.keep(published, TestKey.sign(published));
 		assertEquals(OfficeBootstrap.SUCCESS, this.run());
-		assertHeard(
-				"Could not reach " + Configuration.DEFAULT_LOCATION + ", so using the setup instructions from last time.");
+		assertHeard("Could not use the setup instructions from " + this.key.location()
+				+ ", so using those from last time.");
 	}
 
 	@Test
 	public void keepsConfigurationRead() throws IOException {
 		String published = Files.readString(ConfigurationTest.PUBLISHED);
-		this.fetcher = (url) -> {
-			assertEquals(Configuration.DEFAULT_LOCATION, url);
-			return published;
-		};
+		String signature = TestKey.sign(published);
+		this.serve(published, signature);
 		assertEquals(OfficeBootstrap.SUCCESS, this.run());
-		assertEquals(published,
-				Files.readString(UserSettings.folder(this.home).resolve(UserSettings.CONFIGURATION_FILE)));
+		Path folder = UserSettings.folder(this.home);
+		assertEquals(published, Files.readString(folder.resolve(UserSettings.CONFIGURATION_FILE)));
+		assertEquals(signature, Files.readString(folder.resolve(UserSettings.CONFIGURATION_FILE + ".sig")));
+	}
+
+	@Test
+	public void readsOwnGeneration() throws IOException {
+		this.key = ConfigurationKey.of("5", TestKey.publicKey());
+		String published = Files.readString(ConfigurationTest.PUBLISHED);
+		this.serve(published, TestKey.sign(published));
+		assertEquals(OfficeBootstrap.SUCCESS, this.run());
+		assertEquals("https://bootstrap.officefloor.net/5/configuration.json", this.key.location());
+	}
+
+	@Test
+	public void fileNotSigned() throws IOException {
+		this.isSigningFiles = false;
+		Path config = Files.copy(ConfigurationTest.PUBLISHED, this.home.resolve("unsigned.json"));
+		assertEquals(OfficeBootstrap.FAILED, this.run("--config", config.toString()));
+		assertHeard("its signature could not be read");
+		assertNull(this.computer.find("docker"), "Nothing run");
+	}
+
+	@Test
+	public void fileSignedByOther() throws IOException {
+		this.isSigningFiles = false;
+		Path config = Files.copy(ConfigurationTest.PUBLISHED, this.home.resolve("other.json"));
+		Files.writeString(Path.of(config + ".sig"), TestKey.signByOther(Files.readString(config)));
+		assertEquals(OfficeBootstrap.FAILED, this.run("--config", config.toString()));
+		assertHeard("not signed by OfficeAssistant");
+		assertNull(this.computer.find("docker"), "Nothing run");
+	}
+
+	@Test
+	public void fileAsksToUpgrade() throws IOException {
+		this.isSigningFiles = false;
+		Path config = Files.writeString(this.home.resolve("old.json"), "upgrade\n");
+		assertEquals(OfficeBootstrap.FAILED, this.run("--config", config.toString()));
+		assertHeard("Download the newest OfficeAssistant from https://bootstrap.officefloor.net/download/");
+	}
+
+	@Test
+	public void notSigned() throws IOException {
+		String published = Files.readString(ConfigurationTest.PUBLISHED);
+		this.serve(published, TestKey.signByOther(published));
+		assertEquals(OfficeBootstrap.FAILED, this.run());
+		assertHeard("not signed by OfficeAssistant");
+		assertNull(this.computer.find("docker"), "Nothing run");
+	}
+
+	@Test
+	public void changedSinceSigned() throws IOException {
+		String published = Files.readString(ConfigurationTest.PUBLISHED);
+		this.serve(published.replace(IMAGE, "example.com/other:1"), TestKey.sign(published));
+		assertEquals(OfficeBootstrap.FAILED, this.run());
+		assertHeard("not signed by OfficeAssistant");
+		assertNull(this.computer.find("docker"), "Nothing run");
+	}
+
+	@Test
+	public void noSignature() throws IOException {
+		String published = Files.readString(ConfigurationTest.PUBLISHED);
+		String location = this.key.location();
+		this.fetcher = (url) -> {
+			if (url.equals(location)) {
+				return published;
+			}
+			throw new IOException("Not found: " + url);
+		};
+		assertEquals(OfficeBootstrap.FAILED, this.run());
+		assertHeard("signature could not be read");
+		assertNull(this.computer.find("docker"), "Nothing run");
+	}
+
+	@Test
+	public void notSignedUsesSignedFromLastTime() throws IOException {
+		String published = Files.readString(ConfigurationTest.PUBLISHED);
+		this.keep(published, TestKey.sign(published));
+		this.serve(published.replace(IMAGE, "example.com/other:1"), TestKey.signByOther(published));
+		assertEquals(OfficeBootstrap.SUCCESS, this.run());
+		assertHeard("so using those from last time");
+		assertFalse(this.computer.ran("docker pull example.com/other:1"));
+	}
+
+	@Test
+	public void keptCopyChangedIsNotUsed() throws IOException {
+		String published = Files.readString(ConfigurationTest.PUBLISHED);
+		this.keep(published.replace(IMAGE, "example.com/other:1"), TestKey.sign(published));
+		assertEquals(OfficeBootstrap.FAILED, this.run());
+		assertHeard("Check this computer is connected to the internet");
+		assertNull(this.computer.find("docker"), "Nothing run");
+	}
+
+	@Test
+	public void upgradeRequired() throws IOException {
+		String published = Files.readString(ConfigurationTest.PUBLISHED);
+		this.keep(published, TestKey.sign(published));
+		this.serve("upgrade\n", "not needed");
+		assertEquals(OfficeBootstrap.FAILED, this.run());
+		assertHeard("Download the newest OfficeAssistant from " + ConfigurationKey.DOWNLOAD);
+		assertNull(this.computer.find("docker"), "Nothing run, not even what was kept from last time");
+	}
+
+	@Test
+	public void builtWithoutKey() throws IOException {
+		this.key = null;
+		this.fetcher = (url) -> {
+			throw new AssertionError("Nothing read without a key to check it: " + url);
+		};
+		assertEquals(OfficeBootstrap.FAILED, this.run());
+		assertHeard("built without the key that checks its setup instructions");
+	}
+
+	@Test
+	public void addressGivenIsChecked() throws IOException {
+		String published = Files.readString(ConfigurationTest.PUBLISHED);
+		this.fetcher = (url) -> url.endsWith(".sig") ? TestKey.signByOther(published) : published;
+		assertEquals(OfficeBootstrap.FAILED, this.run("--config", "https://example.com/configuration.json"));
+		assertHeard("not signed by OfficeAssistant");
 	}
 
 	@Test

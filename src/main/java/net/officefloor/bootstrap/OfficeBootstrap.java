@@ -82,6 +82,9 @@ public class OfficeBootstrap {
 	 * @param downloader {@link Downloader}.
 	 * @param readiness  {@link Readiness}.
 	 * @param fetcher    {@link ConfigurationSource.Fetcher}.
+	 * @param key        {@link ConfigurationKey} the configuration from its
+	 *                   address must be signed by, or <code>null</code> if built
+	 *                   without one.
 	 * @param person     {@link Person}.
 	 * @param home       Person's home folder.
 	 * @param userName   Person's user name on the computer.
@@ -90,8 +93,8 @@ public class OfficeBootstrap {
 	 * @param out        Where messages for the person are written.
 	 */
 	public record Environment(CommandRunner commands, Downloader downloader, Readiness readiness,
-			ConfigurationSource.Fetcher fetcher, Person person, Path home, String userName, String osName,
-			String osArch, PrintStream out) {
+			ConfigurationSource.Fetcher fetcher, ConfigurationKey key, Person person, Path home, String userName,
+			String osName, String osArch, PrintStream out) {
 
 		/**
 		 * Obtains the system, as named in the configuration.
@@ -176,7 +179,8 @@ public class OfficeBootstrap {
 
 		Environment environment = new Environment(commands,
 				Downloader.https(UserSettings.folder(home).resolve("downloads")), readiness,
-				ConfigurationSource.https(), person, home, System.getProperty("user.name", ""), osName,
+				ConfigurationSource.https(), ConfigurationKey.builtIn(), person, home,
+				System.getProperty("user.name", ""), osName,
 				System.getProperty("os.arch", ""), System.out);
 		int status = new OfficeBootstrap(environment).run(arguments.toArray(String[]::new));
 		if (browser != null) {
@@ -298,7 +302,9 @@ public class OfficeBootstrap {
 	public int run(String... args) {
 
 		// Read the arguments
-		String location = Configuration.DEFAULT_LOCATION;
+		// Its own generation's configuration, unless given another
+		ConfigurationKey key = this.environment.key();
+		String location = (key != null) ? key.location() : ConfigurationKey.SITE + "configuration.json";
 		for (int i = 0; i < args.length; i++) {
 			switch (args[i]) {
 			case "--version":
@@ -536,9 +542,9 @@ public class OfficeBootstrap {
 		this.partsTotal = 0;
 		this.progress("Checking the setup instructions");
 		ConfigurationSource.Loaded loaded = ConfigurationSource.load(location, this.environment.fetcher(),
-				this.environment.home());
+				this.environment.home(), this.environment.key());
 		if (loaded.isCached()) {
-			this.person.tell("Could not reach " + location + ", so using the setup instructions from last time.");
+			this.person.tell("Could not use the setup instructions from " + location + ", so using those from last time.");
 		}
 		Configuration configuration;
 		try {

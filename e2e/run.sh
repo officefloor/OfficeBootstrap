@@ -195,6 +195,15 @@ cat > "$TMP/bin/xdg-open" <<-EOF
 EOF
 chmod +x "$TMP/bin/xdg-open"
 
+# Signed with the build's own key, as the program follows only a signed configuration
+node -e '
+	const crypto = require("crypto");
+	const fs = require("fs");
+	const [file, key] = process.argv.slice(1);
+	const signature = crypto.sign(null, fs.readFileSync(file), crypto.createPrivateKey(fs.readFileSync(key, "utf8")));
+	fs.writeFileSync(file + ".sig", signature.toString("base64"));
+' "$CONFIG" "${OFFICEBOOTSTRAP_KEY:-target/configuration-key/private.pem}"
+
 # Start OfficeAssistant and the mock through the native program
 PATH="$TMP/bin:$PATH" "$OFFICEBOOTSTRAP" --config "$CONFIG" --console
 if ! grep --quiet --line-regexp "http://localhost:17878" "$TMP/opened" 2> /dev/null; then

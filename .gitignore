@@ -9,3 +9,6 @@
 **/.flattened-pom.xml
 
 /.claude/
+
+# Signatures with this build's own key, made by BuildKey
+*.json.sig

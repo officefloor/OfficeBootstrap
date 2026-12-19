@@ -4,6 +4,9 @@
 			"glob": "net/officefloor/bootstrap/version.properties"
 		},
 		{
+			"glob": "net/officefloor/bootstrap/configuration-key.properties"
+		},
+		{
 			"glob": "net/officefloor/bootstrap/page.html"
 		},
 		{

@@ -35,8 +35,12 @@
 	</issueManagement>
 
 	<properties>
-		<!-- Overridden by the release build from the tag, such as -Drevision=0.2.0 -->
+		<!-- The version in development. Release, run by hand, releases it as 0.2.0 -->
 		<revision>0.2.0-SNAPSHOT</revision>
+		<!-- The key checking the configuration, given only for a release. Any other build
+		     makes its own in target/configuration-key. See BuildKey -->
+		<configuration.generation></configuration.generation>
+		<configuration.publicKey></configuration.publicKey>
 		<!-- Only ever built by GraalVM 25, so not held to OfficeFloor's Java 17 -->
 		<maven.compiler.release>25</maven.compiler.release>
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -46,6 +50,7 @@
 		<surefire-version>3.7.0</surefire-version>
 		<jar-version>3.5.1</jar-version>
 		<native-maven-version>1.1.20</native-maven-version>
+		<exec-version>3.5.0</exec-version>
 		<junit-version>6.1.3</junit-version>
 	</properties>
 
@@ -89,6 +94,33 @@
 			</resource>
 		</resources>
 		<plugins>
+			<!-- The configuration's key, after the tests are compiled and before they run -->
+			<plugin>
+				<groupId>org.codehaus.mojo</groupId>
+				<artifactId>exec-maven-plugin</artifactId>
+				<version>${exec-version}</version>
+				<executions>
+					<execution>
+						<id>configuration-key</id>
+						<phase>process-test-classes</phase>
+						<goals>
+							<goal>java</goal>
+						</goals>
+						<configuration>
+							<mainClass>net.officefloor.bootstrap.BuildKey</mainClass>
+							<classpathScope>test</classpathScope>
+							<arguments>
+								<argument>key</argument>
+								<argument>--target=${project.build.directory}</argument>
+								<argument>--generation=${configuration.generation}</argument>
+								<argument>--public-key=${configuration.publicKey}</argument>
+								<argument>${project.basedir}/site/configuration.json</argument>
+								<argument>${project.basedir}/local/configuration.json</argument>
+							</arguments>
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-compiler-plugin</artifactId>

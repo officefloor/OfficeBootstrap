@@ -2,7 +2,8 @@
 #
 # Builds OfficeBootstrap and runs it, to try it out by hand on Linux.
 #
-#   ./try.sh               Build the native program, then run it
+#   ./try.sh               Build the native program, then run it, following
+#                          site/configuration.json, the configuration to be published
 #   ./try.sh --jvm         Run on the JVM instead, which skips the slower native build
 #                          and the tests, so the setup page opens in seconds
 #   ./try.sh --local       Follow local/configuration.json: the OfficeAssistant image built
@@ -18,6 +19,8 @@
 #   ./try.sh --version     Any other arguments are passed to the program
 #
 # Options can be combined, such as: ./try.sh --local --setup
+# The build has a key of its own, in target/configuration-key, which signs the
+# configuration followed, as the program follows only a signed one.
 # Uses the GraalVM pinned in .sdkmanrc, installed with: sdk env install
 
 set -euo pipefail
@@ -25,7 +28,8 @@ cd "$(dirname "$0")"
 
 # Run on the JVM or natively, and with the published or the local image
 NATIVE=true
-LOCAL=()
+CONFIG="$PWD/site/configuration.json"
+ARGS=()
 while [[ $# -gt 0 ]]; do
 	case "$1" in
 		--jvm)
@@ -33,14 +37,20 @@ while [[ $# -gt 0 ]]; do
 			shift
 			;;
 		--local)
-			LOCAL=(--config "$PWD/local/configuration.json")
+			CONFIG="$PWD/local/configuration.json"
 			shift
 			;;
+		--config)
+			CONFIG="$(realpath "$2")"
+			shift 2
+			;;
 		*)
-			break
+			ARGS+=("$1")
+			shift
 			;;
 	esac
 done
+LOCAL=(--config "$CONFIG")
 
 # Use the GraalVM pinned in .sdkmanrc, whatever Java is the default
 GRAALVM_VERSION="$(sed -n 's/^java=//p' .sdkmanrc)"
@@ -56,11 +66,13 @@ export PATH="$JAVA_HOME/bin:$PATH"
 if [[ "$NATIVE" == true ]]; then
 	echo "Building the native program. This takes about a minute."
 	mvn -B -q -Pnative package
+	java src/test/java/net/officefloor/bootstrap/BuildKey.java sign --target=target "$CONFIG"
 	echo
-	exec ./target/officebootstrap "${LOCAL[@]}" "$@"
+	exec ./target/officebootstrap "${LOCAL[@]}" "${ARGS[@]}"
 else
 	echo "Building OfficeBootstrap. The setup page opens as soon as it starts. This takes a few seconds."
 	mvn -B -q package -DskipTests
+	java src/test/java/net/officefloor/bootstrap/BuildKey.java sign --target=target "$CONFIG"
 	echo
-	exec java -cp target/classes net.officefloor.bootstrap.OfficeBootstrap "${LOCAL[@]}" "$@"
+	exec java -cp target/classes net.officefloor.bootstrap.OfficeBootstrap "${LOCAL[@]}" "${ARGS[@]}"
 fi

@@ -12,7 +12,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSyn
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ARCH, freePort, ProgramRun, SYSTEM } from '../support/program';
+import { ARCH, freePort, ProgramRun, signConfiguration, SYSTEM } from '../support/program';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const standins = join(here, 'standins');
@@ -81,6 +81,7 @@ class Home {
 			.replaceAll('__XPRA_PORT__', String(ports.xpra))
 			.replaceAll('__AI_XPRA_PORT__', String(ports.aiXpra))
 			.replaceAll('__SHA256__', sha256));
+		signConfiguration(this.config);
 	}
 
 	/** Runs the program in this home, following this home's configuration. */

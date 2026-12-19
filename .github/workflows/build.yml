@@ -1,10 +1,15 @@
-# Builds the native program on each system, and releases it when a version is tagged.
+# Builds the native program on each system.
 #
 #   Every push and pull request: build, test and try the program on each system.
-#   A tag such as v0.1.0:        also publish the programs to GitHub Releases.
+#   Run by hand:                 also notarise the Mac program, proving it without a release.
+#   Called by release.yml:       build the version being released, with its key.
 #
 # The Mac program is signed on every push, but not for pull requests, and
-# notarised only for a release, or when this is run by hand.
+# notarised only when run by hand, which includes a release.
+# A release is built and tested with its generation's key pair, from its secret,
+# so the program released is the one tested. Any other build has a key of its
+# own, generation 0, which signs the configurations it tests, so signing is
+# proven on every build. See docs/design.md, "The configuration's key".
 # Signing on Windows is written below but commented out, until its certificate
 # is registered. See docs/design.md, "Signing".
 
@@ -13,18 +18,53 @@ name: Build
 on:
   push:
     branches: [ main ]
-    tags: [ 'v*' ]
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: Version being released, such as 0.2.0
+        type: string
+        required: true
+      generation:
+        description: Generation of the configuration's key built in
+        type: string
+        required: true
+      public-key:
+        description: Base64 of the configuration's public key built in
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 jobs:
 
+  # One key for this build's programs, so the joined Mac program has one key, and
+  # the tests sign with it. Never trusted by a release
+  key:
+    name: Build's own key
+    if: ${{ !inputs.version }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Key
+        run: |
+          mkdir -p configuration-key
+          openssl genpkey -algorithm ed25519 -out configuration-key/private.pem
+          openssl pkey -in configuration-key/private.pem -pubout -outform DER | base64 -w0 > configuration-key/public.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: build-key
+          path: configuration-key
+          if-no-files-found: error
+
   # native-image cannot build for another system, so each is built on its own runner
   native:
     name: Native ${{ matrix.name }}
+    needs: key
+    # Also for a release, which makes no key of its own
+    if: ${{ !cancelled() && (needs.key.result == 'success' || needs.key.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
@@ -60,14 +100,27 @@ jobs:
           cache: 'maven'
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Version from the tag
-        if: startsWith(github.ref, 'refs/tags/v')
+      - uses: ./.github/actions/configuration-key
+        with:
+          private-key: ${{ secrets[format('CONFIGURATION_PRIVATE_KEY_{0}', inputs.generation)] }}
+          public-key: ${{ inputs.public-key }}
+
+      - name: Version, and the configuration's key
         shell: bash
-        run: echo "REVISION_ARG=-Drevision=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+        env:
+          VERSION: ${{ inputs.version }}
+          GENERATION: ${{ inputs.generation }}
+          PUBLIC_KEY: ${{ inputs.public-key }}
+        run: |
+          ARGS=""
+          if [[ -n "$VERSION" ]]; then
+            ARGS="-Drevision=$VERSION -Dconfiguration.generation=$GENERATION -Dconfiguration.publicKey=$PUBLIC_KEY"
+          fi
+          echo "BUILD_ARGS=$ARGS" >> "$GITHUB_ENV"
 
       - name: Build and test
         shell: bash
-        run: mvn -B -Pnative $REVISION_ARG package
+        run: mvn -B -Pnative $BUILD_ARGS package
 
       - name: Try the program
         shell: bash
@@ -97,8 +150,9 @@ jobs:
           pnpm exec playwright install --with-deps chromium
           pnpm exec playwright test --project=setup
 
+      # Never for a release, as the report holds what its key signed
       - name: Keep the setup report
-        if: failure()
+        if: failure() && !inputs.version
         uses: actions/upload-artifact@v7
         with:
           name: setup-report-${{ matrix.name }}
@@ -132,6 +186,11 @@ jobs:
       #     timestamp-rfc3161: http://timestamp.acs.microsoft.com
       #     timestamp-digest: SHA256
 
+      - uses: ./.github/actions/configuration-key
+        if: always()
+        with:
+          cleanup: 'true'
+
       - uses: actions/upload-artifact@v7
         with:
           name: officebootstrap-${{ matrix.name }}
@@ -153,6 +212,12 @@ jobs:
         with:
           name: officebootstrap-linux-x64
           path: target
+
+      # The key, which signs the configuration followed
+      - uses: ./.github/actions/configuration-key
+        with:
+          private-key: ${{ secrets[format('CONFIGURATION_PRIVATE_KEY_{0}', inputs.generation)] }}
+          public-key: ${{ inputs.public-key }}
 
       - name: Make the program runnable
         run: chmod +x target/officebootstrap
@@ -242,13 +307,19 @@ jobs:
           OFFICEASSISTANT_UNPUBLISHED_REPOSITORY: ${{ runner.temp }}/unpublished-m2
         run: ./e2e/run.sh
 
+      # Never for a release, as the report holds what its key signed
       - name: Keep the build report
-        if: failure()
+        if: failure() && !inputs.version
         uses: actions/upload-artifact@v7
         with:
           name: build-report
           path: e2e/playwright-report
           if-no-files-found: ignore
+
+      - uses: ./.github/actions/configuration-key
+        if: always()
+        with:
+          cleanup: 'true'
 
   # One program for both Apple silicon and Intel Macs, so there is one download
   macos-universal:
@@ -262,6 +333,12 @@ jobs:
         with:
           pattern: officebootstrap-macos-*
           path: built
+
+      # Both halves have the same key, which signs the setup test's configuration
+      - uses: ./.github/actions/configuration-key
+        with:
+          private-key: ${{ secrets[format('CONFIGURATION_PRIVATE_KEY_{0}', inputs.generation)] }}
+          public-key: ${{ inputs.public-key }}
 
       - name: Join into one program
         run: |
@@ -319,14 +396,15 @@ jobs:
           pnpm exec playwright install chromium
           pnpm exec playwright test --project=setup
 
-      # Apple checks the signed program, only for a release, as only a release is
-      # downloaded, or when this is run by hand, to prove notarising works before
-      # a release. Every push still signs it and tests the signed program.
+      # Apple checks the signed program only when run by hand: for a release, as
+      # only a release is downloaded, which release.yml runs by hand, or to prove
+      # notarising works before a release. Every push still signs it and tests
+      # the signed program.
       # A bare program cannot have Apple's answer stapled to it, so the Mac
       # asks Apple online when it is first opened. Wrapping it in an .app,
       # which can be stapled, is the next step.
       - name: Notarise for Mac
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch'
         timeout-minutes: 70
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -359,62 +437,13 @@ jobs:
               exit 1 ;;
           esac
 
+      - uses: ./.github/actions/configuration-key
+        if: always()
+        with:
+          cleanup: 'true'
+
       - uses: actions/upload-artifact@v7
         with:
           name: officebootstrap-macos-universal
           path: officebootstrap
           if-no-files-found: error
-
-  # Publishes the programs when a version is tagged
-  release:
-    name: Release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [ native, macos-universal ]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: officebootstrap-*
-          path: built
-
-      # Names carry no version, so .../releases/latest/download/<name> always gives the newest.
-      # People see OfficeAssistant, never OfficeBootstrap.
-      - name: Package
-        run: |
-          mkdir dist package
-
-          # Linux: in a .tar.gz, which keeps the program runnable
-          cp built/officebootstrap-linux-x64/officebootstrap package/officeassistant
-          chmod +x package/officeassistant
-          tar -czf dist/OfficeAssistant-linux-x64.tar.gz -C package officeassistant
-
-          # Windows: the program itself
-          cp built/officebootstrap-windows-x64/officebootstrap.exe dist/OfficeAssistant-windows-x64.exe
-
-          # Mac: one program for both chips, zipped to keep it runnable
-          mkdir package/macos
-          cp built/officebootstrap-macos-universal/officebootstrap package/macos/OfficeAssistant
-          chmod +x package/macos/OfficeAssistant
-          (cd package/macos && zip -q ../../dist/OfficeAssistant-macos.zip OfficeAssistant)
-
-          (cd dist && sha256sum * > SHA256SUMS.txt)
-          ls -la dist
-          cat dist/SHA256SUMS.txt
-
-      # Created as a draft, then published only once every file is attached,
-      # so nobody ever gets half a release
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          PRERELEASE=""
-          if [[ "$VERSION" == *-* ]]; then PRERELEASE="--prerelease"; fi
-          gh release create "$GITHUB_REF_NAME" dist/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "OfficeAssistant $VERSION" \
-            --generate-notes \
-            --draft $PRERELEASE
-          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false

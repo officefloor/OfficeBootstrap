@@ -2,6 +2,8 @@
 // writes so a test can read it.
 
 import { spawn, type ChildProcess } from 'node:child_process';
+import { createPrivateKey, sign } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +15,21 @@ const here = dirname(fileURLToPath(import.meta.url));
  */
 export const PROGRAM = process.env.OFFICEBOOTSTRAP
 	?? resolve(here, '..', '..', 'target', process.platform === 'win32' ? 'officebootstrap.exe' : 'officebootstrap');
+
+/**
+ * Private key of the build's own key, made by BuildKey while building: the
+ * program follows only a configuration it signs.
+ */
+export const KEY = process.env.OFFICEBOOTSTRAP_KEY
+	?? resolve(here, '..', '..', 'target', 'configuration-key', 'private.pem');
+
+/**
+ * Signs the configuration with the build's own key, into <file>.sig beside it.
+ */
+export function signConfiguration(file: string): void {
+	const signature = sign(null, readFileSync(file), createPrivateKey(readFileSync(KEY, 'utf8')));
+	writeFileSync(file + '.sig', signature.toString('base64'));
+}
 
 /**
  * The system and architecture, as the configuration names them.

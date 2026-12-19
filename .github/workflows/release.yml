@@ -1,0 +1,218 @@
+# Releases the program and the site, run by hand from the Actions page on main,
+# as a Maven release is. main is the source of truth, so its configuration goes
+# out with its program.
+#
+#   1. Takes the version in development from pom.xml, such as 0.2.0 from
+#      0.2.0-SNAPSHOT. For a minor or major release, or a release candidate
+#      such as 0.2.0-rc1, set the revision in pom.xml on main first
+#   2. Checks every image the configuration pins is released
+#   3. Builds the program with the current generation's key pair, from its
+#      secret, and runs every test with it, then signs and notarises it, so the
+#      program released is the one tested. Nothing is published unless all of
+#      it passes
+#   4. Publishes the release, then the site from the released commit, with its
+#      configuration signed under the current generation, then asks every older
+#      generation to upgrade, now there is a program to upgrade to
+#   5. Moves development to the next patch, such as 0.2.1-SNAPSHOT
+#
+# A release candidate publishes only the program, as it is never the latest
+# that people download. Make the key with New key first.
+# See docs/design.md, "The configuration's key".
+
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: release
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      ref: ${{ steps.version.outputs.ref }}
+      generation: ${{ steps.key.outputs.generation }}
+      public-key: ${{ steps.key.outputs.public-key }}
+    steps:
+      - name: Only from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "Release from main, not ${GITHUB_REF_NAME}"
+          exit 1
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Version
+        id: version
+        run: |
+          LAST=$(git tag --list 'v*' | sed -n 's/^v\([0-9]*\.[0-9]*\.[0-9]*\)$/\1/p' | sort -V | tail -n 1)
+          REVISION="$(sed -n 's|.*<revision>\(.*\)</revision>.*|\1|p' pom.xml | head -n 1)"
+          VERSION="${REVISION%-SNAPSHOT}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "Version $VERSION is not like 1.2.3, or 1.2.3-rc1 for a release candidate"
+            exit 1
+          fi
+          if git rev-parse --quiet --verify "refs/tags/v$VERSION" > /dev/null; then
+            echo "Version $VERSION is already released"
+            exit 1
+          fi
+          BASE="${VERSION%%-*}"
+          if [[ -n "$LAST" && ( "$BASE" == "$LAST" || "$(printf '%s\n%s\n' "$LAST" "$BASE" | sort -V | tail -n 1)" != "$BASE" ) ]]; then
+            echo "Version $VERSION must come after the last release, $LAST"
+            exit 1
+          fi
+          echo "Releasing $VERSION, after ${LAST:-no release}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      # Many versions share a generation, which only New key moves on
+      - name: Configuration's key
+        id: key
+        env:
+          GENERATION: ${{ vars.CONFIGURATION_GENERATION }}
+          PRIVATE_KEY: ${{ secrets[format('CONFIGURATION_PRIVATE_KEY_{0}', vars.CONFIGURATION_GENERATION)] }}
+        run: |
+          if [[ -z "$GENERATION" ]]; then
+            echo "There is no key yet. Run New key first."
+            exit 1
+          fi
+          if [[ -z "$PRIVATE_KEY" ]]; then
+            echo "The secret CONFIGURATION_PRIVATE_KEY_$GENERATION is missing. Run New key."
+            exit 1
+          fi
+          umask 077
+          printf '%s\n' "$PRIVATE_KEY" > "$RUNNER_TEMP/key.pem"
+          echo "public-key=$(openssl pkey -in "$RUNNER_TEMP/key.pem" -pubout -outform DER | base64 -w0)" >> "$GITHUB_OUTPUT"
+          rm -f "$RUNNER_TEMP/key.pem"
+          echo "generation=$GENERATION" >> "$GITHUB_OUTPUT"
+          echo "Releasing with the key of generation $GENERATION"
+
+      - name: Every image is released
+        run: .github/scripts/images-released.sh site/configuration.json
+
+  build:
+    name: Build
+    needs: version
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+      generation: ${{ needs.version.outputs.generation }}
+      public-key: ${{ needs.version.outputs.public-key }}
+    secrets: inherit
+
+  publish:
+    name: Publish
+    needs: [ version, build ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # Changes the site, so never at once with the Site workflow
+    concurrency: gh-pages
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      REF: ${{ needs.version.outputs.ref }}
+      GENERATION: ${{ needs.version.outputs.generation }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: officebootstrap-*
+          path: built
+
+      # Names carry no version, so .../releases/latest/download/<name> always gives the newest.
+      # People see OfficeAssistant, never OfficeBootstrap.
+      - name: Package
+        run: |
+          mkdir dist package
+
+          # Linux: in a .tar.gz, which keeps the program runnable
+          cp built/officebootstrap-linux-x64/officebootstrap package/officeassistant
+          chmod +x package/officeassistant
+          tar -czf dist/OfficeAssistant-linux-x64.tar.gz -C package officeassistant
+
+          # Windows: the program itself
+          cp built/officebootstrap-windows-x64/officebootstrap.exe dist/OfficeAssistant-windows-x64.exe
+
+          # Mac: one program for both chips, zipped to keep it runnable
+          mkdir package/macos
+          cp built/officebootstrap-macos-universal/officebootstrap package/macos/OfficeAssistant
+          chmod +x package/macos/OfficeAssistant
+          (cd package/macos && zip -q ../../dist/OfficeAssistant-macos.zip OfficeAssistant)
+
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          ls -la dist
+          cat dist/SHA256SUMS.txt
+
+      # Created as a draft, then published only once every file is attached,
+      # so nobody ever gets half a release
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PRERELEASE=""
+          if [[ "$VERSION" == *-* ]]; then PRERELEASE="--prerelease"; fi
+          gh release create "v$VERSION" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$REF" \
+            --title "OfficeAssistant $VERSION" \
+            --generate-notes \
+            --draft $PRERELEASE
+          gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false
+
+      - uses: actions/checkout@v7
+        if: ${{ !contains(env.VERSION, '-') }}
+        with:
+          ref: ${{ env.REF }}
+          path: main
+
+      - uses: actions/checkout@v7
+        if: ${{ !contains(env.VERSION, '-') }}
+        with:
+          ref: gh-pages
+          path: pages
+
+      # After the release, so a configuration needing it, and the older
+      # generations asked to upgrade, find it to download
+      - name: Publish the site
+        if: ${{ !contains(env.VERSION, '-') }}
+        env:
+          PRIVATE_KEY: ${{ secrets[format('CONFIGURATION_PRIVATE_KEY_{0}', needs.version.outputs.generation)] }}
+          MARK_OLDER: 'true'
+          MESSAGE: Release ${{ env.VERSION }}
+        run: main/.github/scripts/publish-site.sh main pages
+
+  next:
+    name: Develop the next version
+    needs: [ version, publish ]
+    # Not after a release candidate, which leads to its own release
+    if: ${{ !contains(needs.version.outputs.version, '-') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Next version
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          IFS=. read -r MAJOR MINOR PATCH <<< "$VERSION"
+          NEXT="$MAJOR.$MINOR.$((PATCH + 1))"
+          CURRENT="$(sed -n 's|.*<revision>\(.*\)</revision>.*|\1|p' pom.xml | head -n 1)"
+          if [[ "$(printf '%s\n%s\n' "${CURRENT%-SNAPSHOT}" "$NEXT" | sort -V | tail -n 1)" != "$NEXT" ]]; then
+            echo "The revision is already $CURRENT, after $NEXT"
+            exit 0
+          fi
+          sed -i "s|<revision>$CURRENT</revision>|<revision>$NEXT-SNAPSHOT</revision>|" pom.xml
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit --quiet --message "Develop $NEXT, after releasing $VERSION" pom.xml
+          git push origin HEAD:main

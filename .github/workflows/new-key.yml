@@ -1,0 +1,62 @@
+# Makes a new key for the configuration, run by hand from the Actions page.
+# Run it before the first release, or if a key may have leaked, then run Release.
+#
+#   1. Moves CONFIGURATION_GENERATION on, such as from 1 to 2
+#   2. Makes that generation's Ed25519 key pair, keeping it only as the secret
+#      CONFIGURATION_PRIVATE_KEY_<generation>. Nobody ever sees it
+#   3. Deletes the old generation's private key, as nothing signs with it again
+#
+# Nothing people run changes until Release: the old generation's configuration
+# stays as it is, signed with the old key. Release then publishes the new
+# generation's program and configuration, and only then asks the old
+# generation to upgrade. Until then, the Site workflow publishes to the new
+# generation, which no program reads yet, so run Release next.
+#
+# Needs the secret ROTATE_TOKEN: a fine grained token for this repository alone,
+# with Secrets and Variables read and write, as a workflow's own token can
+# change neither. See docs/design.md, "The configuration's key".
+
+name: New key
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never while releasing
+concurrency: release
+
+jobs:
+  key:
+    name: New key
+    runs-on: ubuntu-latest
+    steps:
+      - name: Only from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "Make a new key from main, not ${GITHUB_REF_NAME}"
+          exit 1
+
+      # The private key is written only to a file only this job can read, then
+      # to the secret, and is never printed
+      - name: New key
+        env:
+          GH_TOKEN: ${{ secrets.ROTATE_TOKEN }}
+          OLD: ${{ vars.CONFIGURATION_GENERATION || '0' }}
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "Add the secret ROTATE_TOKEN, a fine grained token for this repository with Secrets and Variables read and write, then run this again."
+            exit 1
+          fi
+          GENERATION=$((OLD + 1))
+          umask 077
+          KEY="$RUNNER_TEMP/configuration-key.pem"
+          openssl genpkey -algorithm ed25519 -out "$KEY"
+          gh secret set "CONFIGURATION_PRIVATE_KEY_$GENERATION" --repo "$GITHUB_REPOSITORY" < "$KEY"
+          rm -f "$KEY"
+          gh variable set CONFIGURATION_GENERATION --repo "$GITHUB_REPOSITORY" --body "$GENERATION"
+          if [[ "$OLD" != "0" ]]; then
+            gh secret delete "CONFIGURATION_PRIVATE_KEY_$OLD" --repo "$GITHUB_REPOSITORY" || true
+          fi
+          echo "Now at generation $GENERATION, after $OLD. Run Release next."

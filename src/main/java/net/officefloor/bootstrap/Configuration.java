@@ -44,11 +44,6 @@ public record Configuration(int version, String minimumBootstrap, String user, S
 	public static final int FORMAT_VERSION = 2;
 
 	/**
-	 * Default address of the configuration.
-	 */
-	public static final String DEFAULT_LOCATION = "https://bootstrap.officefloor.net/configuration.json";
-
-	/**
 	 * Systems a component can be installed or started on. The base system, such
 	 * as <code>mac</code>, applies to every architecture of it.
 	 */

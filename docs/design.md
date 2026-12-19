@@ -163,7 +163,21 @@ If the setup takes longer than 3 seconds, OfficeAssistant opens as soon as it is
 
 **Restarting only when needed.** Each container is labelled with a fingerprint of how it was started. Running again leaves it running if the image and the fingerprint match, and starts it again otherwise, such as after the configuration mounts a new folder.
 
-**Not yet:** the configuration is not yet signed. Before people use it, it will be signed with an Ed25519 key, kept as a GitHub Actions secret, with the public half built into the program, which then refuses any configuration not signed by it.
+### The configuration's key
+
+Whoever changes what `bootstrap.officefloor.net` serves could otherwise change what every person installs. So the configuration is signed, and the program follows it only if the signature is right.
+
+* **A key for each generation.** Each key is an Ed25519 key pair, and a number, its generation. A program has its generation's public key built in, and reads only its own generation's configuration, at `https://bootstrap.officefloor.net/<generation>/configuration.json`, with the signature in `configuration.json.sig` beside it. Java has Ed25519 with no dependency.
+* **Many versions share a generation.** Only New key moves it on. Every release builds with the current one, so its configuration reaches every version of that generation.
+* **Nobody sees the private key.** New key, run by hand, moves the variable `CONFIGURATION_GENERATION` on, makes that generation's key pair, keeps it only as the secret `CONFIGURATION_PRIVATE_KEY_<generation>`, and deletes the old generation's private key, as nothing signs with it again. A workflow's own token can not change secrets or variables, so New key uses `ROTATE_TOKEN`, a fine grained token for this repository alone, with Secrets and Variables read and write. It expires, so it is made again before then. Run New key before the first release, and whenever a key may have leaked, then Release.
+* **Nothing changes for people until Release.** After New key, the old generation's configuration stays as it was, signed with the old key. The Site workflow then publishes only to the new generation, which no program reads yet, so Release should follow soon.
+* **Release moves everyone on.** `main` is the source of truth, so Release publishes the program, then the site from the released commit, with its configuration signed under the current generation, then replaces every older generation's configuration with the word `upgrade`. So a new key and a new configuration go out together with the program. A program reading only that word asks the person to download the newest OfficeAssistant, from the address built into it. It trusts nothing else in that file, so the word needs no signature, and works even if a key is lost. The download address, `https://bootstrap.officefloor.net/download/`, is OfficeFloor's own, and sends people on to the latest release, so if the downloads ever move, only that redirect changes.
+* **Every generation is kept.** The `gh-pages` branch holds each generation's folder. Release and Site publish only the current one, with `.github/scripts/publish-site.sh`, and only Release asks older ones to upgrade, once there is a program to upgrade to.
+* **What it does not stop.** Someone holding both the site and the current private key could serve anything to that generation, and could stop it being told to upgrade. Someone holding only the site could serve an older signed configuration of the same generation. The private key is only in GitHub's secrets, so guard GitHub sign in, and the domain with a registrar lock and two factor sign in.
+* **Kept for when offline.** The last configuration followed is kept with its signature, in `~/.officeassistant/`, and is checked again before it is used. A configuration that is not signed is never followed, and the kept one is used instead if there is one.
+* **Files are checked too.** A configuration file given with `--config` is followed only if signed by the same key, in `<file>.sig` beside it.
+* **Every build other than a release has a key of its own.** `BuildKey`, run by Maven before the tests, makes a key pair in `target/configuration-key`, cleared with the build, as generation 0, builds it in, and signs `site/configuration.json` and `local/configuration.json` with it. The tests, `try.sh` and the end to end tests sign their configurations with it too. So the program checks a signature on every run, and signing is proven on every build before it goes live. In CI, one such key is shared by a build's jobs, so the joined Mac program has one key. No release trusts it.
+* **A release is tested with its own key.** Release puts the current generation's key pair from the secret in `target/configuration-key` of each job, so the program is built with it, and every test, the setup tests on each system and the end to end tests sign with it. The program tested is the program released, and nothing is published unless every test passes. The key pair is removed when each job ends, and a release keeps no test report, as a report holds what the key signed.
 
 ## The containers
 
@@ -261,15 +275,20 @@ Locally it builds both images from their repositories. In CI it uses the images 
 ## Releases
 
 Every push and pull request builds, tests and tries the program on each system.
-Pushing a tag such as `v0.2.0` also releases it:
+Release, `.github/workflows/release.yml`, run by hand on `main`, releases the version in development, the revision in `pom.xml` without `-SNAPSHOT`, as every release job does:
 
-1. Each system's program is built, tested and tried.
-2. The two Mac builds are joined.
-3. Each is packaged under the name people see, with `SHA256SUMS.txt`.
-4. A draft release is created with every file attached.
-5. Only then is it published, so nobody ever gets half a release.
+1. It checks every image the configuration pins is released.
+2. Each system's program is built, tested and tried, with the current generation's key, and the Mac program is signed and notarised. See [The configuration's key](#the-configurations-key).
+3. The two Mac builds are joined.
+4. Each is packaged under the name people see, with `SHA256SUMS.txt`.
+5. A draft release is created with every file attached, and tagged.
+6. Only then is it published, so nobody ever gets half a release.
+7. The site is published from the released commit, and every older generation is asked to upgrade.
+8. Development moves to the next patch, such as `0.2.1-SNAPSHOT`.
 
-A tag with a hyphen, such as `v0.2.0-rc1`, is published as a pre-release, which GitHub's "latest" skips.
+A version with a hyphen, such as `0.2.0-rc1`, set as the revision first, is published as a pre-release, which GitHub's "latest" skips. It publishes only the program, not the site, as people never download it.
+
+The Site workflow publishes the site alone, to upgrade the configuration without a new program, which may stay the same for some time, as it always starts the OfficeAssistant the configuration pins.
 
 File names carry no version, so the newest is always at:
 
@@ -289,7 +308,7 @@ Both are written in `.github/workflows/build.yml`. Mac signing is on. Windows si
 * Needs Apple Developer Program membership, US$99 a year. Joining as an organisation shows its name, and needs a D-U-N-S number.
 * `codesign` with the Developer ID certificate and the hardened runtime, then `notarytool` to have Apple check it, failing unless Apple accepts it.
 * Signed on every push, before the setup test, so the program tested is the one people get. Pull requests are not given the secrets, so their program is not signed.
-* Notarised only for a release, a tag `v*`, as only a release is downloaded, and Apple can take hours. Running `build.yml` by hand notarises too, so notarising is proven without a release. The submission's id is shown at once. After an hour the job stops, saying Apple is still checking, and is run again once Apple accepts it. A release is published only once Apple accepts its program.
+* Notarised only for a release, as only a release is downloaded, and Apple can take hours. Running `build.yml` by hand notarises too, so notarising is proven without a release. The submission's id is shown at once. After an hour the job stops, saying Apple is still checking, and is run again once Apple accepts it. A release is published only once Apple accepts its program.
 * The certificate is `Developer ID Application: Daniel Sagenschneider (Z8NACV4788)`, valid until 16 January 2028. Renew it before then, and replace `MACOS_CERTIFICATE_P12` and `MACOS_CERTIFICATE_PASSWORD`.
 * A native program needs no special permissions under the hardened runtime, as it makes no code while running.
 * A bare program cannot have Apple's answer stapled to it, so the Mac asks Apple online the first time it opens. The next step is wrapping it in an `.app` inside a `.dmg`, which can be stapled, and which opens without Terminal.
@@ -358,8 +377,7 @@ The page links to the files above.
 | Next | Why it waits |
 | --- | --- |
 | The AI container entries in the published `containers` | Need the `OfficeAI_` images published. The local configuration already offers Claude and Gemini |
-| Signing the configuration | Before people use it |
-| Publishing the configuration to `bootstrap.officefloor.net` | Needs OfficeAssistant's image released, and the configuration signed. The domain, its HTTPS and GitHub Pages already serve a placeholder page from the `gh-pages` branch, which the Site workflow replaces |
+| Publishing the configuration to `bootstrap.officefloor.net` | Needs OfficeAssistant's image released, then New key and the first Release, which publishes it. The domain, its HTTPS and GitHub Pages already serve a placeholder page from the `gh-pages` branch, which Release publishes over |
 | Updating itself, and the signed `latest.json` | Nothing to update until a second release |
 | The `.app` and `.dmg` for Mac, then Windows signing | Windows needs its certificate registered |
 | Windows and Mac steps in the configuration, proven on real computers | As decided: Linux first |

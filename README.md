@@ -80,7 +80,8 @@ See [e2e/README.md](e2e/README.md).
 
 ## Releasing
 
-Push a tag, such as `v0.2.0`.
+Run the Release workflow on `main` from the Actions page. It publishes the program, then the site with its configuration.
+Before the first release, and if a key may ever have leaked, run New key first. Release then moves everyone to the new release.
 GitHub Actions builds the program on Linux, Windows and Mac, and publishes them as a release.
 How it works is in [docs/design.md](docs/design.md).
 
