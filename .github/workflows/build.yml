@@ -4,7 +4,7 @@
 #   A tag such as v0.1.0:        also publish the programs to GitHub Releases.
 #
 # The Mac program is signed on every push, but not for pull requests, and
-# notarised only for a release.
+# notarised only for a release, or when this is run by hand.
 # Signing on Windows is written below but commented out, until its certificate
 # is registered. See docs/design.md, "Signing".
 
@@ -320,12 +320,13 @@ jobs:
           pnpm exec playwright test --project=setup
 
       # Apple checks the signed program, only for a release, as only a release is
-      # downloaded. Every push still signs it and tests the signed program.
+      # downloaded, or when this is run by hand, to prove notarising works before
+      # a release. Every push still signs it and tests the signed program.
       # A bare program cannot have Apple's answer stapled to it, so the Mac
       # asks Apple online when it is first opened. Wrapping it in an .app,
       # which can be stapled, is the next step.
       - name: Notarise for Mac
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         timeout-minutes: 70
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}

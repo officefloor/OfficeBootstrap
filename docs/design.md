@@ -289,7 +289,7 @@ Both are written in `.github/workflows/build.yml`. Mac signing is on. Windows si
 * Needs Apple Developer Program membership, US$99 a year. Joining as an organisation shows its name, and needs a D-U-N-S number.
 * `codesign` with the Developer ID certificate and the hardened runtime, then `notarytool` to have Apple check it, failing unless Apple accepts it.
 * Signed on every push, before the setup test, so the program tested is the one people get. Pull requests are not given the secrets, so their program is not signed.
-* Notarised only for a release, a tag `v*`, as only a release is downloaded, and Apple can take hours. The submission's id is shown at once. After an hour the job stops, saying Apple is still checking, and is run again once Apple accepts it. A release is published only once Apple accepts its program.
+* Notarised only for a release, a tag `v*`, as only a release is downloaded, and Apple can take hours. Running `build.yml` by hand notarises too, so notarising is proven without a release. The submission's id is shown at once. After an hour the job stops, saying Apple is still checking, and is run again once Apple accepts it. A release is published only once Apple accepts its program.
 * The certificate is `Developer ID Application: Daniel Sagenschneider (Z8NACV4788)`, valid until 16 January 2028. Renew it before then, and replace `MACOS_CERTIFICATE_P12` and `MACOS_CERTIFICATE_PASSWORD`.
 * A native program needs no special permissions under the hardened runtime, as it makes no code while running.
 * A bare program cannot have Apple's answer stapled to it, so the Mac asks Apple online the first time it opens. The next step is wrapping it in an `.app` inside a `.dmg`, which can be stapled, and which opens without Terminal.
