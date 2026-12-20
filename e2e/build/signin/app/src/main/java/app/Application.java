@@ -1,6 +1,6 @@
 package app;
 
-import net.officefloor.cloud.authentication.CognitoHttpSecurity;
+import net.officefloor.cloud.cognito.CognitoHttpSecurity;
 import net.officefloor.cloud.dynamodb.KeyValueStoreManagedObjectSource;
 import net.officefloor.cloud.secrets.SecretsManagedObjectSource;
 import net.officefloor.compile.spi.office.OfficeArchitect;

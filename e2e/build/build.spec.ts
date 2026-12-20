@@ -195,12 +195,14 @@ const RULES = [
 			{ name: 'window.browser_snapshot', arguments: {} }]
 	},
 	{
-		// Sign in from OfficeCloud's catalogue, with a sign in page and a seeded user
+		// Sign in from the catalogue: the base, and the password as its way of
+		// signing in, with a sign in page and a seeded user
 		name: 'signin',
 		match: 'let people sign in',
 		reply: 'I added sign in. {mcp}',
 		writeFiles: filesOf(join(here, 'signin')),
-		mcp: [{ name: 'list_components', arguments: {} }, { name: 'add_component', arguments: { name: 'authentication' } },
+		mcp: [{ name: 'list_components', arguments: {} }, { name: 'add_component', arguments: { name: 'cognito' } },
+			{ name: 'add_component', arguments: { name: 'password' } },
 			{ name: 'add_component', arguments: { name: 'key-value-store' } }, { name: 'build', arguments: {} }]
 	},
 	{
@@ -749,13 +751,82 @@ function examples(name: string, args: Record<string, unknown> = {}) {
 }
 
 /** The AI looks at a file the person gave, as OfficeAssistant asks, then gives back its summary. */
-function lookedAt(name: string) {
+function lookedAt(name: string, reply: string, built: { path: string; content: string }[] = []) {
 	return {
 		name: `looked at ${name}`,
 		match: `I gave you the file \`${name}\` for this change.`,
-		reply: `I looked at ${name}. Your prices already match it.`,
-		mcp: [examples('list'), examples('read', { name }), examples('summary', { name, ...SUMMARIES[name] })]
+		reply,
+		writeFiles: built,
+		mcp: [examples('list'), examples('read', { name }), examples('summary', { name, ...SUMMARIES[name] }),
+			...(built.length > 0 ? [{ name: 'build', arguments: {} }] : [])]
 	};
+}
+
+/** What the AI says once it has built the price list from the person's sheet. */
+const PRICES_BUILT = `I looked at ${PRICE_LIST}. Your page now lists each product with its price, in the columns of your sheet.`;
+/** What the AI says of the order form, which shows nothing to build yet. */
+const FORM_MATCHED = `I looked at ${ORDER_FORM}. Your shop takes no orders yet, so I kept it for when it does.`;
+
+/** The price list, in the columns of the person's sheet, its prices from the shop's own products, never copied from it. */
+const PRICE_LIST_PAGE = {
+	path: 'web/src/price-list.tsx',
+	content: `import { useQuery } from '@tanstack/react-query';
+
+// Each product with its price, in the columns of the shop's own price list
+type Priced = { name: string; price?: number | null };
+
+const productsQuery = {
+  queryKey: ['products'],
+  queryFn: async (): Promise<Priced[]> => {
+    const response = await fetch('/api/products', { headers: { Accept: 'application/json' } });
+    if (!response.ok) {
+      throw new Error(\`/api/products answered \${response.status}\`);
+    }
+    return (await response.json()) as Priced[];
+  }
+};
+
+export function PriceList() {
+  const products = useQuery(productsQuery);
+  if (!products.isSuccess) {
+    return null;
+  }
+  return (
+    <table aria-label="Prices">
+      <thead>
+        <tr>
+          <th>Product</th>
+          <th>Price</th>
+        </tr>
+      </thead>
+      <tbody>
+        {products.data.map((product) => (
+          <tr key={product.name}>
+            <td>{product.name}</td>
+            <td>{typeof product.price === 'number' ? product.price.toFixed(2) : ''}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+`
+};
+
+/** The shop's page as it is, showing the price list under its heading. */
+function withPriceList(): { path: string; content: string } {
+	const page = inContainer('cat', `/work/${NAMED}/${SIGN_IN_PAGE}`);
+	const listed = page.replace(/(import [^\n]* from '\.\.\/api';\n)/, "$1import { PriceList } from '../price-list';\n")
+		.replace(SHOP_HEADING, `${SHOP_HEADING}\n      <PriceList />`);
+	expect(listed, 'The page imports from the API, and has the shop\'s heading').toContain('<PriceList />');
+	expect(listed).toContain("import { PriceList } from '../price-list';");
+	return { path: SIGN_IN_PAGE, content: listed };
+}
+
+/** Each row of the price list, as the application's window shows it. */
+function windowPrices(): string[][] {
+	execFileSync('docker', ['cp', join(here, 'window-prices.cjs'), `${CONTAINER}:/tmp/window-prices.cjs`]);
+	return JSON.parse(inContainer('node', '/tmp/window-prices.cjs'));
 }
 
 /** The SHA 256 of a file's bytes. */
@@ -783,15 +854,20 @@ async function giveExamples(page: Page, request: APIRequestContext, id: string) 
 	const named = join(DEV as string, NAMED);
 	const priceList = readFileSync(join(EXAMPLES, PRICE_LIST));
 	const orderForm = readFileSync(join(EXAMPLES, ORDER_FORM));
-	await control(request, '/rules', { rules: [lookedAt(PRICE_LIST), lookedAt(ORDER_FORM), ...RULES] });
+	const built = [PRICE_LIST_PAGE, withPriceList()];
+	await control(request, '/rules', {
+		rules: [lookedAt(PRICE_LIST, PRICES_BUILT, built), lookedAt(ORDER_FORM, FORM_MATCHED), ...RULES]
+	});
 
 	// Picked, then looked at by the AI, as a prompt of the change
 	await expect(page.getByRole('button', { name: 'Give a file' })).toBeEnabled();
 	await page.locator('input[type="file"]').setInputFiles(join(EXAMPLES, PRICE_LIST));
 	await expect(page.locator('.person-said').last()).toHaveText(`I gave you the file ${PRICE_LIST}.`, { timeout: 30_000 });
-	await answered(page, request, `I looked at ${PRICE_LIST}. Your prices already match it.`);
-	expect(await calls(request, `looked at ${PRICE_LIST}`)).toEqual([
-		['examples.list', 'listed', false], ['examples.read', 'given', false], ['examples.summary', 'summarised', false]
+	await answered(page, request, PRICES_BUILT);
+	expect((await calls(request, `looked at ${PRICE_LIST}`)).map(([name, status, failed]) =>
+		name === 'build' ? [name, failed] : [name, status, failed])).toEqual([
+		['examples.list', 'listed', false], ['examples.read', 'given', false], ['examples.summary', 'summarised', false],
+		['build', false]
 	]);
 	// Given whole, the same bytes as the person's file
 	expect((await givenFiles(request, `looked at ${PRICE_LIST}`))[1]).toEqual([{
@@ -800,6 +876,9 @@ async function giveExamples(page: Page, request: APIRequestContext, id: string) 
 	}]);
 	await expect(page.locator('.example-file', { hasText: PRICE_LIST })).toBeVisible();
 	await tried(page, request, GOOD_MORNING);
+	// Built from the sheet's shape: its columns, with the shop's own products
+	// and prices, never the sheet's, so Cake still has none
+	expect(windowPrices()).toEqual([['Product', 'Price'], ['Bread', '4.50'], ['Cake', '']]);
 
 	// Dropped onto the page
 	const dropped = await page.evaluateHandle(({ name, data }) => {
@@ -812,7 +891,7 @@ async function giveExamples(page: Page, request: APIRequestContext, id: string) 
 	await expect(page.getByText('Drop your files to give them to OfficeAssistant.')).toBeVisible();
 	await workspace.dispatchEvent('drop', { dataTransfer: dropped });
 	await expect(page.locator('.person-said').last()).toHaveText(`I gave you the file ${ORDER_FORM}.`, { timeout: 30_000 });
-	await answered(page, request, `I looked at ${ORDER_FORM}. Your prices already match it.`);
+	await answered(page, request, FORM_MATCHED);
 	expect(await calls(request, `looked at ${ORDER_FORM}`)).toEqual([
 		['examples.list', 'listed', false], ['examples.read', 'given', false], ['examples.summary', 'summarised', false]
 	]);
@@ -826,10 +905,11 @@ async function giveExamples(page: Page, request: APIRequestContext, id: string) 
 	// Each summary committed with its prompt, in the change's requirements, and
 	// the files kept only on this computer, never committed nor pushed
 	const requirementsFile = `changes/${id}/requirements.json`;
-	for (const at of ['HEAD', 'HEAD~1']) {
+	for (const [at, built] of [['HEAD', []], ['HEAD~1', [SIGN_IN_PAGE, PRICE_LIST_PAGE.path]]] as const) {
 		const changed = git(named, 'show', '--name-only', '--format=', at);
 		expect(changed).toContain(requirementsFile);
-		expect(changed.filter((path) => !path.startsWith(`changes/${id}/`)), 'Only the summary and the prompt').toEqual([]);
+		expect(changed.filter((path) => !path.startsWith(`changes/${id}/`)).sort(),
+			'Only the summary, the prompt, and what was built from the file').toEqual([...built].sort());
 	}
 	const by = { name: expect.any(String), login: LOGIN };
 	expect(JSON.parse(readFileSync(join(named, requirementsFile), 'utf8')).files).toEqual([
@@ -1162,9 +1242,9 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	await answered(page, request, new RegExp(`^I looked at your page and fixed it\\.[\\s\\S]*Built ${NAMED}[\\s\\S]*${GOOD_MORNING}`));
 	await tried(page, request, GOOD_MORNING);
 
-	// Sign in, found in OfficeCloud's catalogue and added, with a seeded user
+	// Sign in, found in the catalogue and added with the password, with a seeded user
 	await sendWhileTrying(page, request, 'Please let people sign in');
-	await answered(page, request, new RegExp(`^I added sign in\\.[\\s\\S]*"name":"authentication"[\\s\\S]*Built ${NAMED}$`));
+	await answered(page, request, new RegExp(`^I added sign in\\.[\\s\\S]*"name":"cognito"[\\s\\S]*"name":"password"[\\s\\S]*Built ${NAMED}$`));
 	await tried(page, request, GOOD_MORNING);
 	// The person signs in from the list of seed users in the window, as a
 	// password manager offers them, rather than typing
@@ -1172,7 +1252,8 @@ test('works through the questions, builds an application, fixes its mistake, rel
 		offered: [`${SEEDED.username}, admin`], username: SEEDED.username, password: SEEDED.password, signedIn: true
 	});
 	if (DEV) {
-		expect(readFileSync(join(DEV, NAMED, 'app', 'pom.xml'), 'utf8')).toContain('<artifactId>officecloud_authentication</artifactId>');
+		expect(readFileSync(join(DEV, NAMED, 'app', 'pom.xml'), 'utf8')).toContain('<artifactId>officecloud_cognito</artifactId>');
+		expect(readFileSync(join(DEV, NAMED, 'app', 'pom.xml'), 'utf8')).toContain('<artifactId>officeauthentication_password</artifactId>');
 		expect(readFileSync(join(DEV, NAMED, 'app', 'pom.xml'), 'utf8')).toContain('<artifactId>officecloud_dynamodb</artifactId>');
 	}
 
@@ -1366,7 +1447,8 @@ test('works through the questions, builds an application, fixes its mistake, rel
 		expect(readFileSync(join(named, GREETING), 'utf8')).toContain(GOOD_MORNING);
 		// Made again with all the prototype changed, its name and sign in too
 		expect(readFileSync(join(named, 'app', 'pom.xml'), 'utf8')).toContain(`<application>${NAMED}</application>`);
-		expect(readFileSync(join(named, 'app', 'pom.xml'), 'utf8')).toContain('<artifactId>officecloud_authentication</artifactId>');
+		expect(readFileSync(join(named, 'app', 'pom.xml'), 'utf8')).toContain('<artifactId>officecloud_cognito</artifactId>');
+		expect(readFileSync(join(named, 'app', 'pom.xml'), 'utf8')).toContain('<artifactId>officeauthentication_password</artifactId>');
 	}
 
 	// Final review: the release's figures, then a small fix asked for, which is checked, not attacked

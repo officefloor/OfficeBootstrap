@@ -254,7 +254,7 @@ jobs:
           echo "OFFICEAI_MOCK_IMAGE=$MOCK" >> "$GITHUB_ENV"
 
       # OfficeAssistant seeds the first project from the template, then builds
-      # and runs it, with OfficeCloud and OfficeBuild, and the front end with
+      # and runs it, with OfficeCloud, OfficeAuthentication and OfficeBuild, and the front end with
       # OfficeCloud's Vite plugin. None is published until step 13 of
       # OfficeAssistant's lifecycle, so each is built from its repository, into
       # a Maven repository run.sh gives OfficeAssistant, and the plugin into
@@ -271,6 +271,12 @@ jobs:
         with:
           repository: officefloor/OfficeCloud
           path: .deps/OfficeCloud
+
+      - name: Check out OfficeAuthentication
+        uses: actions/checkout@v7
+        with:
+          repository: officefloor/OfficeAuthentication
+          path: .deps/OfficeAuthentication
 
       - name: Check out OfficeBuild
         uses: actions/checkout@v7
@@ -289,6 +295,7 @@ jobs:
           REPOSITORY=${{ runner.temp }}/unpublished-m2
           mvn -B -ntp -f .deps/OfficeFloor/bom/pom.xml install -DskipTests -Dmaven.repo.local=$REPOSITORY
           mvn -B -ntp -f .deps/OfficeCloud/bom/pom.xml install -DskipTests -Dmaven.repo.local=$REPOSITORY
+          mvn -B -ntp -f .deps/OfficeAuthentication/pom.xml install -DskipTests -Dmaven.repo.local=$REPOSITORY
           mvn -B -ntp -f .deps/OfficeBuild/bom/pom.xml install -DskipTests -Dmaven.repo.local=$REPOSITORY
           mvn -B -ntp -f .deps/OfficeTemplate/release/pom.xml install -Dmaven.repo.local=$REPOSITORY
 

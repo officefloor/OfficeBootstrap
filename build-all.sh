@@ -32,6 +32,7 @@ ROOT="$(dirname "$PWD")"
 PARTS=(
 	OfficeFloor
 	OfficeCloud
+	OfficeAuthentication
 	OfficeTemplate
 	OfficeBuild
 	OfficeCloudCheck

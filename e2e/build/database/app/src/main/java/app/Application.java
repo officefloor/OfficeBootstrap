@@ -1,6 +1,6 @@
 package app;
 
-import net.officefloor.cloud.authentication.CognitoHttpSecurity;
+import net.officefloor.cloud.cognito.CognitoHttpSecurity;
 import net.officefloor.cloud.database.DatabaseDataSourceManagedObjectSource;
 import net.officefloor.cloud.database.DatabaseJpaManagedObjectSource;
 import net.officefloor.cloud.dynamodb.KeyValueStoreManagedObjectSource;
