@@ -1576,7 +1576,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	const administrator = page.locator('.first-administrator');
 	await expect(administrator).toBeVisible();
 	await administrator.getByLabel('User name').fill(ADMINISTRATOR.username);
-	await administrator.getByLabel('Password', { exact: true }).fill(ADMINISTRATOR.password);
+	await administrator.getByLabel('Password, at least 12 characters').fill(ADMINISTRATOR.password);
 	await administrator.getByLabel('Password again').fill('not-the-same-password');
 	await administrator.getByRole('button', { name: 'Add' }).click();
 	await expect(administrator.getByText('The passwords differ. Type them again.')).toBeVisible();
@@ -2028,7 +2028,7 @@ test('releases a change only once its release passes, going back otherwise', asy
 	const administrator = page.locator('.first-administrator');
 	await expect(administrator).toBeVisible();
 	await administrator.getByLabel('User name').fill(ADMINISTRATOR.username);
-	await administrator.getByLabel('Password', { exact: true }).fill(ADMINISTRATOR.password);
+	await administrator.getByLabel('Password, at least 12 characters').fill(ADMINISTRATOR.password);
 	await administrator.getByLabel('Password again').fill(ADMINISTRATOR.password);
 	await administrator.getByRole('button', { name: 'Add' }).click();
 	await expect(administrator).toHaveCount(0, { timeout: 600_000 });
