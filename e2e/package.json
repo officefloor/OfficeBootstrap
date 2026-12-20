@@ -9,7 +9,7 @@
 		"build": "playwright test --project=build"
 	},
 	"devDependencies": {
-		"@playwright/test": "1.66.0",
+		"@playwright/test": "1.66.1",
 		"@types/node": "26.6.12"
 	},
 	"packageManager": "pnpm@12.26.0"
