@@ -55,6 +55,8 @@ jobs:
         run: .github/scripts/images-released.sh site/configuration.json
 
       # ConfigurationTest reads site/configuration.json, and OfficeBootstrapTest follows it
+      - uses: ./.github/actions/maven-central
+
       - name: Test the program against it
         run: mvn -B test
 

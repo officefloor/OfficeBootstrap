@@ -1,0 +1,24 @@
+# Waits until Maven Central answers, before Maven runs. A runner sometimes
+# starts before its network is ready, and Maven does not retry an address it
+# can not find, so a moment's fault would otherwise fail the whole build.
+
+name: Maven Central
+description: Waits up to two minutes for Maven Central to answer
+
+runs:
+  using: composite
+  steps:
+    - name: Wait for Maven Central
+      shell: bash
+      run: |
+        URL=https://repo.maven.apache.org/maven2/
+        for TRY in $(seq 1 24); do
+          if curl --silent --head --fail --max-time 10 --output /dev/null "$URL"; then
+            echo "Maven Central answers"
+            exit 0
+          fi
+          echo "Maven Central does not answer yet, try $TRY of 24"
+          sleep 5
+        done
+        echo "Maven Central did not answer in two minutes, so this runner has no network. Run the job again."
+        exit 1

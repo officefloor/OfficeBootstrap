@@ -118,6 +118,8 @@ jobs:
           fi
           echo "BUILD_ARGS=$ARGS" >> "$GITHUB_ENV"
 
+      - uses: ./.github/actions/maven-central
+
       - name: Build and test
         shell: bash
         run: mvn -B -Pnative $BUILD_ARGS package
@@ -289,6 +291,8 @@ jobs:
         with:
           repository: officefloor/OfficeTemplate
           path: .deps/OfficeTemplate
+
+      - uses: ./.github/actions/maven-central
 
       - name: Build what is not yet published
         run: |
