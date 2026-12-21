@@ -26,6 +26,7 @@
 //   POST /control/upgrade  the person upgrades the account to the Paid plan
 //   GET  /control          how often it was opened, sessions given, the
 //                          account plan, and how often it was asked
+//   POST /control/state    sets all of that again, as a stage is restored
 //
 // Usage: node server.cjs
 const http = require('node:http');
@@ -145,6 +146,14 @@ http
 			json(response, 200, state);
 		} else if (request.method === 'POST' && url.pathname === '/control/reset') {
 			state.signedIn = false;
+			json(response, 200, state);
+		} else if (request.method === 'POST' && url.pathname === '/control/state') {
+			const given = JSON.parse((await body(request)) || '{}');
+			for (const key of Object.keys(state)) {
+				if (key in given) {
+					state[key] = given[key];
+				}
+			}
 			json(response, 200, state);
 		} else if (request.method === 'GET' && url.pathname === '/control') {
 			json(response, 200, state);

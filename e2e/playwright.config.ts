@@ -29,6 +29,8 @@ export default defineConfig({
 		{
 			name: 'build',
 			testDir: './build',
+			// One file for each stage, numbered in the order of the tree in build/stages.ts
+			testMatch: /\/\d{2}-[a-z-]+\.spec\.ts$/,
 			// Maven downloads what the application needs the first time
 			timeout: 900_000,
 			expect: { timeout: 30_000 },

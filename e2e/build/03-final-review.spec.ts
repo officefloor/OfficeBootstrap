@@ -1,0 +1,252 @@
+// The stage final-review: the first change released as far as final review,
+// AWS connected as the person's administrator, the account still on AWS's Free
+// plan. Nothing is attacked yet.
+
+import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { allow, stage } from './stages';
+import {
+	ADMINISTRATOR,
+	ADVICE,
+	ASSISTANT,
+	AWS_CONTROL,
+	CONTROL,
+	DEV,
+	FIX_CHECKED,
+	GOOD_MORNING,
+	GUIDE,
+	HEADING,
+	HEADING_TESTED,
+	HOME_TEST,
+	LIVE,
+	LIVE_ADDRESS,
+	NAMED,
+	READY,
+	RULES,
+	SECURITY_TEST,
+	SHOP_HEADING,
+	SHOP_HEADING_TESTED,
+	SIGN_IN_PAGE,
+	answeredThenChecked,
+	application,
+	attackRule,
+	awsSignIn,
+	control,
+	git,
+	inContainer,
+	keepAwsAddress,
+	nextRunEnded,
+	noMockFailures,
+	opened,
+	projects,
+	releaseState,
+	reviewOf,
+	send,
+	tried
+} from './support';
+
+stage('final-review', () => {
+	test('shows the release in final review, and checks a small fix without the AI or an attack', async ({ page, request }) => {
+		allow(900_000);
+		await page.goto(ASSISTANT);
+		await expect(page.getByText(READY)).toBeVisible({ timeout: 60_000 });
+		const named = join(DEV as string, NAMED);
+		const id = (await projects(request)).change.id;
+
+		// The release's figures, then a small fix asked for, which is checked, not attacked
+		await tried(page, request, GOOD_MORNING);
+		expect(await reviewOf(request)).toMatchObject({ fixLines: 0, fixLimit: 10 });
+		expect((await reviewOf(request)).testsAdded).toBeGreaterThan(0);
+		await expect(page.locator('.review-summary')).toHaveText('Customers are greeted good morning, and can sign in.');
+		await expect(page.locator('.review-figures')).toHaveText(/^\d+ tests? (was|were) added\./);
+		// From the page as the release left it, as the prototype's prompts changed it
+		const released = inContainer('cat', `/work/${NAMED}/${SIGN_IN_PAGE}`);
+		expect(released).toContain(HEADING);
+		// With the test of the heading, which is not counted in the fix's lines
+		const homeTest = inContainer('cat', `/work/${NAMED}/${HOME_TEST}`);
+		expect(homeTest).toContain(HEADING_TESTED);
+		await control(request, '/rules', {
+			rules: [{
+				name: 'heading',
+				match: 'welcome on the page',
+				reply: 'I changed the heading. {mcp}',
+				writeFiles: [{ path: SIGN_IN_PAGE, content: released.replace(HEADING, SHOP_HEADING) },
+					{ path: HOME_TEST, content: homeTest.replace(HEADING_TESTED, SHOP_HEADING_TESTED) }],
+				mcp: [{ name: 'build', arguments: {} }]
+			}, attackRule(id, [], []), ...RULES]
+		});
+		const readyRun = (await releaseState(request)).run;
+		const candidate = git(named, 'rev-parse', 'HEAD')[0];
+		await send(page, 'Please say welcome on the page');
+		await answeredThenChecked(page, request, /^I changed the heading\./);
+		{
+			const ended = await nextRunEnded(request, readyRun);
+			// What the fix changed, named should it not pass
+			const fixed = git(named, 'diff', '--numstat', candidate, 'HEAD', '--', '.', ':!changes').join('\n');
+			expect(ended, fixed).toMatchObject({ outcome: 'ready', stage: 'review' });
+		}
+		await expect(page.getByText(READY)).toBeVisible();
+		await expect(page.locator('.ai-answer', { hasText: FIX_CHECKED })).toHaveCount(1);
+		expect(await reviewOf(request)).toMatchObject({ fixLines: 2, fixLimit: 10 });
+		await tried(page, request, GOOD_MORNING);
+		{
+			const turns: { rule: string }[] = (await (await request.get(`${CONTROL}/record`)).json()).turns;
+			// Checked without asking the AI, and not attacked
+			expect(turns.filter((turn) => turn.rule === 'security')).toHaveLength(0);
+		}
+		expect(git(named, 'log', '--format=%s|%(trailers:key=Release-Stage,valueonly)', '-2', 'release')).toEqual([
+			`Check the fixes of the change ${id} in final review|review`,
+			expect.stringMatching(new RegExp(`^Prompt \\d{4} of the change ${id}\\|$`))
+		]);
+		expect(readFileSync(join(named, SIGN_IN_PAGE), 'utf8')).toContain(SHOP_HEADING);
+	});
+
+	test('stops going live on AWS\'s Free plan, the AI guiding the person, then goes live once upgraded, attacked once', async ({ page, request }) => {
+		allow(1_800_000);
+		await page.goto(ASSISTANT);
+		await expect(page.getByText(READY)).toBeVisible({ timeout: 60_000 });
+		const named = join(DEV as string, NAMED);
+		const id = (await projects(request)).change.id;
+		// The attack finds a hole and fixes it, naming the test that repeats it
+		await control(request, '/rules', {
+			rules: [attackRule(id, [{
+				issue: 'Who is signed in might be told to a person signed out', where: 'GET /api/auth/me',
+				severity: 'medium', fixed: true, test: SECURITY_TEST.path
+			}], [SECURITY_TEST]), ...RULES]
+		});
+		const asked = (await awsSignIn(request)).planAsked;
+
+		// Looks good, so it is attacked once, then goes live
+		const reviewedRun = (await releaseState(request)).run;
+		await page.getByRole('button', { name: 'Looks good, release' }).click();
+		const progress = page.getByRole('region', { name: 'Release progress' });
+		await expect(progress.locator('.release-progress-stage')).toHaveText('Stage 3 of 4: Checking your change is safe from attack',
+			{ timeout: 30_000 });
+		expect(Number(await progress.getByRole('progressbar').getAttribute('aria-valuenow'))).toBeGreaterThanOrEqual(50);
+
+		// Secured, and signed in to AWS as the release started. The account is
+		// still on AWS's Free account plan, so going live stops before anything is
+		// deployed.
+		await expect(page.locator('.ai-answer', { hasText: 'I attacked your application.' })).toHaveCount(1, { timeout: 1_200_000 });
+		await expect.poll(async () => (await releaseState(request)).outcome, { timeout: 1_200_000, intervals: [1_000] })
+			.toBe('paused');
+		expect(await releaseState(request)).toMatchObject({ stage: 'going_live', status: 'free_account_plan', attempt: 1 });
+		// main changes only once live
+		expect(git(named, 'log', '--format=%s', 'main')).not.toContain(`Go live with the change ${id}`);
+		expect(git(named, 'branch', '--show-current')).toEqual(['release']);
+		await expect(page.getByText("Your release is paused, with everything done so far kept. Your AWS account is on AWS's Free plan, "
+			+ "so your application can not go live yet. In the AWS window that has opened, sign in with your account's root user, "
+			+ 'the email address you made it with, then in Billing and Cost Management press Upgrade plan '
+			+ 'to move to the Paid plan. Upgrading costs nothing by itself, and any credits you have are kept. '
+			+ "Your application still uses CloudFront's free price plan. Once upgraded, press Continue release."))
+			.toBeVisible({ timeout: 30_000 });
+		const continueRelease = page.getByRole('button', { name: "Continue release, once I've upgraded" });
+		await expect(continueRelease).toBeVisible();
+
+		// The AI guided the person by itself, and they ask it more with Get Advice
+		await expect(page.locator('.ai-answer', { hasText: GUIDE })).toHaveCount(1, { timeout: 60_000 });
+		await page.getByRole('textbox', { name: 'Your prompt' }).fill('Where is the upgrade button?');
+		await page.getByRole('button', { name: 'Get Advice' }).click();
+		await expect(page.locator('.person-said').last()).toHaveText('Where is the upgrade button?');
+		await expect(page.locator('.ai-answer').last()).toHaveText(ADVICE, { timeout: 60_000 });
+		await noMockFailures(request);
+		expect(await releaseState(request), 'Advice changes nothing').toMatchObject({ outcome: 'paused', status: 'free_account_plan' });
+		await expect(page.getByRole('button', { name: 'Release', exact: true })).toHaveCount(0);
+		expect(await awsSignIn(request)).toMatchObject({ accountPlan: 'FREE', planAsked: asked + 1 });
+
+		// Never asked again by itself, only when the person says it is upgraded
+		await page.waitForTimeout(5_000);
+		expect((await awsSignIn(request)).planAsked, 'No polling').toBe(asked + 1);
+
+		// Continued before upgrading, so told again
+		await continueRelease.click();
+		await expect.poll(async () => (await awsSignIn(request)).planAsked, { timeout: 60_000 }).toBe(asked + 2);
+		await expect.poll(async () => (await releaseState(request)).outcome, { timeout: 60_000 }).toBe('paused');
+		expect(await releaseState(request)).toMatchObject({ stage: 'going_live', status: 'free_account_plan' });
+		await expect(continueRelease).toBeVisible();
+		await expect(page.locator('.ai-answer', { hasText: GUIDE }), 'Guided again').toHaveCount(2, { timeout: 60_000 });
+
+		// Upgraded in AWS, so going live carries on, setting up the release pipeline,
+		// not yet in the account, with nothing asked
+		await request.post(`${AWS_CONTROL}/control/upgrade`);
+		await continueRelease.click();
+		// Then it pauses for the person to choose where it is found, as it is the first release
+		await keepAwsAddress(page, request);
+		// Going live's steps counted as one, the pipeline's parts set up and the deploy's steps together
+		await expect(progress.locator('.parts-made')).toHaveText(/^\d+ of \d+ steps done$/, { timeout: 120_000 });
+
+		// Set up, then its code is kept in AWS, which puts it live, in the stand in
+		// for CodePipeline, deploying with the release pipeline's build image
+		expect(await nextRunEnded(request, reviewedRun)).toMatchObject({ outcome: 'live', stage: 'ready' });
+		// Asked as it reached going live, again as continued too soon, then as
+		// continued once upgraded, and once more as continued once the domain is chosen
+		expect(await awsSignIn(request)).toMatchObject({ accountPlan: 'PAID', planAsked: asked + 4 });
+		await expect(page.getByRole('button', { name: "Open AWS's sign in again" })).toHaveCount(0);
+		await expect(page.locator('.ai-answer').last()).toHaveText(LIVE, { timeout: 30_000 });
+		const live = (await (await request.get(`${ASSISTANT}/api/release/live`)).json()) as { address: string; administratorNeeded: boolean };
+		expect(live, 'Sign in was added, with no administrator yet, served as deployed, as AWS Emulator has no hosting')
+			.toEqual({ address: LIVE_ADDRESS, administratorNeeded: true });
+
+		// It has sign in, so the person chooses its first administrator, which only they see
+		const administrator = page.locator('.first-administrator');
+		await expect(administrator).toBeVisible();
+		await administrator.getByLabel('User name').fill(ADMINISTRATOR.username);
+		await administrator.getByLabel('Password, at least 12 characters').fill(ADMINISTRATOR.password);
+		await administrator.getByLabel('Password again').fill('not-the-same-password');
+		await administrator.getByRole('button', { name: 'Add' }).click();
+		await expect(administrator.getByText('The passwords differ. Type them again.')).toBeVisible();
+		await administrator.getByLabel('Password again').fill(ADMINISTRATOR.password);
+		await administrator.getByRole('button', { name: 'Add' }).click();
+		await expect(administrator).toHaveCount(0, { timeout: 600_000 });
+		expect(await (await request.get(`${ASSISTANT}/api/release/live`)).json())
+			.toEqual({ address: live.address, administratorNeeded: false });
+		{
+			// Never given the AI
+			const said = JSON.stringify((await (await request.get(`${CONTROL}/record`)).json()).turns);
+			expect(said).not.toContain(ADMINISTRATOR.password);
+		}
+		await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
+			.toEqual({ stage: 'released', id: null, building: false, joining: false });
+		await expect(page.getByRole('button', { name: 'Release' })).toHaveCount(0);
+		await expect(page.getByRole('button', { name: 'Looks good, release' })).toHaveCount(0);
+		// Its progress gives way to saying it is live, with all four stages done.
+		// AWS Emulator has no hosting, so the address the stand in serves it at is
+		// http, which the page never offers to open, as a live site is https.
+		const liveShown = page.getByRole('region', { name: 'Your change is live' });
+		await expect(liveShown.locator('.release-progress-stage')).toHaveText('Your change is live');
+		await expect(liveShown.locator('.release-stage-done')).toHaveText(['✓ Tests', '✓ Made cleanly', '✓ Safe from attack', '✓ Live']);
+		await expect(liveShown.getByRole('link')).toHaveCount(0);
+		await expect(page.getByRole('region', { name: 'Release progress' })).toHaveCount(0);
+		{
+			const turns: { rule: string; mcp: { name: string; isError: boolean }[] }[] =
+				(await (await request.get(`${CONTROL}/record`)).json()).turns;
+			// The application attacked through the window and request, each answered
+			const attacked = turns.filter((turn) => turn.rule === 'security');
+			expect(attacked).toHaveLength(1);
+			expect(attacked[0].mcp.map((call) => [call.name, call.isError]), JSON.stringify(attacked[0])).toEqual([
+				['window.browser_snapshot', false], ...Array.from({ length: 5 }, () => ['request', false])
+			]);
+		}
+		expect(git(named, 'branch', '--show-current')).toEqual(['main']);
+		// Merged into main only once live, then where it is live kept in
+		// live.json, the address the stand in for CodePipeline serves it at
+		expect(git(named, 'log', '-2', '--format=%s')).toEqual([`Live at ${LIVE_ADDRESS}`, `Go live with the change ${id}`]);
+		expect(JSON.parse(readFileSync(join(named, 'live.json'), 'utf8')).address).toBe(LIVE_ADDRESS);
+		// The change made again, the security stage's fix, then where it runs,
+		// set from the person's time zone, then where it is found, as the person chose
+		const released = git(named, 'log', '--format=%s', '-4', 'HEAD^^2');
+		expect(released[0]).toBe('Publish at the address AWS gives');
+		expect(released[1]).toMatch(/^Run the application in [a-z]{2}(-[a-z]+)+-[0-9]+$/);
+		expect(released.slice(2)).toEqual([
+			`Fix what the security check of the change ${id} found`,
+			`Make the change ${id} again cleanly`
+		]);
+		expect(git(named, 'branch', '--list', 'release')).toEqual([]);
+		// The tests as written, with the security stage's
+		expect(git(named, 'diff', '--name-status', `change/${id}`, 'HEAD', '--', 'tests')).toEqual([`A\t${SECURITY_TEST.path}`]);
+		expect(JSON.parse(readFileSync(join(named, 'changes', id, 'security.json'), 'utf8')).findings).toHaveLength(1);
+		// Started again for the person as it went live
+		await tried(page, request, GOOD_MORNING);
+	});
+});

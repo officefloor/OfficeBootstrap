@@ -55,11 +55,12 @@ On Linux a stand in `xdg-open` lets Playwright's browser show the setup page, as
 The script:
 
 1. Builds the local OfficeAssistant and mock AI images, unless published images are named.
-2. Starts both through the native program.
-3. Runs `pnpm exec playwright test --project=build` against OfficeAssistant's page.
-4. Clears everything it created, showing the containers' logs if it failed.
+2. Runs `pnpm exec playwright test --project=build`, stopping at the first failure. Each stage starts OfficeAssistant and the mock through the native program, with `build/environment.sh`, as it is reached. See [The build test in stages](#the-build-test-in-stages).
+3. Clears everything it created, showing the containers' logs if it failed.
 
 When the page opens, OfficeAssistant seeds the first project, `my-application`, from OfficeBuild's template, showing a progress bar. The test checks the template's files are there, with OfficeBuild's version and the project's name written in.
+
+What follows is the whole story the stages tell, as one person's work would go. Each part is a test of the stage it starts from.
 
 The test tells the mock what to answer, which files to write and which of OfficeBuild's MCP tools to call. The mock changes the template's own application with the files in `build/application`, its greeting and the tests' data, and OfficeBuild builds it with its black box tests inside OfficeAssistant's container. The mock puts OfficeBuild's answer in its reply, so the page shows what really happened:
 
@@ -95,7 +96,7 @@ The first build downloads what Maven needs into the test's own user folder, so i
 
 It uses its own network, container names, folders and ports, so it does not touch a running OfficeAssistant.
 
-Arguments are given to Playwright, so `./e2e/run.sh --grep "web window"` runs only the tests named.
+Other arguments are given to Playwright, so `./e2e/run.sh --grep "web window"` runs only the tests named, each reaching its stage first.
 
 It builds both images locally first, from `~/OfficeAssistant` and `~/OfficeAI_Mock`. Set `OFFICEASSISTANT_REPO` or `OFFICEAI_MOCK_REPO` to use other folders.
 
@@ -117,169 +118,131 @@ OFFICEAI_MOCK_IMAGE=ghcr.io/officefloor/officeai-mock:0.1.0 \
 
 ## The build test in stages
 
-Planned, not yet built. Today `build/build.spec.ts` is one chain of tests in serial mode, each starting where the one before ended, with time limits adding up to about 6 hours. A failure late in the chain can only be tried again by running everything before it. This is the design that replaces it, so an AI agent fixing the system gets quick feedback on each fix.
+The build test is a tree of **stages**. Each stage is a starting point, such as the first change in final review, or the database live. Its tests start there, each on its own, so any one can be run alone, and fixed alone.
 
 ### How it runs
 
-The tests are split into the **happy day path**, the shortest way through the system working as it should, and the **exceptions** that branch off it. Each starting point is a **stage**.
-
-The steps that reach a stage are functions, not tests, as one Playwright test can not run another. The happy day tests call them, and so does each stage's setup. Every stage is written once, as a tree, in `build/stages.ts`:
+The **steps** that reach each stage are functions, not tests, written once as a tree in `build/stages.ts`:
 
 ```ts
 export const STAGES = {
-	released:      { from: null,           steps: [firstChange, firstRelease] },
-	databaseLive:  { from: 'released',     steps: [databaseChange, release] },
-	deployPaused:  { from: 'released',     steps: [failNextDeploy, release] },
-	pausedRestart: { from: 'deployPaused', steps: [restartOfficeAssistant] }
+	fresh:          { from: null,           steps: [opened] },
+	prototyped:     { from: 'fresh',        steps: [firstChange] },
+	'final-review': { from: 'prototyped',   steps: [connected, firstReview] },
+	released:       { from: 'final-review', steps: [firstLive] },
+	...
 };
 ```
 
-Each stage's tests sit together, such as in `build/database.spec.ts`:
+Each stage's tests are in one file, numbered in the order of the tree, such as `build/08-database-live.spec.ts`:
 
 ```ts
-stage('databaseLive', () => {
-	test('migration changed', ...);
-	test('schema cleaned too soon', ...);
+stage('database-live', () => {
+	test('migrates the live database without its seed data, keeping its administrator', ...);
 });
 ```
 
-* The stage's `beforeAll` wipes the environment, runs the steps from the root of the tree to the stage, then captures the state, in memory only.
-* Its `beforeEach` captures the state again. If anything changed since the stage was reached, it wipes and runs the steps again. A test that failed without changing anything leaves the state as it was, so the next test starts at once.
-* A failure stops the run, with `--max-failures=1`. A step failing in a stage's setup is reported as itself, such as `stage databaseLive: first release failed`, so the earlier stage is fixed first.
-* `--grep "migration changed"` runs only that test, and Playwright still runs its stage's `beforeAll` first. So any test can be run alone.
+* Before each test, the environment is captured and compared with the capture taken when the stage was reached in this run. Unchanged, the test starts at once. Otherwise the environment is wiped, and the steps from the root of the tree run again. A test that only looks leaves the state as it was, so the next test starts at once.
+* A stage on the way to the next is carried on from, when it is unchanged, running only the steps after it. So running the files in order reuses each parent's state where it can.
+* The steps are the happy day path, kept lean, as every test of a stage pays for them: one prompt for each change, AWS connected directly as the person's administrator, and nothing found or fixed in a release. What else happens on the way, such as signing in to AWS as its root user or the Free plan, is an exception, tested in the stage it starts from.
+* A failure stops the run, with `--max-failures=1`. A step failing names itself, such as `Reaching stage priced, the step "database added and live" of stage database-live failed`, so the earlier stage is fixed first.
+* In each stage's file, the tests that leave the stage as it was come first, and those that change it last, as each test after a change reaches the stage again. The report before each test names what the test before it changed.
+* Each step prints where its time went, as the release's stage and what it is doing change, so a slow step is seen.
+* A test's own time starts once its stage is reached. Give it more with `allow()`, not `test.setTimeout`, which would count the stage's setup too.
 
-The agent works stage by stage. The happy day path first, until it passes. Then each stage's tests, one at a time, until they pass, then the next stage. A fix that breaks a step of the path shows as that stage's setup failing.
-
-The agent resumes at the stage it is fixing, skipping the earlier stages' tests, which the final run picks up:
+The agent works one stage at a time, until all its tests pass, then the next:
 
 | Command | Runs |
 | --- | --- |
-| `./e2e/run.sh --stage databaseLive` | That stage's setup, then its tests |
-| `./e2e/run.sh --from databaseLive` | That stage, then every stage after it in the order of the tree |
-| `./e2e/run.sh --stage databaseLive --grep "migration changed"` | That stage's setup, then only the test named |
+| `./e2e/run.sh --stage database-live` | That stage's tests, each reaching the stage first |
+| `./e2e/run.sh --from database-live` | That stage, then every stage after it in the order of the tree |
+| `./e2e/run.sh --stage priced --grep "first migration"` | That stage, and only the test named |
 | `./e2e/run.sh --list` | The stages in the order of the tree, with their tests |
 
-A resume still runs the steps of the path to the stage, as its state can only be made again, never restored. Those are only the lean steps, and a fix breaking one shows at once.
+A resume still runs the steps of the path to the stage, never the earlier stages' tests. So once the last stage passes, a final run runs every stage on one version of the code, stopping at the first failure. That test is fixed alone, with `--grep`, and the final run starts again, as the fix changed the code. It is done once a final run passes with nothing changed.
 
-The setup reruns only the steps of the path, never the earlier stages' other tests. So once the last stage passes, a final run runs every stage on one version of the code, stopping at the first failure. That test is fixed alone, with `--grep`, and the final run then starts again, as the fix changed the code. It is done once a final run passes with nothing changed.
+### What is kept between runs
 
-The final run takes the stages in the order of the tree, so a stage's setup carries on from its parent's state. After a stage's tests, if its state is unchanged, a child stage's setup runs only its own steps. Only after a test that changed the state is the environment wiped and the steps run from the root.
+Each stage reached is saved in `saves`, beside the runs' folders, and kept for the next run. So working on a later stage, a run restores it in place of every step reaching it, and a fix is tried in minutes. The capture, in `stage.json`, goes with the run.
 
-### Nothing is stored between runs
+`--fresh` removes every save first, so each stage is reached by its steps again. A run with no stage, the full run, always starts fresh, as it proves every step on one version of the code. Start fresh too once a stage's steps change, as the saves of it and of every stage after it were made by the old steps. Each restore says when its save was made, and whether OfficeAssistant's or the mock's image has changed since, as a save is only data, made with what was built then.
 
-AWS Emulator keeps its state only in memory, and it lives in OfficeAssistant's container. So a stage can not be saved and restored: it is always reached by running its steps again. That also means every earlier step runs against the current code, so nothing can go out of date, and there are no records to keep.
+The runs' folder is `~/.cache/officeassistant-e2e`, or `E2E_RUNS`, never in `/tmp`, which may be held in memory, as each save holds a copy of the projects, about half a gigabyte. A run stopped part way leaves its folder, so the next run removes it, first putting back the person's settings it kept. A save stopped part way is never taken, as it is marked made only once it is whole.
 
-### Keeping the setup quick
+### Saving and restoring a stage
 
-Every test of a stage pays for its setup, so the steps on a path must be lean:
+Once a stage is reached, it is saved. When a test later needs a stage again, in this run or a later one, the furthest stage on its way saved is restored, and only the steps after it run. So a test changing a stage costs a restore, not every step from the root. `E2E_SAVES=false` replays every step instead.
 
-* One prompt for each change: the mock writes every file and adds every component in one turn, then builds. The questions are answered by one rule, with no delays.
-* AWS is connected directly as the person's administrator.
-* Nothing is found or fixed in a release, and no large change is warned of.
+AWS Emulator's own state is never saved. Each part saves what it owns, so as a feature is added to an OfficeCloud module, its save and restore are built with it:
 
-So these move off the happy day path, to become exceptions of their own: the AWS root sign in, the Free account plan, Continue release pressed too soon, the first build's 90 second wait (`delaySeconds: 90`), and fixes in final review.
+* The user and projects folders, by `build/environment.sh save` and `restore`, leaving out what a wipe keeps, and AWS Emulator's folder.
+* What is in AWS, by OfficeBuild's `save` and `restore` goals, run in OfficeAssistant's container on a clone of `main`. The save takes the code's repository, with every branch, then each module's data as seed data: the users, the key value store, the files, and the live database's rows with the migrations applied. The restore makes the code's repository again, then the release pipeline, then runs it on `main`, so the stacks are made again from the code, then puts each module's data back. The stand in for CodePipeline does not run a pipeline made again by itself while restoring.
+* Secrets and passwords are never saved. `build/saves.ts` gives them again, as the person typed them, as the restore asks for them.
+* The mock's record of turns, and the stand in for AWS's sign in, through their controls.
 
-The time then goes where it should:
-
-| Kind of test | Its cost |
-| --- | --- |
-| A step on a path | One change and one release, paid by every test after it |
-| A test that only looks, such as the files on each branch or the people in the user pool | Almost nothing, as the state is unchanged after it |
-| An exception that changes the state | A wipe and the stage's setup again, before the next test |
-
-An exception that other tests start from gets two forms. Its lean steps go in `stages.ts`, as the setup of the stages that build on it. Its full test, with every check, is in its parent stage. So "deploy fails and pauses" is a test of `released`, and `failNextDeploy, release` is the setup of `deployPaused`. A stage may hold a single test, which costs some structure but no time.
-
-### Times measured
-
-From the commits of a full run on 21 December 2026, with the images already built:
-
-| Step | Took |
-| --- | --- |
-| Starting the environment | about 1 minute |
-| A plain change, from asking to built | about 3 minutes |
-| A plain release, from Release to live | about 9 minutes: its tests about 2, made again cleanly about 1.5, final review and security about 2.5, going live about 3 to 4 |
-| The first release's repository and pipeline in AWS | about 3 minutes more |
-
-So a stage's setup would take about:
-
-| Stage | Setup |
-| --- | --- |
-| A fresh project | 1 to 2 minutes |
-| The first change built | 3 to 4 minutes |
-| Released with sign in | 14 to 16 minutes |
-| The database live | 25 to 28 minutes |
-| Google and Facebook live | 36 to 40 minutes |
-| Signing in taken away | 47 to 52 minutes |
-| An exception stage | its parent's, and about 9 minutes more if it releases |
-
-These come from one run. The database's releases may take longer, as each migrates the live database. Time the lean setup of `released` first, before anything else is made quicker.
+OfficeAssistant keeps how the latest release ended, live, cancelled or gone back with why, in the project's Git folder, so it still says so once started again, as it would for the person.
 
 ### Wiping
 
-A wipe clears all the state the tests make, so a stage reached again is the same:
-
-* The user folder and the projects folder.
-* Every container. OfficeAssistant's must be restarted, as AWS Emulator inside it only empties then. The stand in for CodePipeline and the live PostgreSQL share its network, so they are restarted after it, as `startedAgain` does today.
-* The live database's data.
-* The stand ins' state. Each gets `POST /control/reset`, clearing what it holds and what is armed, such as `fail-next`, `fail-after-migrating-next` and a held release branch. The stand in for CodePipeline has none yet.
-* The mock's rules and `/ready`.
+`build/environment.sh wipe` stops every container and the network, clears the user folder and the projects folder, then starts it all again with the native program, as a person's computer would. The stand ins and the live PostgreSQL start empty with their containers, so nothing is left armed.
 
 What is only downloaded stays, as it is the same each time:
 
 * The Maven repository, except the application's own artifacts. The template's `groupId` is `app`, so a wipe removes `app/` and keeps the rest. Locally this is `~/.m2/repository`, shared with the person's own applications, which use `app` too: a wipe removes their build output, which their next build makes again.
 * pnpm's store, which is keyed by each package's content, so nothing in it needs removing.
 
-Outside local mode both caches are in the user folder, which a wipe clears, so they need mounts of their own outside it. Locally built content, such as the `net/officefloor` SNAPSHOTs and the Vite plugin in the local registry, is kept current by the builds, not the tests, so it stays too.
-
-The stand ins and the mock are also reset before every test, whatever happened, as a counter left armed is not seen in the product's state but breaks the next test. An `afterEach` fails a test that left one armed and unused.
+Locally built content, such as the `net/officefloor` SNAPSHOTs and the Vite plugin in the local registry, is kept current by the builds, not the tests, so it stays too.
 
 ### The capture
 
-The capture decides whether a test changed the state, so it covers everything the tests depend on:
+The capture decides whether a test changed the state, so it covers what the tests depend on:
 
-* Every file on `main` and in the working tree, outside `changes/`, with `live.json` apart from its times.
-* The components in `pom.xml`, and the settings `provide` wrote.
-* The live database: each table's columns, Flyway's history by script and checksum, and every row.
-* The key value store's items, apart from sessions.
-* The user pools, their providers, and each person's name and groups. The names of the secrets, never their values.
-* The stacks in AWS Emulator, with their status and the types of their resources.
-* The branches in CodeCommit, by the files of each commit, and the release branch lock.
-* OfficeAssistant's project, change, stage and release state, the AWS connection and the account plan.
-* Whether anything is still running: a release run, an AI turn or a build. If this can not be told, the state counts as changed.
+* OfficeAssistant's projects, change, release, AWS connection and what is live, leaving out a release's times.
+* Each project's branches by commit, which branch it is on, what is not committed, and its changes, leaving out the usage of trying it, which grows by itself.
+* The stand in for AWS's sign in, leaving out its sessions, which may be refreshed by themselves.
+* The stand in for CodePipeline: the branches kept in CodeCommit, who signed in, and what is armed, such as `fail-next`.
+* The live database, whole, by a hash of its dump.
+* The mock's failures.
+* Whether anything is still running: a release or a build. Anything running is never the same as a stage, which is always reached once all is quiet.
 
-Ids, times, commit hashes and passwords differ on every run, so they are left out.
+When the capture differs, the report names each value that changed, such as `projects.body.active: "my-application" is now "cake-orders"`.
+
+### The coverage of the statuses
+
+Every status that reaches the person must be shown by at least one test, so a person never meets a state no test has seen. OfficeAssistant's page gives each such status its words, in `WORDS` in `web/src/failures.ts`: why a turn failed, why the application could not be tried, why a release went back or paused, and the rest. That is the list, so it is never written out by hand, and a new status is found at once.
+
+* Each page the tests and the steps open reports the words it shows, as it shows them, with `build/coverage.ts`. `run.sh` lists the statuses each run showed, even for one stage.
+* After every stage, `99-coverage.spec.ts` fails for each status no test showed, naming its words. Run only with no stage named, as only then has every stage run.
+* A status not yet tested is listed in `build/coverage-pending.json`, with why. The check also fails for a pending status that was shown, or that is no longer a status, so the list of what is left stays true and only shrinks.
+* Words some statuses share, such as another change released in place of this one at each stage, are counted for each status that has them.
+
+A test proving a status checks three things: the page says in plain words what happened and what to do, it recovers once the person does that, and the person is asked only when nothing else could solve it.
 
 ### The stages
 
-| Stage | Its tests |
-| --- | --- |
-| A fresh project | Signing in while the AI is signed out, a new project from the menu, answering in the person's own words, reading aloud, the AI session ending, the web window, the Billing page |
-| The first change prototyped | A change its tests do not yet match, a question asked, the fix after the AI looks at the window |
-| In final review | A small fix of the heading, fixes beyond the limit going back, a field of the store renamed |
-| Connecting to AWS | The root sign in and its administrator, the Free account plan, Continue release pressed too soon |
-| Released with sign in | Another computer holding the release branch, a busy AI, tests passing without the change, a paused release cancelled, the code's repository deleted, a deploy failing and pausing |
-| Going live paused | OfficeAssistant starting again while paused, then Try again |
-| The database live | A migration changed, the schema cleaned too soon, a later migration failing its deploy, another computer's migration, a deploy stopped after migrating, the spreadsheet and PDF given |
-| Google and Facebook live | Taking Facebook away, a forgotten password |
-| Signing in taken away | Adding the password again, finding the people as they were |
-| Anything live | Removing the application from AWS |
+| File | Stage | Starts from | Its tests |
+| --- | --- | --- | --- |
+| `01-fresh` | A fresh project, its first question asked | | The questions and the first build, signing in while the AI is signed out, a new project from the menu, answering in the person's own words, reading aloud, the AI session ending, the web window, the Billing page |
+| `02-prototyped` | The first change built, with sign in | fresh | A change its tests do not yet match, a question, the fix after the AI looks at the window, signing in from the list of seed users, AWS's root sign in and the administrator made, then released to final review |
+| `03-final-review` | The first change in final review, the account on the Free plan | prototyped | A small fix of the heading, the Free plan pausing going live, then live once upgraded |
+| `04-released` | The first change live | final-review | The next change with the lighter questions, removing the application from AWS |
+| `05-changing` | The next change being tried | released | Another computer holding the release branch, a busy AI, tests not testing the change, a paused release cancelled, a field of the store renamed |
+| `06-change-review` | The next change in final review | changing | Its review, a fix renaming a field of the store, fixes beyond the limit |
+| `07-deploy-paused` | Going live paused, the code's repository deleted and its deploy failed | change-review | OfficeAssistant starting again while paused, then Try again |
+| `08-database-live` | The database live | released | Migrated without its seed data |
+| `09-priced` | The prices being tried | database-live | Told what is live, a migration changed, the schema cleaned too soon, the spreadsheet and PDF given |
+| `10-priced-live` | The prices live | priced | The live database migrated, keeping the note |
+| `11-gift-card-back` | The gift card's deploy failed, after a migration applied | priced-live | Only that migration on main, it edited, another computer's migration |
+| `12-gift-card-live` | The gift card live | gift-card-back | A deploy stopped after migrating, then Try again |
+| `13-providers-added` | Google and Facebook added beside the password | released | Each provider's stand in in the window, a forgotten password |
+| `14-providers-only` | Signing in by password taken away | providers-added | Each provider's secrets typed, attacked as a seed user through a provider, the administrator added by Google |
+| `15-providers-live` | Only Google and Facebook, live | providers-only | Taking Facebook away, taking signing in away and adding the password again |
 
 ### Things to watch
 
-* **The mock must answer the same way each time.** A step that depends on timing, such as a delay before the first build, could go differently on one run, and every test after it would inherit that. The capture shows it as a change.
-* **The mock's rules match OfficeAssistant's own words,** such as `'the security stage'`. If OfficeAssistant rewords a prompt, a rule stops matching. The mock should fail at once when no rule matches, not leave a wait to time out.
-* **Waits stop at any end of a release.** A helper waiting for one status should stop when the release ends otherwise, giving its outcome, not wait 20 minutes.
-* **Helpers take what they act on from the stage,** such as who to attack as and which endpoints, not fixed lists, so a new way of signing in needs no change to them.
-
-### The order of the work
-
-1. Give each stand in `POST /control/reset`, and reset them and the mock before every test.
-2. Give the caches mounts of their own, and write the wipe.
-3. Write the capture.
-4. Move the steps into functions, and write `stages.ts` and `stage()`.
-5. Move the fresh project's tests into their own file, as the first stage.
-6. Split the first test into the lean happy day steps, and the exceptions of connecting to AWS and of final review.
-7. Split the release, database and sign in tests the same way, one stage at a time, each passing before the next.
+* **The mock must answer the same way each time.** A step that depends on timing could go differently on one run, and every test after it would inherit that. The capture shows it as a change.
+* **The mock's rules match OfficeAssistant's own words,** such as `'the security stage'`. If OfficeAssistant rewords a prompt, a rule stops matching, and the mock gives its default answer.
+* **A new stand in or store needs adding to the capture,** or a test changing it is not seen, and the next test starts from the wrong state.
 
 ## Verifying an AI
 

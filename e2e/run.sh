@@ -3,8 +3,28 @@
 # Runs OfficeAssistant end to end with the deterministic mock AI, building an
 # application through OfficeAssistant's page with Playwright.
 #
-#   ./e2e/run.sh
-#   ./e2e/run.sh --grep "web window"   Only the tests named, given to Playwright
+#   ./e2e/run.sh                         Every stage, stopping at the first failure
+#   ./e2e/run.sh --stage released        One stage: its setup, then its tests
+#   ./e2e/run.sh --from released         That stage, then every stage after it
+#   ./e2e/run.sh --stage released --grep "cancelled"
+#                                        One stage's setup, then only the tests named
+#   ./e2e/run.sh --list                  The stages in order, with their tests
+#   ./e2e/run.sh --stage released --fresh
+#                                        The same, with no stage saved before
+#
+# Run with no stage, it then checks every status that reaches the person was
+# shown by a test, in 99-coverage.spec.ts.
+#
+# Each stage reached is saved, and kept for the next run, so a stage is
+# restored in place of the steps reaching it. --fresh removes every save
+# first, so each stage is reached by its steps again. Run with no stage, every
+# save is removed, as the full run proves the steps.
+#
+# Other arguments are given to Playwright. The tests are in stages, one file
+# each in e2e/build, numbered in the order of the tree in build/stages.ts. Each
+# stage wipes the environment, then runs the steps reaching it, so any stage,
+# or any test of one, runs alone. See "The build test in stages" in
+# e2e/README.md.
 #
 # Builds the images locally by default, from ~/OfficeAssistant and
 # ~/OfficeAI_Mock, or the folders in OFFICEASSISTANT_REPO and OFFICEAI_MOCK_REPO.
@@ -31,19 +51,59 @@
 # Needs Docker, Node, and the native OfficeBootstrap program at
 # target/officebootstrap.
 # The test uses its own network, containers, folders and ports, so it does not
-# touch a running OfficeAssistant. Sites on the internet are stood in for by
-# e2e/build/site, served on the test's network as bloom.test and reviews.test.
-# AWS's sign in is stood in for by e2e/build/aws, as signin.aws.test, and AWS
-# by AWS Emulator in OfficeAssistant's container. AWS Emulator can not run the
-# release pipeline, so CodePipeline is stood in for by e2e/build/pipeline, run
-# in the release pipeline's build image, public.ecr.aws/officefloor/officebuild,
-# which OfficeBuild's build-local.sh builds. Set OFFICEBUILD_IMAGE for another.
-# AWS Emulator's DSQL can not run the migrations, so the live database is stood
-# in for by PostgreSQL, sharing the network of OfficeAssistant's container,
-# which the stand in pipeline migrates and OfficeAssistant reads.
+# touch a running OfficeAssistant. build/environment.sh starts and wipes them:
+# its comments say what each stand in is.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+# The stages, by their files' names: 01-fresh.spec.ts is the stage fresh
+stage_files() {
+	find e2e/build -maxdepth 1 -name '[0-9][0-9]-*.spec.ts' | sort
+}
+stage_file() {
+	local file
+	file="$(stage_files | grep --extended-regexp "/[0-9]{2}-$1\.spec\.ts$" || true)"
+	if [[ -z "$file" ]]; then
+		echo "No stage $1. The stages are:" >&2
+		stage_files | sed -E 's|.*/[0-9]{2}-(.*)\.spec\.ts$|  \1|' >&2
+		exit 1
+	fi
+	echo "$file"
+}
+
+FILES=()
+ARGS=()
+FRESH=false
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+		--stage)
+			FILES+=("$(stage_file "$2")")
+			shift 2
+			;;
+		--from)
+			FROM="$(stage_file "$2")"
+			while read -r file; do
+				[[ "$file" < "$FROM" ]] || FILES+=("$file")
+			done < <(stage_files)
+			shift 2
+			;;
+		--fresh)
+			FRESH=true
+			shift
+			;;
+		--list)
+			cd e2e
+			exec pnpm exec playwright test --project=build --list
+			;;
+		*)
+			ARGS+=("$1")
+			shift
+			;;
+	esac
+done
+# Playwright takes files relative to e2e
+FILES=("${FILES[@]/#e2e\//}")
 
 ASSISTANT_IMAGE="${OFFICEASSISTANT_IMAGE:-ghcr.io/officefloor/officeassistant:local}"
 MOCK_IMAGE="${OFFICEAI_MOCK_IMAGE:-ghcr.io/officefloor/officeai-mock:local}"
@@ -57,13 +117,6 @@ if [[ ! -x "$OFFICEBOOTSTRAP" ]]; then
 	exit 1
 fi
 
-REGISTRY="officeassistant-registry"
-SITE="officeassistant-site-e2e"
-AWS="officeassistant-aws-e2e"
-PIPELINE="officeassistant-pipeline-e2e"
-DATABASE="officeassistant-database-e2e"
-# Where the live database is, as OfficeCloud is told for the database run locally
-DATABASE_LOCAL="127.0.0.1:5690"
 LOCAL=false
 if [[ "$ASSISTANT_IMAGE" == *:local ]]; then
 	LOCAL=true
@@ -76,41 +129,89 @@ elif [[ "$LOCAL" == true ]]; then
 	exit 1
 fi
 
-TMP="$(mktemp -d)"
-USER_FOLDER="$TMP/user"
-DEV_FOLDER="$TMP/dev"
-CONFIG="$TMP/configuration.json"
 SETTINGS="$HOME/.officeassistant"
+
+# The run's folder is on disk, never in /tmp, which may be held in memory, as
+# each stage saved holds a copy of the projects. Only one run goes at a time,
+# as the containers' names are fixed, so a folder left by a run that was
+# stopped is removed, with the person's settings it kept put back first.
+RUNS="${E2E_RUNS:-${XDG_CACHE_HOME:-$HOME/.cache}/officeassistant-e2e}"
+mkdir -p "$RUNS"
+RESTORED=false
+for left in $(ls -1dtr "$RUNS"/run.* 2> /dev/null); do
+	if [[ "$RESTORED" == false && -d "$left/officeassistant-settings" ]]; then
+		rm -rf "$SETTINGS"
+		cp -a "$left/officeassistant-settings" "$SETTINGS"
+		RESTORED=true
+		echo "Put back the settings kept by a run that was stopped" >&2
+	fi
+	# The containers' own user wrote into the folders, so a container removes them
+	docker run --rm --user 0 --entrypoint rm --volume "$left:/e2e" "$ASSISTANT_IMAGE" \
+		-rf /e2e/user /e2e/dev /e2e/saves > /dev/null 2>&1 || true
+	rm -rf "$left"
+done
+
+# The stages saved, kept between runs. A full run removes them, as it proves
+# every step.
+SAVED="$RUNS/saves"
+if [[ "$FRESH" == true || ( ${#FILES[@]} -eq 0 && ${#ARGS[@]} -eq 0 ) ]]; then
+	# The containers' own user wrote into the saves, so a container removes them
+	docker run --rm --user 0 --entrypoint rm --volume "$RUNS:/e2e" "$ASSISTANT_IMAGE" \
+		-rf /e2e/saves > /dev/null 2>&1 || true
+	rm -rf "$SAVED"
+	echo "Starting fresh, with no stage saved" >&2
+fi
+mkdir -p "$SAVED"
+
+TMP="$(mktemp -d "$RUNS/run.XXXXXXXX")"
+CONFIG="$TMP/configuration.json"
 BACKUP="$TMP/officeassistant-settings"
-# AWS Emulator's folder is made here, so the stand in for CodePipeline can be
-# given it before the emulator starts in OfficeAssistant's container
-mkdir -p "$USER_FOLDER/.aws/emulator" "$DEV_FOLDER"
-# The containers run as their own user, which is not the user running this script
-chmod 0777 "$USER_FOLDER" "$USER_FOLDER/.aws" "$USER_FOLDER/.aws/emulator" "$DEV_FOLDER"
 if [[ -d "$SETTINGS" ]]; then
 	cp -a "$SETTINGS" "$BACKUP"
+fi
+
+# What build/environment.sh needs, here and in the tests, which wipe it
+export E2E_TMP="$TMP"
+export E2E_SAVED="$SAVED"
+export E2E_ASSISTANT="$ASSISTANT_IMAGE"
+export E2E_MOCK="$MOCK_IMAGE"
+export E2E_BUILD_IMAGE="$BUILD_IMAGE"
+export E2E_PROGRAM
+E2E_PROGRAM="$(cd "$(dirname "$OFFICEBOOTSTRAP")" && pwd)/$(basename "$OFFICEBOOTSTRAP")"
+export E2E_LOCAL="$LOCAL"
+export E2E_REGISTRY="$USE_REGISTRY"
+# The words OfficeAssistant's page gives each status, for the coverage of the
+# statuses, which is checked only once every stage has run
+export E2E_WORDS="$ASSISTANT_REPO/web/src/failures.ts"
+if [[ ${#FILES[@]} -eq 0 && ${#ARGS[@]} -eq 0 ]]; then
+	export E2E_COVERAGE=1
 fi
 
 cleanup() {
 	status=$?
 	if [[ $status -ne 0 ]]; then
+		# Every container's whole log is kept, as the run's folder is removed
+		LOGS="${E2E_LOGS:-e2e/test-results/logs}"
+		mkdir -p "$LOGS"
+		for container in officeassistant-e2e officeassistant-ai-e2e officeassistant-pipeline-e2e officeassistant-aws-e2e; do
+			docker logs "$container" > "$LOGS/$container.log" 2>&1 || true
+		done
+		echo "Each container's whole log is in $LOGS" >&2
 		echo "===== OfficeAssistant log =====" >&2
 		docker logs --tail 80 officeassistant-e2e 2>&1 || true
 		echo "===== Mock AI log =====" >&2
 		docker logs --tail 80 officeassistant-ai-e2e 2>&1 || true
 		echo "===== CodePipeline stand in log =====" >&2
-		docker logs --tail 80 "$PIPELINE" 2>&1 || true
+		docker logs --tail 80 officeassistant-pipeline-e2e 2>&1 || true
 	fi
-	docker rm --force "$PIPELINE" "$DATABASE" officeassistant-e2e officeassistant-ai-e2e "$SITE" "$AWS" > /dev/null 2>&1 || true
-	docker network disconnect officeassistant-e2e "$REGISTRY" > /dev/null 2>&1 || true
-	docker network rm officeassistant-e2e > /dev/null 2>&1 || true
+	e2e/build/environment.sh stop || true
 	rm -rf "$SETTINGS"
 	if [[ -d "$BACKUP" ]]; then
 		cp -a "$BACKUP" "$SETTINGS"
 	fi
 	# The containers' own user wrote into the folders, so a container removes them
 	docker run --rm --user 0 --entrypoint rm --volume "$TMP:/e2e" "$ASSISTANT_IMAGE" \
-		-rf /e2e/user /e2e/dev > /dev/null 2>&1 || true
+		-rf /e2e/user /e2e/dev /e2e/saves > /dev/null 2>&1 || true
 	rm -rf "$TMP" || true
 	# The result is the tests', not the cleanup's
 	exit "$status"
@@ -138,14 +239,13 @@ if ! docker image inspect "$BUILD_IMAGE" > /dev/null 2>&1; then
 	exit 1
 fi
 
-# Only this test's containers and network
-docker rm --force "$PIPELINE" officeassistant-e2e officeassistant-ai-e2e "$SITE" "$AWS" > /dev/null 2>&1 || true
-docker network rm officeassistant-e2e > /dev/null 2>&1 || true
+# Only this test's containers and network, as a run stopped part way may leave them
+e2e/build/environment.sh stop
 
 # The configuration with this test's folders and images
 sed \
-	-e "s|__USER__|$USER_FOLDER|g" \
-	-e "s|__DEV__|$DEV_FOLDER|g" \
+	-e "s|__USER__|$TMP/user|g" \
+	-e "s|__DEV__|$TMP/dev|g" \
 	-e "s|__ASSISTANT_IMAGE__|$ASSISTANT_IMAGE|g" \
 	-e "s|__MOCK_IMAGE__|$MOCK_IMAGE|g" \
 	-e "s|__QUESTIONS__|$PWD/e2e/build/questions.json|g" \
@@ -170,19 +270,8 @@ fi
 
 # The local registry, for the npm packages not yet published
 if [[ "$USE_REGISTRY" == true ]]; then
-	add_arguments --env "pnpm_config_registry=http://$REGISTRY:4873/" \
+	add_arguments --env "pnpm_config_registry=http://officeassistant-registry:4873/" \
 		--env 'pnpm_config_minimum_release_age_exclude=["@officefloor/*"]'
-fi
-
-# Otherwise what is not yet published, from the Maven repository named, as CI
-# builds it: the template the first project is seeded from, and OfficeBuild and
-# OfficeCloud, which build and run it
-if [[ "$LOCAL" != true && -n "${OFFICEASSISTANT_UNPUBLISHED_REPOSITORY:-}" ]]; then
-	mkdir -p "$USER_FOLDER/.m2/repository/net/officefloor"
-	cp -r "$OFFICEASSISTANT_UNPUBLISHED_REPOSITORY/net/officefloor/build" \
-		"$OFFICEASSISTANT_UNPUBLISHED_REPOSITORY/net/officefloor/cloud" \
-		"$USER_FOLDER/.m2/repository/net/officefloor/"
-	chmod -R a+rwX "$USER_FOLDER/.m2"
 fi
 
 # A stand in for xdg-open, so the handover leaves no window open in the
@@ -204,80 +293,9 @@ node -e '
 	fs.writeFileSync(file + ".sig", signature.toString("base64"));
 ' "$CONFIG" "${OFFICEBOOTSTRAP_KEY:-target/configuration-key/private.pem}"
 
-# Start OfficeAssistant and the mock through the native program
-PATH="$TMP/bin:$PATH" "$OFFICEBOOTSTRAP" --config "$CONFIG" --console
-if ! grep --quiet --line-regexp "http://localhost:17878" "$TMP/opened" 2> /dev/null; then
-	echo "OfficeAssistant was not opened in the browser" >&2
-	exit 1
-fi
-
-# The local registry joins this test's network, so OfficeAssistant reaches it by name
-if [[ "$USE_REGISTRY" == true ]]; then
-	# Forced, so an entry left by a run that was stopped part way is cleared
-	docker network disconnect --force officeassistant-e2e "$REGISTRY" > /dev/null 2>&1 || true
-	docker network connect officeassistant-e2e "$REGISTRY"
-	docker exec officeassistant-e2e pnpm view @officefloor/officecloud-vite version > /dev/null || {
-		echo "OfficeAssistant can not find @officefloor/officecloud-vite in the local registry" >&2
-		exit 1
-	}
-fi
-
-# The sites on the internet the web window goes to, stood in for on the test's
-# network, served by the Node of OfficeAssistant's image
-docker run --detach --name "$SITE" --network officeassistant-e2e \
-	--network-alias bloom.test --network-alias reviews.test \
-	--volume "$PWD/e2e/build/site:/site:ro" --entrypoint node \
-	"$ASSISTANT_IMAGE" /site/server.cjs > /dev/null
-
-# AWS's sign in, stood in for on the test's network, as there is no AWS
-# account. AWS Emulator, inside OfficeAssistant's container, stands in for AWS
-# itself, as the configuration tells OfficeAssistant. The test says when the
-# person signs in, on its published port.
-docker run --detach --name "$AWS" --network officeassistant-e2e \
-	--network-alias signin.aws.test --publish 127.0.0.1:17880:8080 \
-	--volume "$PWD/e2e/build/aws:/aws:ro" --entrypoint node \
-	"$ASSISTANT_IMAGE" /aws/server.cjs > /dev/null
-
-# CodePipeline, stood in for in the build image, sharing the network of
-# OfficeAssistant's container, so it reaches AWS Emulator there, and
-# OfficeAssistant reaches it, both on 127.0.0.1. It is given only AWS
-# Emulator's folder, read only, for its keys and certificate.
-# The live database, standing in for the application's DSQL cluster in AWS. A
-# deploy migrates it, but never loads the seed data, as in AWS.
-docker run --detach --name "$DATABASE" --network container:officeassistant-e2e \
-	--env POSTGRES_USER=admin --env POSTGRES_DB=postgres --env POSTGRES_HOST_AUTH_METHOD=trust \
-	postgres:16 -c port="${DATABASE_LOCAL##*:}" > /dev/null
-
-REGISTRY_ENV=()
-if [[ "$USE_REGISTRY" == true ]]; then
-	REGISTRY_ENV=(--env "pnpm_config_registry=http://$REGISTRY:4873/" \
-		--env 'pnpm_config_minimum_release_age_exclude=["@officefloor/*"]')
-fi
-docker run --detach --name "$PIPELINE" --network container:officeassistant-e2e \
-	--volume "$PWD/e2e/build/pipeline:/pipeline:ro" \
-	--volume "$USER_FOLDER/.aws/emulator:/root/.aws/emulator:ro" \
-	"${REGISTRY_ENV[@]}" --env EMULATOR_PORT=9397 --env OFFICECLOUD_DATABASE_LOCAL="$DATABASE_LOCAL" \
-	--entrypoint node \
-	"$BUILD_IMAGE" /pipeline/server.cjs > /dev/null
-
-# Wait for both to answer, and the live database
-for _ in $(seq 1 60); do
-	if docker exec "$DATABASE" pg_isready --quiet --port "${DATABASE_LOCAL##*:}" --username admin; then
-		break
-	fi
-	sleep 1
-done
-for _ in $(seq 1 60); do
-	if curl --fail --silent http://127.0.0.1:17878/api/status > /dev/null \
-		&& curl --fail --silent http://127.0.0.1:14502/health > /dev/null; then
-		break
-	fi
-	sleep 1
-done
-curl --fail --silent http://127.0.0.1:17878/api/status > /dev/null
-curl --fail --silent http://127.0.0.1:14502/health > /dev/null
-
-# Build an application through OfficeAssistant's page
+# Build an application through OfficeAssistant's page. Each stage starts the
+# environment afresh, so the first starts it. The first failure stops the run,
+# so a fix is made before anything more is run.
 (
 	cd e2e
 	if [[ ! -d node_modules ]]; then
@@ -287,9 +305,16 @@ curl --fail --silent http://127.0.0.1:14502/health > /dev/null
 	OFFICEASSISTANT_URL=http://127.0.0.1:17878 \
 	OFFICEAI_MOCK_CONTROL_URL=http://127.0.0.1:14502 \
 	OFFICEASSISTANT_AWS_CONTROL_URL=http://127.0.0.1:17880 \
-	OFFICEASSISTANT_DEV="$DEV_FOLDER" \
-	OFFICEASSISTANT_DATABASE="$DATABASE" \
-		pnpm exec playwright test --project=build "$@"
+	OFFICEASSISTANT_DEV="$TMP/dev" \
+	OFFICEASSISTANT_DATABASE=officeassistant-database-e2e \
+		pnpm exec playwright test --project=build --max-failures=1 "${FILES[@]}" "${ARGS[@]}" || failed=$?
+	# Which statuses that reach the person this run showed, whether or not it passed
+	if [[ -f "$TMP/statuses-shown.jsonl" ]]; then
+		echo
+		echo "Statuses shown to the person in this run:"
+		sed -E 's/^\{"status":"([^"]*)".*/  \1/' "$TMP/statuses-shown.jsonl" | sort -u
+	fi
+	exit "${failed:-0}"
 )
 
 echo

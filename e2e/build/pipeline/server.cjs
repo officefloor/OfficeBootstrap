@@ -12,7 +12,8 @@
 // It answers CodePipeline's calls OfficeBuild makes to follow a run, in CBOR,
 // as AWS's Java SDK sends them, or in JSON, as AWS's command line does. As the
 // pipeline has no trigger, a run starts only when asked, naming the release
-// branch's commit, as OfficeAssistant does. A run takes that commit of the
+// branch's commit, as OfficeAssistant does, or once the pipeline is made, as
+// on AWS a pipeline just made runs by itself. A run takes that commit of the
 // release branch from CodeCommit, as the Source action does, then runs
 // the deploy project's own buildspec, with its environment, as read from AWS
 // Emulator's CodeBuild. Maven is pointed at AWS Emulator with MAVEN_ARGS, so
@@ -26,6 +27,8 @@
 // in AWS would, so the code that is live keeps running on what migrated. With
 // POST /control/hold-release, given the change, it keeps a release branch in
 // CodeCommit for that change, as another computer releasing it would. With
+// POST /control/restoring, given {"restoring":true}, a pipeline made again
+// does not run by itself, while a stage is restored, until given false.
 // POST /control/delete-repository it deletes the code's repository, as the
 // person may in AWS. GET /control/branches answers the branches kept, by
 // name, with their commit. Each acts on the one pipeline asked about so far.
@@ -63,6 +66,10 @@ let failing = 0;
 
 /** Runs whose deploy is failed after migrating, before the stacks, as the test asked. */
 let failingAfterMigrating = 0;
+
+// While a stage of the tests is restored, a pipeline made again does not run
+// by itself, as the restore runs it on the commit it deploys
+let restoring = false;
 
 /** What the deploy says once the work before the stacks, such as migrating, is done. */
 const BEFORE_STACKS = /^\[INFO\] Running \S+ before the stacks$/;
@@ -178,6 +185,52 @@ async function head(state) {
 	return line.trim() ? line.trim().split(/\s+/)[0] : null;
 }
 
+/**
+ * A pipeline just made runs by itself on AWS, from its branch as kept. So once
+ * AWS Emulator has a pipeline made since it was last looked at, made by the
+ * operations stack, a run of the release branch starts, should it be there and
+ * have no run. OfficeAssistant then follows that run, as it would on AWS.
+ */
+async function ranOnceMade(state) {
+	const listed = await call('codepipeline', 'CodePipeline_20150709.ListPipelines', state.region, {});
+	const made = (listed.pipelines || []).find((each) => each.name === state.name)?.created;
+	if ((made === undefined) || (made === state.made)) {
+		return;
+	}
+	state.made = made;
+	if (restoring) {
+		return;
+	}
+	const kept = await head(state).catch(() => null);
+	if (kept && !state.runs.some((run) => run.commit === kept)) {
+		console.log(`The pipeline ${state.name} was just made, so runs by itself, as on AWS`);
+		start(state, kept);
+	}
+}
+
+/**
+ * Waits up to two minutes for Maven Central to answer, as CodeBuild in AWS
+ * always has its network, while this computer may lose it for a moment, and
+ * Maven does not try again. Never answering, the deploy runs all the same, so
+ * its failure is seen.
+ */
+async function mavenCentral() {
+	for (let attempt = 1; attempt <= 24; attempt++) {
+		try {
+			const answered = await fetch('https://repo.maven.apache.org/maven2/', {
+				method: 'HEAD', signal: AbortSignal.timeout(10_000)
+			});
+			if (answered.ok) {
+				return;
+			}
+		} catch {
+			// Not yet answering
+		}
+		console.log(`Maven Central does not answer yet, try ${attempt} of 24`);
+		await new Promise((resolve) => setTimeout(resolve, 5_000));
+	}
+}
+
 /** Starts a run of a commit of the release branch. */
 function start(state, commit) {
 	const run = {
@@ -206,14 +259,16 @@ async function next(state) {
 		run.actions.push({ stage: 'CheckVersion', name: 'CheckVersion', status: 'InProgress' });
 		run.actions[run.actions.length - 1].status = 'Succeeded';
 
-		// Deploy, as the deploy project says, from the release branch as kept
+		// Deploy, as the deploy project says, the commit of the run
 		const deploy = { stage: 'Deploy', name: 'Deploy', status: 'InProgress', build: `${state.name}-deploy:${run.id}` };
 		run.actions.push(deploy);
 		const source = path.join(WORK, state.name);
 		fs.rmSync(source, { recursive: true, force: true });
 		fs.mkdirSync(source, { recursive: true });
 		execFileSync('git', ['init', '--quiet'], { cwd: source });
-		git(source, state.repository, state.region, 'fetch', '--quiet', state.repository, `refs/heads/${BRANCH}`);
+		// Every branch, as AWS deploys the commit asked for from anywhere in the
+		// repository, such as main's as a stage of the tests is restored
+		git(source, state.repository, state.region, 'fetch', '--quiet', state.repository, '+refs/heads/*:refs/remotes/kept/*');
 		execFileSync('git', ['checkout', '--quiet', '--detach', run.commit], { cwd: source });
 		const projects = await call('codebuild', 'CodeBuild_20161006.BatchGetProjects', state.region,
 			{ names: [`${state.name}-deploy`] });
@@ -237,6 +292,9 @@ async function next(state) {
 			failingAfterMigrating--;
 		}
 		const stopped = { migrated: false, before: false };
+		if (passed) {
+			await mavenCentral();
+		}
 		for (const command of passed ? commands(project.source.buildspec) : []) {
 			console.log(`Running command ${command}`);
 			if (await shell(command, source, env, stopping ? stopped : null) !== 0) {
@@ -537,6 +595,7 @@ function summary(run) {
 const handlers = {
 	async ListPipelineExecutions(body, region) {
 		const state = pipeline(body.pipelineName, region);
+		await ranOnceMade(state);
 		return { pipelineExecutionSummaries: state.runs.map(summary) };
 	},
 	async StartPipelineExecution(body, region) {
@@ -653,10 +712,17 @@ async function controlled(request, body) {
 		await call('codecommit', 'CodeCommit_20150413.DeleteRepository', state.region, { repositoryName: state.name });
 		console.log(`Repository ${state.name} deleted, as the person may in AWS`);
 		return null;
+	} else if (request.method === 'POST' && request.url === '/control/restoring') {
+		restoring = JSON.parse(body || '{}').restoring === true;
+		return { restoring };
 	} else if (request.method === 'GET' && request.url === '/control/branches') {
 		return branches(only());
 	} else if (request.method === 'GET' && request.url === '/control/signin') {
 		return signInLive(only());
+	} else if (request.method === 'GET' && request.url === '/control/armed') {
+		// What the test asked for that has not yet happened, so a test leaving
+		// one armed is seen to change what the next test starts from
+		return { failNext: failing, failAfterMigratingNext: failingAfterMigrating };
 	}
 	throw new Error(`No control ${request.method} ${request.url}`);
 }
