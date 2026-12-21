@@ -317,19 +317,20 @@ const ENDPOINTS = [
  * The security stage's attack: each endpoint signed out and as the seed user,
  * the sign in itself with a wrong password, and the pages through the window.
  */
-function attackRule(id: string, findings: unknown[], files: { path: string; content: string }[], endpoints = ENDPOINTS) {
+function attackRule(id: string, findings: unknown[], files: { path: string; content: string }[], endpoints = ENDPOINTS,
+	as = ['signed_out', SEEDED.username]) {
 	const json = { 'Content-Type': 'application/json' };
 	const mcp = [
 		{ name: 'window.browser_snapshot', arguments: {} },
-		...endpoints.flatMap((attacked) => ['signed_out', SEEDED.username].map((as) => ({
+		...endpoints.flatMap((attacked) => as.map((who) => ({
 			name: 'request',
-			arguments: { method: attacked.method, path: attacked.path, as, ...(attacked.body ? { headers: json, body: attacked.body } : {}) }
+			arguments: { method: attacked.method, path: attacked.path, as: who, ...(attacked.body ? { headers: json, body: attacked.body } : {}) }
 		}))),
 		{ name: 'request', arguments: { method: 'POST', path: '/api/auth/login', as: 'signed_out', headers: json,
 			body: JSON.stringify({ username: SEEDED.username, password: 'not-the-password' }) } }
 	];
-	const attacks = endpoints.flatMap((attacked) => ['signed_out', SEEDED.username].map((as) => ({
-		endpoint: attacked.endpoint, as, tried: `Sent ${attacked.endpoint} as ${as}`, outcome: 'allowed'
+	const attacks = endpoints.flatMap((attacked) => as.map((who) => ({
+		endpoint: attacked.endpoint, as: who, tried: `Sent ${attacked.endpoint} as ${who}`, outcome: 'allowed'
 	})));
 	return {
 		name: 'security',
@@ -940,12 +941,12 @@ function madeAgainWith(id: string, changed: { path: string; content: string }[],
 
 /** The rules of a release: its tests, the change made again cleanly, and the attack. */
 function releaseRules(id: string, tests: { path: string; content: string }[], cleaned: { path: string; content: string }[],
-	summary: string, more: object[] = [], cleanMcp: object[] = []) {
+	summary: string, more: object[] = [], cleanMcp: object[] = [], attackAs?: string[]) {
 	return [
 		{ name: 'tests', match: 'the tests stage', reply: 'I wrote a test of the change.', writeFiles: tests },
 		{ name: 'clean', match: 'the clean code stage', reply: 'I made the change again cleanly.',
 			writeFiles: [...cleaned, releaseSummary(id, summary)], mcp: cleanMcp },
-		attackRule(id, [], [], PRODUCT_ENDPOINTS),
+		attackRule(id, [], [], PRODUCT_ENDPOINTS, attackAs),
 		...more,
 		...RULES
 	];
@@ -2377,8 +2378,8 @@ function windowAccount(...args: string[]) {
 	return JSON.parse(inContainer('node', '/tmp/window-account.cjs', ...args));
 }
 
-/** The sign in live in AWS: each provider, and the names of the secrets kept. */
-function signInLive(): { providers: string[]; secrets: string[] } {
+/** The sign in live in AWS: each user pool, each provider, the people, and the names of the secrets kept. */
+function signInLive(): { pools: string[]; providers: string[]; users: string[]; secrets: string[] } {
 	return JSON.parse(pipelineControl('signin'));
 }
 
@@ -2524,6 +2525,153 @@ test('signs people in with Google and Facebook, each set up while going live, an
 	expect(kept.secrets.filter((name) => name.startsWith('cognito.provider.facebook.'))).toEqual([]);
 	expect(windowAccount('provider', WEB_BROWSER, LIVE_ADDRESS, 'Google', 'alice', 'Google_alice'))
 		.toEqual({ offered: ['Continue as alice'], signedInAs: 'google_alice', at: LIVE_ADDRESS });
+});
+
+/** The application with no sign in, then with signing in by password again. */
+const NO_SIGN_IN = filesOf(join(here, 'no-sign-in'));
+const PASSWORD_AGAIN = filesOf(join(here, 'password-again'));
+
+/** The test that no one is signed in, once nobody signs in: the greeting needs no one. */
+const NOBODY_SIGNED_IN_TEST = {
+	path: SECURITY_TEST.path,
+	content: `import { expect, test } from '../fixtures';
+
+test('the greeting needs no one signed in', async ({ request }) => {
+  expect((await request.get('/api/greeting')).status()).toBe(200);
+});
+`
+};
+
+/** The tests of each, failing without it, as the tests stage needs. */
+const NO_SIGN_IN_TEST = {
+	path: 'tests/web/providers.spec.ts',
+	content: `import { expect, test } from '../fixtures';
+
+test('nobody signs in', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByTestId('greeting')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Sign in with Google' })).toHaveCount(0);
+});
+`
+};
+const PASSWORD_AGAIN_TEST = {
+	path: 'tests/web/providers.spec.ts',
+	content: `import { expect, test } from '../fixtures';
+
+test('people sign in with a password', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('textbox', { name: 'User name' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Sign in with Google' })).toHaveCount(0);
+});
+`
+};
+
+/** Another administrator, added from the menu, typed by the person, never seen by the AI. */
+const SECOND_ADMINISTRATOR = { username: 'helper', password: 'helps-look-after-the-shop' };
+
+/** Opens Add an administrator, under Advanced in the menu. */
+async function addAdministrator(page: Page) {
+	await page.getByRole('button', { name: 'Settings' }).click();
+	const settings = page.getByRole('dialog', { name: 'Settings' });
+	await settings.getByText('Advanced', { exact: true }).click();
+	await settings.getByRole('button', { name: 'Add an administrator…' }).click();
+	return settings;
+}
+
+/** Closes the menu. */
+async function closeSettings(page: Page) {
+	await page.getByRole('button', { name: 'Settings' }).click();
+	await expect(page.getByRole('dialog', { name: 'Settings' })).toBeHidden();
+}
+
+/** The people of a user pool, by user name, as Cognito keeps them in any case. */
+function people(users: string[]): string[] {
+	return users.map((user) => user.toLowerCase()).sort();
+}
+
+test('keeps the people as signing in is taken away, finding them as they were once it is added again', async ({ page, request }) => {
+	test.setTimeout(3_600_000);
+	await page.goto(ASSISTANT);
+	const before = signInLive();
+	expect(before.pools).toHaveLength(1);
+	expect(people(before.users)).toEqual(expect.arrayContaining(['facebook_alice', 'google_alice', ADMINISTRATOR.username]));
+
+	// Signing in is taken away, Google's plug in then the base, and goes live
+	// with nothing asked
+	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
+		.toEqual({ stage: 'released', id: null, building: false, joining: false });
+	const removing = await startChange(page, request, 'Please take away signing in', {
+		reply: 'I took away signing in.',
+		files: [...NO_SIGN_IN, NOBODY_SIGNED_IN_TEST],
+		mcp: [{ name: 'remove_component', arguments: { name: 'google' } },
+			{ name: 'remove_component', arguments: { name: 'cognito' } }, { name: 'build', arguments: {} }]
+	});
+	expect((await calls(request, 'made')).map(([name, status, failed]) => [name, name === 'build' ? null : status, failed]))
+		.toEqual([['remove_component', 'removed', false], ['remove_component', 'removed', false], ['build', null, false]]);
+	await control(request, '/rules', {
+		// Nobody can sign in, so it is attacked only signed out
+		rules: releaseRules(removing, [NO_SIGN_IN_TEST], madeAgain(NAMED, removing), 'Nobody signs in.', [], [], ['signed_out'])
+	});
+	expect(await nextRunEnded(request, await pressReleaseOf(page, request))).toMatchObject({ outcome: 'ready', stage: 'review' });
+	expect(await looksGood(page, request)).toMatchObject({ outcome: 'live', stage: 'ready' });
+	await expect(page.locator('.ai-answer').last()).toHaveText(LIVE, { timeout: 30_000 });
+	await expect(page.locator('.first-administrator')).toHaveCount(0);
+
+	// Its people are kept, in the same user pool, which has no way of signing in
+	const gone = signInLive();
+	expect(gone.providers).toEqual([]);
+	expect(gone.pools).toEqual(before.pools);
+	expect(gone.users).toEqual(before.users);
+	expect(gone.secrets.filter((name) => name.startsWith('cognito.provider.'))).toEqual([]);
+
+	// So no administrator can be added, until it has one
+	{
+		const settings = await addAdministrator(page);
+		await expect(settings.getByText('Your application has no way of signing in yet, so an administrator can be added once it has one.'))
+			.toBeVisible({ timeout: 300_000 });
+		await closeSettings(page);
+	}
+
+	// Signing in by password is added again, which finds the people as they
+	// were, the first administrator among them, so none is asked for
+	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
+		.toEqual({ stage: 'released', id: null, building: false, joining: false });
+	const adding = await startChange(page, request, 'Please let people sign in with a password again', {
+		reply: 'I added signing in with a password.',
+		files: [...PASSWORD_AGAIN, SECURITY_TEST],
+		mcp: [{ name: 'add_component', arguments: { name: 'password' } }, { name: 'build', arguments: {} }]
+	});
+	expect((await calls(request, 'made')).map(([name, , failed]) => [name, failed]))
+		.toEqual([['add_component', false], ['build', false]]);
+	await control(request, '/rules', {
+		rules: releaseRules(adding, [PASSWORD_AGAIN_TEST], madeAgain(NAMED, adding), 'People sign in with a password.')
+	});
+	expect(await nextRunEnded(request, await pressReleaseOf(page, request))).toMatchObject({ outcome: 'ready', stage: 'review' });
+	expect(await looksGood(page, request)).toMatchObject({ outcome: 'live', stage: 'ready' });
+	await expect(page.locator('.ai-answer').last()).toHaveText(LIVE, { timeout: 30_000 });
+	expect(await (await request.get(`${ASSISTANT}/api/release/live`)).json()).toEqual({ address: LIVE_ADDRESS, administratorNeeded: false });
+	await expect(page.locator('.first-administrator')).toHaveCount(0);
+	const back = signInLive();
+	expect(back.pools).toEqual(before.pools);
+	expect(back.users).toEqual(before.users);
+
+	// A second administrator, from Add an administrator under Advanced, by password
+	{
+		const settings = await addAdministrator(page);
+		const administrator = settings.locator('.administrators');
+		await administrator.getByLabel('User name', { exact: true }).fill(SECOND_ADMINISTRATOR.username);
+		await administrator.getByLabel('Password, at least 12 characters').fill(SECOND_ADMINISTRATOR.password);
+		await administrator.getByLabel('Password again').fill(SECOND_ADMINISTRATOR.password);
+		await administrator.getByRole('button', { name: 'Add' }).click();
+		await expect(administrator.getByText('The administrator was added.')).toBeVisible({ timeout: 600_000 });
+		await closeSettings(page);
+	}
+	expect(people(signInLive().users)).toEqual(people([...before.users, SECOND_ADMINISTRATOR.username]));
+	{
+		// Never given the AI
+		const said = JSON.stringify((await (await request.get(`${CONTROL}/record`)).json()).turns);
+		expect(said).not.toContain(SECOND_ADMINISTRATOR.password);
+	}
 });
 
 test('removes the application from AWS and from this computer, so the person starts again', async ({ page, request }) => {

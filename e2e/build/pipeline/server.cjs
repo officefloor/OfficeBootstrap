@@ -586,11 +586,13 @@ async function branches(state) {
 }
 
 /**
- * The sign in live in the application's AWS account: the providers of each
- * user pool, and the names of the application's secrets, never their values.
+ * The sign in live in the application's AWS account: each user pool, its
+ * providers and the user names of its people, and the names of the
+ * application's secrets, never their values.
  */
 async function signInLive(state) {
 	const providers = [];
+	const users = [];
 	const pools = await call('cognito-idp', 'AWSCognitoIdentityProviderService.ListUserPools', state.region,
 		{ MaxResults: 60 });
 	// The only application on the live AWS Emulator
@@ -598,6 +600,13 @@ async function signInLive(state) {
 		const listed = await call('cognito-idp', 'AWSCognitoIdentityProviderService.ListIdentityProviders',
 			state.region, { UserPoolId: pool.Id, MaxResults: 60 });
 		providers.push(...(listed.Providers ?? []).map((provider) => provider.ProviderName));
+		let next;
+		do {
+			const people = await call('cognito-idp', 'AWSCognitoIdentityProviderService.ListUsers', state.region,
+				{ UserPoolId: pool.Id, Limit: 60, ...(next ? { PaginationToken: next } : {}) });
+			users.push(...(people.Users ?? []).map((user) => user.Username));
+			next = people.PaginationToken;
+		} while (next);
 	}
 	const secrets = [];
 	const path = `/officecloud/${state.name}/`;
@@ -608,7 +617,8 @@ async function signInLive(state) {
 		secrets.push(...(page.Parameters ?? []).map((parameter) => parameter.Name.slice(path.length)));
 		token = page.NextToken;
 	} while (token);
-	return { providers: providers.sort(), secrets: secrets.sort() };
+	return { pools: (pools.UserPools ?? []).map((pool) => pool.Id).sort(), providers: providers.sort(), users: users.sort(),
+		secrets: secrets.sort() };
 }
 
 /** Keeps a release branch for another change, from main, as another computer releasing it would. */
