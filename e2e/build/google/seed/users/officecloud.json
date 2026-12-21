@@ -1,0 +1,3 @@
+{
+	"alice": { "password": "try-it-locally", "groups": [ "admin" ], "email": "alice@example.com" }
+}

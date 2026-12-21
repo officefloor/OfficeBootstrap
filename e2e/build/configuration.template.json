@@ -73,6 +73,8 @@
 				"--env",
 				"OFFICEASSISTANT_PIPELINE_ENDPOINT=http://127.0.0.1:17881",
 				"--env",
+				"OFFICEASSISTANT_LIVE_ADDRESS=http://localhost:18080",
+				"--env",
 				"OFFICECLOUD_DATABASE_LOCAL=127.0.0.1:5690"
 			],
 			"ready": "http://localhost:17878/api/status",

@@ -30,6 +30,13 @@
 // person may in AWS. GET /control/branches answers the branches kept, by
 // name, with their commit. Each acts on the one pipeline asked about so far.
 //
+// AWS Emulator has no hosting, so once a run deploys, the release is served
+// as deployed, with OfficeBuild's run goal given officebuild.served, as its
+// hosting would serve it on AWS. It is deployed for that address, LIVE, a
+// proxy on 127.0.0.1 in OfficeAssistant's network, so the web window reaches
+// it there, and Chromium keeps the session's cookies, as it treats localhost
+// as secure. The run succeeds once the release answers there.
+//
 // Usage: node server.cjs
 const http = require('node:http');
 const https = require('node:https');
@@ -42,6 +49,14 @@ const PORT = 17881;
 const EMULATOR_PORT = Number(process.env.EMULATOR_PORT || '9397');
 const EMULATOR = path.join(process.env.HOME, '.aws', 'emulator', String(EMULATOR_PORT));
 const WORK = '/tmp/pipeline';
+
+/** Where the live application is served, through the proxy, and where it is itself served. */
+const LIVE_PORT = 18080;
+const LIVE = `http://localhost:${LIVE_PORT}`;
+const SERVED_PORT = 18443;
+
+/** The release being served, as deployed, or null. */
+let serving = null;
 
 /** Runs whose deploy is failed, as the test asked. */
 let failing = 0;
@@ -203,7 +218,10 @@ async function next(state) {
 		const projects = await call('codebuild', 'CodeBuild_20161006.BatchGetProjects', state.region,
 			{ names: [`${state.name}-deploy`] });
 		const project = projects.projects[0];
-		const env = { ...process.env, MAVEN_ARGS: `-Dofficebuild.emulatorPort=${EMULATOR_PORT}` };
+		const env = {
+			...process.env,
+			MAVEN_ARGS: `-Dofficebuild.emulatorPort=${EMULATOR_PORT} -Dofficebuild.emulatorAddress=${LIVE}`
+		};
 		for (const variable of project.environment.environmentVariables || []) {
 			env[variable.name] = variable.value;
 		}
@@ -232,6 +250,10 @@ async function next(state) {
 				: `Run ${run.id} never reached the stacks after migrating, so fails all the same`);
 			passed = false;
 		}
+		if (passed) {
+			// Live once served as deployed, as its hosting would on AWS
+			passed = await serve(source, env);
+		}
 		deploy.status = passed ? 'Succeeded' : 'Failed';
 		run.status = passed ? 'Succeeded' : 'Failed';
 	} catch (error) {
@@ -242,6 +264,58 @@ async function next(state) {
 	run.updated = Date.now() / 1000;
 	console.log(`Run ${run.id} ${run.status}`);
 	next(state);
+}
+
+/**
+ * Serves the release just deployed, in place of the one before, from a folder
+ * of its own, as the next run takes the source's folder. True once it answers.
+ */
+async function serve(source, env) {
+	if (serving) {
+		try {
+			process.kill(-serving.pid, 'SIGTERM');
+		} catch (error) {
+			// Already stopped
+		}
+		await new Promise((resolve) => serving.exitCode !== null ? resolve() : serving.on('close', resolve));
+		serving = null;
+	}
+	const live = `${source}-live`;
+	fs.rmSync(live, { recursive: true, force: true });
+	fs.cpSync(source, live, { recursive: true });
+	console.log(`Serving the release at ${LIVE}, as deployed`);
+	const child = spawn('sh', ['-c', `mvn -B -pl app net.officefloor.build:officebuild-maven-plugin:run `
+		+ `-Dofficebuild.served=${LIVE} -Dofficebuild.port=${SERVED_PORT}`],
+		{ cwd: live, env, stdio: ['ignore', 'inherit', 'inherit'], detached: true });
+	serving = child;
+	const end = Date.now() + 300_000;
+	while (Date.now() < end) {
+		if (child.exitCode !== null) {
+			console.log(`Serving the release stopped, with ${child.exitCode}`);
+			return false;
+		}
+		if (await answers()) {
+			console.log(`The release answers at ${LIVE}`);
+			return true;
+		}
+		await new Promise((resolve) => setTimeout(resolve, 1000));
+	}
+	console.log('The release never answered');
+	return false;
+}
+
+/** Whether the release served answers. */
+function answers() {
+	return new Promise((resolve) => {
+		const request = https.request({ host: '127.0.0.1', port: SERVED_PORT, path: '/', method: 'GET',
+			rejectUnauthorized: false, timeout: 5000 }, (response) => {
+			response.resume();
+			resolve(true);
+		});
+		request.on('error', () => resolve(false));
+		request.on('timeout', () => request.destroy());
+		request.end();
+	});
 }
 
 /** The commands of a buildspec's build phase, as the deploy project's is written. */
@@ -511,6 +585,32 @@ async function branches(state) {
 	return kept;
 }
 
+/**
+ * The sign in live in the application's AWS account: the providers of each
+ * user pool, and the names of the application's secrets, never their values.
+ */
+async function signInLive(state) {
+	const providers = [];
+	const pools = await call('cognito-idp', 'AWSCognitoIdentityProviderService.ListUserPools', state.region,
+		{ MaxResults: 60 });
+	// The only application on the live AWS Emulator
+	for (const pool of pools.UserPools ?? []) {
+		const listed = await call('cognito-idp', 'AWSCognitoIdentityProviderService.ListIdentityProviders',
+			state.region, { UserPoolId: pool.Id, MaxResults: 60 });
+		providers.push(...(listed.Providers ?? []).map((provider) => provider.ProviderName));
+	}
+	const secrets = [];
+	const path = `/officecloud/${state.name}/`;
+	let token;
+	do {
+		const page = await call('ssm', 'AmazonSSM.GetParametersByPath', state.region,
+			{ Path: path, Recursive: true, ...(token ? { NextToken: token } : {}) });
+		secrets.push(...(page.Parameters ?? []).map((parameter) => parameter.Name.slice(path.length)));
+		token = page.NextToken;
+	} while (token);
+	return { providers: providers.sort(), secrets: secrets.sort() };
+}
+
 /** Keeps a release branch for another change, from main, as another computer releasing it would. */
 async function holdRelease(state, change) {
 	await head(state);
@@ -545,6 +645,8 @@ async function controlled(request, body) {
 		return null;
 	} else if (request.method === 'GET' && request.url === '/control/branches') {
 		return branches(only());
+	} else if (request.method === 'GET' && request.url === '/control/signin') {
+		return signInLive(only());
 	}
 	throw new Error(`No control ${request.method} ${request.url}`);
 }
@@ -600,3 +702,19 @@ http.createServer((request, response) => {
 		}
 	});
 }).listen(PORT, '127.0.0.1', () => console.log(`Standing in for CodePipeline on 127.0.0.1:${PORT}`));
+
+// The live application, through a proxy on localhost, as its hosting
+http.createServer((request, response) => {
+	const forward = https.request({ host: '127.0.0.1', port: SERVED_PORT, path: request.url, method: request.method,
+		headers: request.headers, rejectUnauthorized: false }, (answer) => {
+		response.writeHead(answer.statusCode, answer.headers);
+		answer.pipe(response);
+	});
+	forward.on('error', () => {
+		if (!response.headersSent) {
+			response.writeHead(502, { 'Content-Type': 'text/plain' });
+		}
+		response.end('The live application is not served');
+	});
+	request.pipe(forward);
+}).listen(LIVE_PORT, '127.0.0.1', () => console.log(`Serving the live application on ${LIVE}`));

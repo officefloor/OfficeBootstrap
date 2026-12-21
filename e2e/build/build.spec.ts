@@ -407,6 +407,9 @@ async function awsSignIn(request: APIRequestContext): Promise<{
 /** The person's administrator of their AWS account, made from a root sign in, typed by the person. */
 const AWS_ADMINISTRATOR = { username: 'shopkeeper', password: 'Keep-the-Account-Safe-1' };
 
+/** Where the stand in pipeline serves the live application, as deployed, as AWS Emulator has no hosting. */
+const LIVE_ADDRESS = 'http://localhost:18080';
+
 /** The first administrator of the live application, typed by the person, never seen by the AI. */
 const ADMINISTRATOR = { username: 'owner', password: 'look-after-the-shop' };
 
@@ -432,7 +435,7 @@ function inContainer(...command: string[]): string {
  */
 function pipelineControl(path: string, body?: object): string {
 	return inContainer('curl', '--silent', '--fail', ...(body ? ['--request', 'POST', '--data', JSON.stringify(body)]
-		: path === 'branches' ? [] : ['--request', 'POST']), `http://127.0.0.1:17881/control/${path}`);
+		: ['branches', 'signin'].includes(path) ? [] : ['--request', 'POST']), `http://127.0.0.1:17881/control/${path}`);
 }
 
 /** The branches kept in the person's AWS account, by name, with their commit. */
@@ -952,8 +955,16 @@ function releaseRules(id: string, tests: { path: string; content: string }[], cl
 async function pressReleaseOf(page: Page, request: APIRequestContext): Promise<number> {
 	const before = (await releaseState(request)).run;
 	await page.getByRole('button', { name: 'Release', exact: true }).click();
+	// A large change is warned of first, which may take a while to count, so
+	// whichever comes first: the warning, or the release starting
 	const anyway = page.getByRole('button', { name: 'Release anyway' });
-	await anyway.waitFor({ state: 'visible', timeout: 5_000 }).then(() => anyway.click(), () => undefined);
+	await expect.poll(async () => {
+		if (await anyway.isVisible()) {
+			await anyway.click();
+			return true;
+		}
+		return (await releaseState(request)).run > before;
+	}, { timeout: 120_000, intervals: [500] }).toBe(true);
 	return before;
 }
 
@@ -1302,7 +1313,7 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	expect(builds.map((call: { name: string; isError: boolean }) => [call.name, call.isError]))
 		.toEqual([['build', false], ['build', false], ['window.browser_snapshot', false], ['build', false],
 			['run', false], ['window.browser_wait_for', false], ['window.browser_snapshot', false], ['list_components', false], ['add_component', false],
-			['add_component', false], ['build', false], ...SIGN_IN_IN_THE_WINDOW.map((call) => [call.name, false]), ['usage', false]]);
+			['add_component', false], ['add_component', false], ['build', false], ...SIGN_IN_IN_THE_WINDOW.map((call) => [call.name, false]), ['usage', false]]);
 
 	// What was built, in the person's own folder
 	if (DEV) {
@@ -1570,7 +1581,8 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	await expect(page.getByRole('button', { name: "Open AWS's sign in again" })).toHaveCount(0);
 	await expect(page.locator('.ai-answer').last()).toHaveText(LIVE, { timeout: 30_000 });
 	const live = (await (await request.get(`${ASSISTANT}/api/release/live`)).json()) as { address: string; administratorNeeded: boolean };
-	expect(live, 'Sign in was added, with no administrator yet').toEqual({ address: null, administratorNeeded: true });
+	expect(live, 'Sign in was added, with no administrator yet, served as deployed, as AWS Emulator has no hosting')
+		.toEqual({ address: LIVE_ADDRESS, administratorNeeded: true });
 
 	// It has sign in, so the person chooses its first administrator, which only they see
 	const administrator = page.locator('.first-administrator');
@@ -1595,7 +1607,8 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	await expect(page.getByRole('button', { name: 'Release' })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Looks good, release' })).toHaveCount(0);
 	// Its progress gives way to saying it is live, with all four stages done.
-	// AWS Emulator has no hosting, so there is no address in live.json to open.
+	// AWS Emulator has no hosting, so the address the stand in serves it at is
+	// http, which the page never offers to open, as a live site is https.
 	const liveShown = page.getByRole('region', { name: 'Your change is live' });
 	await expect(liveShown.locator('.release-progress-stage')).toHaveText('Your change is live');
 	await expect(liveShown.locator('.release-stage-done')).toHaveText(['✓ Tests', '✓ Made cleanly', '✓ Safe from attack', '✓ Live']);
@@ -1614,12 +1627,13 @@ test('works through the questions, builds an application, fixes its mistake, rel
 	if (DEV) {
 		const named = join(DEV, NAMED);
 		expect(git(named, 'branch', '--show-current')).toEqual(['main']);
-		// Merged into main only once live. AWS Emulator has no hosting, so
-		// there is no address to keep in live.json.
-		expect(git(named, 'log', '-1', '--format=%s')).toEqual([`Go live with the change ${id}`]);
+		// Merged into main only once live, then where it is live kept in
+		// live.json, the address the stand in for CodePipeline serves it at
+		expect(git(named, 'log', '-2', '--format=%s')).toEqual([`Live at ${LIVE_ADDRESS}`, `Go live with the change ${id}`]);
+		expect(JSON.parse(readFileSync(join(named, 'live.json'), 'utf8')).address).toBe(LIVE_ADDRESS);
 		// The change made again, the person's fix, the security stage's, then
 		// where it runs, set from the person's time zone
-		const released = git(named, 'log', '--format=%s', '-5', 'HEAD^2');
+		const released = git(named, 'log', '--format=%s', '-5', 'HEAD^^2');
 		expect(released[0]).toMatch(/^Run the application in [a-z]{2}(-[a-z]+)+-[0-9]+$/);
 		expect(released.slice(1)).toEqual([
 			`Fix what the security check of the change ${id} found`,
@@ -2305,6 +2319,211 @@ test('keeps the person\'s data in the database as the application changes, going
 	expect(keptLive().map((applied) => applied.script)).toEqual(migrated);
 	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
 		.toEqual({ stage: 'released', id: null, building: false, joining: false });
+});
+
+/** Where the application's window shows it while it is tried. */
+const APP_WINDOW = 'https://localhost:8443';
+
+/** Ports the browsers of the application's window and of the web window are reached on. */
+const APP_BROWSER = '9222';
+const WEB_BROWSER = '9223';
+
+/** The sign in pages the AI makes, with the providers, and first a forgotten password. */
+const ACCOUNTS = filesOf(join(here, 'google'));
+const PROVIDERS = filesOf(join(here, 'providers'));
+const GOOGLE_ONLY = filesOf(join(here, 'google-only'));
+
+/** The seed user's new password, once reset, which the AI never sees. */
+const NEW_PASSWORD = 'a-new-password-for-alice';
+
+/** What the AI says once going live waits for Google's and Facebook's secrets. */
+const SECRETS_GUIDE = 'Set up Google and Facebook in the web window, then type each secret on this page.';
+
+/** Each secret the person types while going live, by what the page says of it. Made up, as the stand ins need none real. */
+const PROVIDER_SECRETS: [string, string][] = [
+	['The Client ID of the OAuth client', 'google-client-id-typed-by-the-person'],
+	['The Client secret of the same OAuth client', 'google-client-secret-typed-by-the-person'],
+	['The App ID, under App settings', 'facebook-app-id-typed-by-the-person'],
+	['The App secret, under App settings', 'facebook-app-secret-typed-by-the-person']
+];
+
+/** The tests of each change, failing without it, as the tests stage needs. */
+const PROVIDERS_TEST = {
+	path: 'tests/web/providers.spec.ts',
+	content: `import { expect, test } from '../fixtures';
+
+test('people sign in with Google or Facebook', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('link', { name: 'Sign in with Google' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Sign in with Facebook' })).toBeVisible();
+});
+`
+};
+const GOOGLE_ONLY_TEST = {
+	path: 'tests/web/providers.spec.ts',
+	content: `import { expect, test } from '../fixtures';
+
+test('people sign in with Google only', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('link', { name: 'Sign in with Google' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Sign in with Facebook' })).toHaveCount(0);
+});
+`
+};
+
+/** Acts in a window as the person would, with the stand ins for email and the providers. */
+function windowAccount(...args: string[]) {
+	execFileSync('docker', ['cp', join(here, 'window-account.cjs'), `${CONTAINER}:/tmp/window-account.cjs`]);
+	return JSON.parse(inContainer('node', '/tmp/window-account.cjs', ...args));
+}
+
+/** The sign in live in AWS: each provider, and the names of the secrets kept. */
+function signInLive(): { providers: string[]; secrets: string[] } {
+	return JSON.parse(pipelineControl('signin'));
+}
+
+test('signs people in with Google and Facebook, each set up while going live, and resets a forgotten password', async ({ page, request }) => {
+	test.skip(!DEV, 'Needs the folder of the projects');
+	test.setTimeout(3_600_000);
+	await page.goto(ASSISTANT);
+	await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeEnabled({ timeout: 60_000 });
+	expect((await projects(request)).change, 'Released before').toMatchObject({ stage: 'released' });
+	expect(signInLive().providers, 'Only a password before').toEqual([]);
+
+	// The AI lists the plug ins and adds Google's and Facebook's, giving the
+	// domain they share, with a page to reset a forgotten password
+	const id = await startChange(page, request, 'Please let people sign in with Google and Facebook', {
+		reply: 'I added sign in with Google and Facebook.',
+		files: ACCOUNTS,
+		mcp: [{ name: 'list_components', arguments: {} }, { name: 'add_component', arguments: { name: 'google' } },
+			{ name: 'add_component', arguments: { name: 'facebook' } },
+			{ name: 'provide', arguments: { component: 'google', need: 'domain', value: 'welcome-shop' } },
+			{ name: 'build', arguments: {} }]
+	});
+	{
+		const made = await calls(request, 'made');
+		expect(made.map(([name, , failed]) => [name, failed])).toEqual([['list_components', false], ['add_component', false],
+			['add_component', false], ['provide', false], ['build', false]]);
+		expect(made.slice(1, 4).map(([, status]) => status)).toEqual(['added', 'added', 'saved']);
+	}
+	{
+		// Never a real secret while prototyping, nor one to give
+		const said = JSON.stringify((await (await request.get(`${CONTROL}/record`)).json()).turns);
+		expect(said).not.toContain('typed-by-the-person');
+	}
+
+	// Tried in the application's window, through the page standing in for each
+	// provider, offering the seed users, so nothing goes to Google or Facebook
+	expect(windowAccount('provider', APP_BROWSER, APP_WINDOW, 'Google', 'alice', 'alice'))
+		.toEqual({ offered: ['Continue as alice'], signedInAs: 'alice', at: APP_WINDOW });
+	expect(windowAccount('provider', APP_BROWSER, APP_WINDOW, 'Facebook', 'alice', 'alice'))
+		.toEqual({ offered: ['Continue as alice'], signedInAs: 'alice', at: APP_WINDOW });
+
+	// The person forgot their password, so resets it with the code emailed,
+	// read on the page standing in for email
+	expect(windowAccount('reset', APP_WINDOW, 'alice', NEW_PASSWORD)).toEqual({ mailbox: 'Email', codeRead: true, signedIn: true });
+
+	// Then signing in by password is taken away, so people sign in only with Google or Facebook
+	await control(request, '/rules', {
+		rules: [{ name: 'providers', match: 'take away signing in with a password', reply: 'I took away signing in with a password. {mcp}',
+			writeFiles: PROVIDERS, mcp: [{ name: 'remove_component', arguments: { name: 'password' } }, { name: 'build', arguments: {} }] },
+		...RULES]
+	});
+	await sendWhileTrying(page, request, 'Please take away signing in with a password');
+	await answered(page, request, new RegExp(`^I took away signing in with a password\\.[\\s\\S]*Built ${NAMED}$`));
+	expect((await calls(request, 'providers')).map(([name, status, failed]) => [name, name === 'build' ? null : status, failed]))
+		.toEqual([['remove_component', 'removed', false], ['build', null, false]]);
+	await tried(page, request, GOOD_MORNING);
+
+	// Released, going live waits for each provider's secrets, which the AI
+	// guides the person to set up, and the person types on the page, straight
+	// to their AWS account
+	await control(request, '/rules', {
+		rules: releaseRules(id, [PROVIDERS_TEST], madeAgain(NAMED, id), 'People sign in with Google or Facebook.',
+			[{ name: 'secrets', match: 'Going live paused, as the application needs a secret', reply: SECRETS_GUIDE }])
+	});
+	expect(await nextRunEnded(request, await pressReleaseOf(page, request))).toMatchObject({ outcome: 'ready', stage: 'review' });
+	const reviewedRun = (await releaseState(request)).run;
+	await page.getByRole('button', { name: 'Looks good, release' }).click();
+	await expect.poll(async () => (await releaseState(request)).status, { timeout: 1_200_000, intervals: [2_000] })
+		.toBe('secrets_needed');
+	expect(await releaseState(request)).toMatchObject({ stage: 'going_live', outcome: 'paused' });
+	await expect(page.locator('.ai-answer', { hasText: SECRETS_GUIDE })).toHaveCount(1, { timeout: 60_000 });
+	const fields = page.locator('.secret-field');
+	await expect(fields).toHaveCount(PROVIDER_SECRETS.length, { timeout: 30_000 });
+	for (const [said, secret] of PROVIDER_SECRETS) {
+		const field = fields.filter({ hasText: said });
+		await field.locator('input').fill(secret);
+		await field.getByRole('button', { name: 'Save' }).click();
+		await expect(field).toHaveCount(0, { timeout: 120_000 });
+	}
+	await expect(page.getByText('Everything is set up. Press Continue release.')).toBeVisible();
+	await page.getByRole('button', { name: 'Continue release', exact: true }).click();
+	expect(await nextRunEnded(request, reviewedRun)).toMatchObject({ outcome: 'live', stage: 'ready' });
+	await expect(page.locator('.ai-answer').last()).toHaveText(LIVE, { timeout: 30_000 });
+	{
+		// Never seen by the AI, nor kept on this computer
+		const said = JSON.stringify((await (await request.get(`${CONTROL}/record`)).json()).turns);
+		for (const [, secret] of PROVIDER_SECRETS) {
+			expect(said).not.toContain(secret);
+			// git grep finds nothing, so ends with 1
+			expect(() => execFileSync('git', ['-c', 'safe.directory=*', 'grep', '--quiet', secret, 'main', '--', '.'],
+				{ cwd: join(DEV as string, NAMED), stdio: 'ignore', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } }),
+				'Not in the code').toThrow();
+		}
+	}
+	const live = signInLive();
+	expect(live.providers).toEqual(['Facebook', 'Google']);
+	expect(live.secrets).toEqual(expect.arrayContaining(['cognito.provider.facebook.client_id', 'cognito.provider.facebook.client_secret',
+		'cognito.provider.google.client_id', 'cognito.provider.google.client_secret']));
+
+	// Its administrator signed in by password, which is taken away, so a first
+	// administrator is asked for again, offered only Google and Facebook
+	expect(await (await request.get(`${ASSISTANT}/api/release/live`)).json()).toEqual({ address: LIVE_ADDRESS, administratorNeeded: true });
+	const administrators = page.locator('.administrators');
+	await expect(administrators.getByRole('button', { name: 'Sign in with Google' })).toBeVisible({ timeout: 60_000 });
+	await expect(administrators.getByRole('button', { name: 'Sign in with Facebook' })).toBeVisible();
+	await expect(administrators.getByLabel('User name')).toHaveCount(0);
+
+	// Added by signing in with Google, in the web window, on the application that is live
+	await administrators.getByRole('button', { name: 'Sign in with Google' }).click();
+	await expect(administrators.getByRole('button', { name: 'Add me' })).toBeVisible();
+	expect(windowAccount('choose', WEB_BROWSER, LIVE_ADDRESS, 'Google', 'alice')).toEqual({ offered: ['Continue as alice'], at: LIVE_ADDRESS });
+	await administrators.getByRole('button', { name: 'Add me' }).click();
+	await expect(administrators).toHaveCount(0, { timeout: 600_000 });
+	expect(await (await request.get(`${ASSISTANT}/api/release/live`)).json()).toEqual({ address: LIVE_ADDRESS, administratorNeeded: false });
+
+	// People sign in through each provider on the application that is live,
+	// each made the first time, named by the provider, as in Cognito
+	expect(windowAccount('provider', WEB_BROWSER, LIVE_ADDRESS, 'Google', 'alice', 'Google_alice'))
+		.toEqual({ offered: ['Continue as alice'], signedInAs: 'google_alice', at: LIVE_ADDRESS });
+	expect(windowAccount('provider', WEB_BROWSER, LIVE_ADDRESS, 'Facebook', 'alice', 'Facebook_alice'))
+		.toEqual({ offered: ['Continue as alice'], signedInAs: 'facebook_alice', at: LIVE_ADDRESS });
+
+	// A later change takes away Facebook, which goes live with nothing asked,
+	// Facebook's provider gone from Cognito and its secrets from Parameter Store
+	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
+		.toEqual({ stage: 'released', id: null, building: false, joining: false });
+	const second = await startChange(page, request, 'Please take away signing in with Facebook', {
+		reply: 'I took away signing in with Facebook.',
+		files: GOOGLE_ONLY,
+		mcp: [{ name: 'remove_component', arguments: { name: 'facebook' } }, { name: 'build', arguments: {} }]
+	});
+	expect((await calls(request, 'made')).map(([name, status, failed]) => [name, name === 'build' ? null : status, failed]))
+		.toEqual([['remove_component', 'removed', false], ['build', null, false]]);
+	await control(request, '/rules', {
+		rules: releaseRules(second, [GOOGLE_ONLY_TEST], madeAgain(NAMED, second), 'People sign in with Google.')
+	});
+	expect(await nextRunEnded(request, await pressReleaseOf(page, request))).toMatchObject({ outcome: 'ready', stage: 'review' });
+	expect(await looksGood(page, request)).toMatchObject({ outcome: 'live', stage: 'ready' });
+	await expect(page.locator('.ai-answer').last()).toHaveText(LIVE, { timeout: 30_000 });
+	await expect(page.locator('.first-administrator')).toHaveCount(0);
+	const kept = signInLive();
+	expect(kept.providers).toEqual(['Google']);
+	expect(kept.secrets).toEqual(expect.arrayContaining(['cognito.provider.google.client_id', 'cognito.provider.google.client_secret']));
+	expect(kept.secrets.filter((name) => name.startsWith('cognito.provider.facebook.'))).toEqual([]);
+	expect(windowAccount('provider', WEB_BROWSER, LIVE_ADDRESS, 'Google', 'alice', 'Google_alice'))
+		.toEqual({ offered: ['Continue as alice'], signedInAs: 'google_alice', at: LIVE_ADDRESS });
 });
 
 test('removes the application from AWS and from this computer, so the person starts again', async ({ page, request }) => {
