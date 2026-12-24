@@ -3,12 +3,14 @@
 // note, which stays in the table. It is being tried.
 
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { wordsOf } from './coverage';
 import { allow, stage } from './stages';
 import {
 	ASSISTANT,
+	DATABASE,
 	DEV,
 	GOOD_MORNING,
 	MIGRATIONS,
@@ -138,6 +140,22 @@ stage('priced', () => {
 		expect(cleaned.at(-1)!.text).toContain('After migration V3__remove_product_note.sql, the code that is live no longer matches the database');
 		expect(liveMigrations(), 'Nothing applied').toEqual(['V1__create_product.sql']);
 		await tried(page, request, GOOD_MORNING);
+	});
+
+	test('goes back as the live database can not be read as it goes live, so the change is not checked against it', async ({ page, request }) => {
+		allow(1_800_000);
+		const id = await opened(page, request);
+		await control(request, '/rules', { rules: releaseRules(id, TESTS, madeAgain(NAMED, id), 'Each product says what it costs.') });
+		expect(await nextRunEnded(request, await pressReleaseOf(page, request))).toMatchObject({ outcome: 'ready', stage: 'review' });
+		// The live database stops answering after final review, so what it applied
+		// is not read as the change goes live, and nothing is put live unchecked
+		execFileSync('docker', ['stop', DATABASE]);
+		try {
+			expect(await looksGood(page, request)).toMatchObject({ outcome: 'went_back', stage: 'going_live', status: 'schema_not_checked' });
+		} finally {
+			execFileSync('docker', ['start', DATABASE]);
+		}
+		await expect(page.locator('.ai-error').last()).toHaveText(await wordsOf('release.going_live/schema_not_checked'));
 	});
 
 	test('reads the spreadsheet and PDF the person gives, building from them, and the change after finds their summaries on main', async ({ page, request }) => {

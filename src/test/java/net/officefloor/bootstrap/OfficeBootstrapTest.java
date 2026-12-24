@@ -468,6 +468,17 @@ public class OfficeBootstrapTest {
 	}
 
 	@Test
+	public void tellsOfficeAssistantItsConfiguration() {
+		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
+		String run = this.computer.find("docker run").describe();
+		assertTrue(run.contains(" OFFICEASSISTANT_IMAGE=ghcr.io/officefloor/officeassistant:"), run);
+		// Where it was read, here the published file
+		assertTrue(run.contains(" OFFICEASSISTANT_CONFIGURATION="
+				+ ConfigurationTest.PUBLISHED.toAbsolutePath().normalize() + " "), run);
+		assertTrue(run.contains(" OFFICEASSISTANT_CONFIGURATION_KEY=" + TestKey.publicKey().strip() + " "), run);
+	}
+
+	@Test
 	public void setUpAgainShowsWhatIsInstalled() {
 		UserSettings.load(this.home).setTool("engine", "docker");
 		this.person.choices.add(0); // Docker, already installed

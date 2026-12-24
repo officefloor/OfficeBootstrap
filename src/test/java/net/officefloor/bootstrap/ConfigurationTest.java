@@ -115,6 +115,30 @@ public class ConfigurationTest {
 		}
 	}
 
+	@Test
+	public void tellsOfficeAssistantItsConfiguration() throws Exception {
+		for (Path file : List.of(PUBLISHED, LOCAL, Path.of("e2e/build/configuration.template.json"))) {
+			Configuration.Container officeAssistant = read(file).containers().stream()
+					.filter((container) -> "officeassistant".equals(container.id())).findFirst().orElseThrow();
+			List<String> runArguments = officeAssistant.runArguments();
+
+			// Its own image, and the key the configuration is signed with
+			assertEquals("{image}", value(runArguments, "OFFICEASSISTANT_IMAGE="), file.toString());
+			assertEquals("{configurationKey}", value(runArguments, "OFFICEASSISTANT_CONFIGURATION_KEY="),
+					file.toString());
+
+			// Read again from where it was read, so a newer OfficeAssistant is found
+			String configuration = value(runArguments, "OFFICEASSISTANT_CONFIGURATION=");
+			if (file.equals(PUBLISHED)) {
+				assertEquals("{configuration}", configuration);
+			} else {
+				// A file on this computer, so given to the container with its signature
+				assertTrue(runArguments.contains("{configuration}:" + configuration + ":ro"), file.toString());
+				assertTrue(runArguments.contains("{configuration}.sig:" + configuration + ".sig:ro"), file.toString());
+			}
+		}
+	}
+
 	private static String value(List<String> runArguments, String prefix) {
 		String argument = runArguments.stream().filter((each) -> each.startsWith(prefix)).findFirst()
 				.orElseThrow(() -> new AssertionError("No " + prefix));

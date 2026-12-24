@@ -13,7 +13,7 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, createPrivateKey, sign } from 'node:crypto';
 import { userInfo } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -446,7 +446,7 @@ export function inContainer(...command: string[]): string {
  */
 export function pipelineControl(path: string, body?: object): string {
 	return inContainer('curl', '--silent', '--fail', ...(body ? ['--request', 'POST', '--data', JSON.stringify(body)]
-		: ['branches', 'signin', 'armed', 'held'].includes(path) ? [] : ['--request', 'POST']), `http://127.0.0.1:17881/control/${path}`);
+		: ['branches', 'signin', 'armed', 'held', 'runs-read'].includes(path) ? [] : ['--request', 'POST']), `http://127.0.0.1:17881/control/${path}`);
 }
 
 /** The branches kept in the person's AWS account, by name, with their commit. */
@@ -1338,6 +1338,50 @@ export async function startedAgain(request: APIRequestContext) {
 		}
 	}, { timeout: 120_000 }).toBe(true);
 	execFileSync('docker', ['restart', PIPELINE, DATABASE]);
+}
+
+/** OfficeAssistant with a fault of its own, built by run.sh on the one tested. */
+export const BROKEN_ASSISTANT = process.env.E2E_BROKEN_ASSISTANT as string;
+
+/** The configuration OfficeAssistant is started from, as the native program follows it. */
+function configurationFile(): string {
+	return join(process.env.E2E_TMP as string, 'configuration.json');
+}
+
+/** The image the configuration pins for OfficeAssistant. */
+export function pinnedAssistant(): string {
+	const configuration = JSON.parse(readFileSync(configurationFile(), 'utf8'));
+	return configuration.containers.find((container: { id: string }) => container.id === 'officeassistant').image;
+}
+
+/**
+ * Pins another image of OfficeAssistant in the configuration, signed again, as
+ * publishing a newer one does. Written in place, so OfficeAssistant's container,
+ * given the file, reads it too.
+ */
+export function pinAssistant(image: string) {
+	const file = configurationFile();
+	const configuration = JSON.parse(readFileSync(file, 'utf8'));
+	configuration.containers.find((container: { id: string }) => container.id === 'officeassistant').image = image;
+	const text = JSON.stringify(configuration, null, '\t') + '\n';
+	writeFileSync(file, text);
+	const key = createPrivateKey(readFileSync(process.env.E2E_CONFIG_KEY as string, 'utf8'));
+	writeFileSync(`${file}.sig`, sign(null, Buffer.from(text, 'utf8'), key).toString('base64'));
+}
+
+/**
+ * The person starts OfficeAssistant again, as the first time, through the
+ * native program, which replaces its container once another image is pinned.
+ */
+export async function startedAgainByProgram(request: APIRequestContext) {
+	execFileSync(join(here, 'environment.sh'), ['again'], { stdio: 'inherit', timeout: 600_000 });
+	await expect.poll(async () => {
+		try {
+			return (await request.get(`${ASSISTANT}/api/status`)).ok();
+		} catch {
+			return false;
+		}
+	}, { timeout: 120_000 }).toBe(true);
 }
 
 /**

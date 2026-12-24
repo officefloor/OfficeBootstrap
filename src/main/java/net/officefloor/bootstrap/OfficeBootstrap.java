@@ -584,6 +584,12 @@ public class OfficeBootstrap {
 				placeholders.put("configurationFolder", folder.toString());
 			}
 		}
+		// Where the configuration was read, and the key it is signed with, so
+		// OfficeAssistant reads it again to find whether a newer version is out
+		placeholders.put("configuration", loaded.location());
+		ConfigurationKey key = this.environment.key();
+		placeholders.put("configurationKey",
+				(key == null) ? "" : java.util.Base64.getEncoder().encodeToString(key.publicKey().getEncoded()));
 		placeholders.put("user", this.expand(placeholders, configuration.user()));
 		placeholders.put("dev", this.expand(placeholders, configuration.dev()));
 
@@ -997,9 +1003,11 @@ public class OfficeBootstrap {
 		String what = "Start " + title;
 		boolean required = container.required() || !container.choice().isBlank();
 		String engine = this.expand(placeholders, "{engine}");
+		// The container is told its own image, so it knows its version
+		String image = this.expand(placeholders, container.image());
 		ContainerRunner running = new ContainerRunner(engine, this.environment.commands(),
-				this.expand(placeholders, container.name()), this.expand(placeholders, container.image()),
-				this.expand(placeholders, container.runArguments()), network);
+				this.expand(placeholders, container.name()), image,
+				this.expand(placeholders.copy().put("image", image), container.runArguments()), network);
 
 		// Get the newest, or use the one on this computer
 		if (container.pull()) {

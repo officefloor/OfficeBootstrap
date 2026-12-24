@@ -26,7 +26,8 @@
 // database, then is stopped before it changes any stack, as a stack failing
 // in AWS would, so the code that is live keeps running on what migrated. With
 // POST /control/hold-release, given the change, it keeps a release branch in
-// CodeCommit for that change, as another computer releasing it would, and
+// CodeCommit for that change, as another computer releasing it would, started
+// by the person given, else Another, and
 // given {"deploying":true} too, a run of it is shown under way, as that
 // computer deploying it would, until POST /control/held-stopped. With
 // POST /control/push-main, given the file and its content, main in
@@ -35,7 +36,9 @@
 // version, the operations stack says it is that version, as another
 // OfficeAssistant setting it up would. With
 // POST /control/hold-next, the next run waits as a slow deploy would, which
-// GET /control/held says, until POST /control/let-run. With
+// GET /control/held says, until POST /control/let-run, while
+// GET /control/runs-read says how often the runs were read, so the test knows
+// OfficeAssistant is following the run. With
 // POST /control/delete-operations, the operations stack is deleted, as the
 // person may in AWS, which leaves it part deleted, as in AWS, and with
 // POST /control/delete-application, the application's own stack. With
@@ -85,6 +88,9 @@ let restoring = false;
 
 /** Whether the next run is held, and how a held run is let go. */
 let holdingNext = false;
+
+/** How often the runs were read, as OfficeAssistant does following a run. */
+let runsRead = 0;
 let letRun = null;
 
 /** What the deploy says once the work before the stacks, such as migrating, is done. */
@@ -718,6 +724,7 @@ const handlers = {
 	async ListPipelineExecutions(body, region) {
 		const state = pipeline(body.pipelineName, region);
 		await ranOnceMade(state);
+		runsRead++;
 		return { pipelineExecutionSummaries: state.runs.map(summary) };
 	},
 	async StartPipelineExecution(body, region) {
@@ -802,15 +809,18 @@ async function signInLive(state) {
 		secrets: secrets.sort() };
 }
 
-/** Keeps a release branch for another change, from main, as another computer releasing it would. */
-async function holdRelease(state, change) {
+/**
+ * Keeps a release branch for another change, from main, as another computer
+ * releasing it would, started by the person named, else Another.
+ */
+async function holdRelease(state, change, person) {
 	await head(state);
 	const folder = path.join(WORK, 'other');
 	fs.rmSync(folder, { recursive: true, force: true });
 	fs.mkdirSync(folder, { recursive: true });
 	execFileSync('git', ['init', '--quiet'], { cwd: folder });
 	git(folder, state.repository, state.region, 'fetch', '--quiet', state.repository, 'refs/heads/main');
-	const lock = execFileSync('git', ['-c', 'user.name=Another', '-c', 'user.email=another@example.com',
+	const lock = execFileSync('git', ['-c', `user.name=${person || 'Another'}`, '-c', 'user.email=another@example.com',
 		'commit-tree', 'FETCH_HEAD^{tree}', '-p', 'FETCH_HEAD', '-m',
 		`Release the change ${change}\n\nRelease-Change: ${change}`], { cwd: folder, encoding: 'utf8' }).trim();
 	git(folder, state.repository, state.region, 'push', '--quiet', '--force', state.repository,
@@ -873,7 +883,7 @@ async function controlled(request, body) {
 		return null;
 	} else if (request.method === 'POST' && request.url === '/control/hold-release') {
 		const asked = JSON.parse(body || '{}');
-		const lock = await holdRelease(only(), asked.change);
+		const lock = await holdRelease(only(), asked.change, asked.person);
 		if (asked.deploying === true) {
 			deployingHeld(only(), lock);
 		}
@@ -886,6 +896,8 @@ async function controlled(request, body) {
 	} else if (request.method === 'POST' && request.url === '/control/hold-next') {
 		holdingNext = true;
 		return null;
+	} else if (request.method === 'GET' && request.url === '/control/runs-read') {
+		return { read: runsRead };
 	} else if (request.method === 'GET' && request.url === '/control/held') {
 		return { held: letRun !== null };
 	} else if (request.method === 'POST' && request.url === '/control/let-run') {

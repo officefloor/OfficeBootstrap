@@ -28,6 +28,8 @@ import {
 	attackRule,
 	control,
 	git,
+	keptBranches,
+	looksGood,
 	madeAgain,
 	nextRunEnded,
 	pipelineControl,
@@ -203,6 +205,23 @@ stage('change-review', () => {
 		await send(page, 'Please add a note');
 		expect(await nextRunEnded(request, readyRun)).toMatchObject({ outcome: 'went_back', stage: 'review', status: 'release_taken' });
 		await expect(page.locator('.ai-error').last()).toHaveText(await wordsOf('release.review/release_taken'));
+		await expect.poll(async () => (await projects(request)).change, { timeout: 60_000 })
+			.toEqual({ stage: 'prototyping', id, building: false, joining: false });
+	});
+
+	test('goes back as another computer released a change while this one was in final review, so main in AWS moved on', async ({ page, request }) => {
+		allow(1_800_000);
+		const id = await opened(page, request);
+		// Released from another computer meanwhile, which took the release branch,
+		// went live, and let it go
+		const theirs = JSON.parse(pipelineControl('push-main', { file: 'web/src/other.txt', content: 'Released on another computer.\n' })).commit;
+		await control(request, '/rules', { rules: [attackRule(id, [], []), ...RULES] });
+		expect(await looksGood(page, request)).toMatchObject({ outcome: 'went_back', stage: 'going_live', status: 'release_taken' });
+		await expect(page.locator('.ai-error').last()).toHaveText(await wordsOf('release.going_live/release_taken'));
+		// main in AWS never moved from here, and this change's release branch is let go
+		const kept = keptBranches();
+		expect(kept.main).toBe(theirs);
+		expect(kept.release).toBeUndefined();
 		await expect.poll(async () => (await projects(request)).change, { timeout: 60_000 })
 			.toEqual({ stage: 'prototyping', id, building: false, joining: false });
 	});

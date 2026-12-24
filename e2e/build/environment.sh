@@ -6,6 +6,9 @@
 #   environment.sh start   Starts it, as nothing of it runs
 #   environment.sh stop    Removes its containers and network
 #   environment.sh wipe    Stops it, clears what the tests made, and starts it again
+#   environment.sh again   Starts OfficeAssistant again through the native program,
+#                          as the person does, so a container whose pinned image
+#                          changed is replaced, keeping everything else
 #   environment.sh save <name>     Saves the user and dev folders as a stage reached
 #   environment.sh restore <name>  Stops it, clears it, puts back the folders saved,
 #                                  and starts it again. AWS, the stand ins and the
@@ -87,6 +90,48 @@ clear() {
 	fi
 }
 
+# What shares the network of OfficeAssistant's container, so starts once it runs
+beside() {
+	# The live database, standing in for the application's DSQL cluster in AWS. A
+	# deploy migrates it, but never loads the seed data, as in AWS.
+	docker run --detach --name "$DATABASE" --network "container:$ASSISTANT" \
+		--env POSTGRES_USER=admin --env POSTGRES_DB=postgres --env POSTGRES_HOST_AUTH_METHOD=trust \
+		postgres:16 -c port="${DATABASE_LOCAL##*:}" > /dev/null
+
+	# CodePipeline, stood in for in the build image, sharing the network of
+	# OfficeAssistant's container, so it reaches AWS Emulator there, and
+	# OfficeAssistant reaches it, both on 127.0.0.1. It is given only AWS
+	# Emulator's folder, read only, for its keys and certificate.
+	REGISTRY_ENV=()
+	if [[ "$USE_REGISTRY" == true ]]; then
+		REGISTRY_ENV=(--env "pnpm_config_registry=http://$REGISTRY:4873/" \
+			--env 'pnpm_config_minimum_release_age_exclude=["@officefloor/*"]')
+	fi
+	docker run --detach --name "$PIPELINE" --network "container:$ASSISTANT" \
+		--volume "$PWD/e2e/build/pipeline:/pipeline:ro" \
+		--volume "$USER_FOLDER/.aws/emulator:/root/.aws/emulator:ro" \
+		"${REGISTRY_ENV[@]}" --env EMULATOR_PORT=9397 --env OFFICECLOUD_DATABASE_LOCAL="$DATABASE_LOCAL" \
+		--entrypoint node \
+		"$E2E_BUILD_IMAGE" /pipeline/server.cjs > /dev/null
+
+	# Wait for both to answer, and the live database
+	for _ in $(seq 1 60); do
+		if docker exec "$DATABASE" pg_isready --quiet --port "${DATABASE_LOCAL##*:}" --username admin; then
+			break
+		fi
+		sleep 1
+	done
+	for _ in $(seq 1 60); do
+		if curl --fail --silent http://127.0.0.1:17878/api/status > /dev/null \
+			&& curl --fail --silent http://127.0.0.1:14502/health > /dev/null; then
+			break
+		fi
+		sleep 1
+	done
+	curl --fail --silent http://127.0.0.1:17878/api/status > /dev/null
+	curl --fail --silent http://127.0.0.1:14502/health > /dev/null
+}
+
 start() {
 	# AWS Emulator's folder is made here, so the stand in for CodePipeline can be
 	# given it before the emulator starts in OfficeAssistant's container
@@ -140,44 +185,7 @@ start() {
 		--volume "$PWD/e2e/build/aws:/aws:ro" --entrypoint node \
 		"$E2E_ASSISTANT" /aws/server.cjs > /dev/null
 
-	# The live database, standing in for the application's DSQL cluster in AWS. A
-	# deploy migrates it, but never loads the seed data, as in AWS.
-	docker run --detach --name "$DATABASE" --network "container:$ASSISTANT" \
-		--env POSTGRES_USER=admin --env POSTGRES_DB=postgres --env POSTGRES_HOST_AUTH_METHOD=trust \
-		postgres:16 -c port="${DATABASE_LOCAL##*:}" > /dev/null
-
-	# CodePipeline, stood in for in the build image, sharing the network of
-	# OfficeAssistant's container, so it reaches AWS Emulator there, and
-	# OfficeAssistant reaches it, both on 127.0.0.1. It is given only AWS
-	# Emulator's folder, read only, for its keys and certificate.
-	REGISTRY_ENV=()
-	if [[ "$USE_REGISTRY" == true ]]; then
-		REGISTRY_ENV=(--env "pnpm_config_registry=http://$REGISTRY:4873/" \
-			--env 'pnpm_config_minimum_release_age_exclude=["@officefloor/*"]')
-	fi
-	docker run --detach --name "$PIPELINE" --network "container:$ASSISTANT" \
-		--volume "$PWD/e2e/build/pipeline:/pipeline:ro" \
-		--volume "$USER_FOLDER/.aws/emulator:/root/.aws/emulator:ro" \
-		"${REGISTRY_ENV[@]}" --env EMULATOR_PORT=9397 --env OFFICECLOUD_DATABASE_LOCAL="$DATABASE_LOCAL" \
-		--entrypoint node \
-		"$E2E_BUILD_IMAGE" /pipeline/server.cjs > /dev/null
-
-	# Wait for both to answer, and the live database
-	for _ in $(seq 1 60); do
-		if docker exec "$DATABASE" pg_isready --quiet --port "${DATABASE_LOCAL##*:}" --username admin; then
-			break
-		fi
-		sleep 1
-	done
-	for _ in $(seq 1 60); do
-		if curl --fail --silent http://127.0.0.1:17878/api/status > /dev/null \
-			&& curl --fail --silent http://127.0.0.1:14502/health > /dev/null; then
-			break
-		fi
-		sleep 1
-	done
-	curl --fail --silent http://127.0.0.1:17878/api/status > /dev/null
-	curl --fail --silent http://127.0.0.1:14502/health > /dev/null
+	beside
 }
 
 # The folders of a stage, in E2E_SAVED, which run.sh keeps between runs. What
@@ -216,8 +224,21 @@ restore() {
 	start
 }
 
+# The person starts OfficeAssistant again, as the first time. The program
+# replaces its container when the configuration pins another image. The live
+# database and the stand in for CodePipeline share its network, so are made
+# again with it, keeping nothing, so only a test that goes no further than
+# final review starts again this way.
+again() {
+	rm -f "$TMP/opened"
+	PATH="$TMP/bin:$PATH" "$E2E_PROGRAM" --config "$CONFIG" --console
+	docker rm --force "$PIPELINE" "$DATABASE" > /dev/null 2>&1 || true
+	beside
+}
+
 case "${1:-}" in
 	start) start ;;
+	again) again ;;
 	save) save "${2:?Name the stage}" ;;
 	restore) restore "${2:?Name the stage}" ;;
 	stop) stop ;;

@@ -15,6 +15,7 @@ import {
 	ENDPOINTS,
 	GOOD_MORNING,
 	GOOD_MORNING_GREETING,
+	BROKEN_ASSISTANT,
 	HOME_TEST,
 	GREETING,
 	KINDER,
@@ -38,6 +39,9 @@ import {
 	releaseEnded,
 	releaseState,
 	releaseSummary,
+	pinAssistant,
+	pinnedAssistant,
+	startedAgainByProgram,
 	tried
 } from './support';
 
@@ -157,8 +161,18 @@ stage('changing', () => {
 		const prototype = await pressRelease(page);
 		await expect(page.getByText(/^Another change is being released, from this computer or another/))
 			.toBeVisible({ timeout: 60_000 });
+		// Who started it, when, and how far it got, so the person can ask them first
+		await expect(page.getByText(/It was started by Another on .+\. It is writing its tests\./)).toBeVisible();
 		expect((await releaseState(request)).outcome, 'Nothing started').not.toBe('running');
 		expect(keptBranches().release, 'Left as it was').toBe(held);
+
+		// Taken by someone else before the person chose, so they are asked again, about theirs
+		pipelineControl('hold-release', { change: '2026-12-01T08-30-00Z', person: 'Someone Else' });
+		const later = keptBranches().release;
+		await page.getByRole('button', { name: 'Release mine in its place' }).click();
+		await expect(page.getByText(/It was started by Someone Else on .+\./)).toBeVisible({ timeout: 60_000 });
+		expect((await releaseState(request)).outcome, 'Nothing started').not.toBe('running');
+		expect(keptBranches().release, 'Not what the person chose to replace').toBe(later);
 		await page.getByRole('button', { name: 'Release mine in its place' }).click();
 		await expect(page.getByText('Your AI is busy, so waiting a moment, then trying again.')).toBeVisible({ timeout: 120_000 });
 		expect(keptBranches().release, 'Taken by this change').toBe(git(named(), 'rev-parse', 'release')[0]);
@@ -179,6 +193,64 @@ stage('changing', () => {
 			expect(tested.at(-1)!.text).toContain('The last try failed: not_testing_change');
 		}
 		await asItWas(page, request, id, prototype);
+	});
+
+	test('pauses as OfficeAssistant itself went wrong, the AI saying what it found, and carries on once started again newer', async ({ page, request }) => {
+		allow(1_800_000);
+		const good = pinnedAssistant();
+		try {
+			// An OfficeAssistant with a fault of its own: Git can not make the code
+			// before the change, so the tests can not be run against it
+			pinAssistant(BROKEN_ASSISTANT);
+			await startedAgainByProgram(request);
+			const id = await opened(page, request);
+			await control(request, '/rules', {
+				rules: [
+					{ name: 'fault', match: 'OfficeAssistant itself failed checking the tests stage',
+						reply: 'OfficeAssistant could not make your code as it was before this change, so your tests could not be run against it. This is not your change.' },
+					{ name: 'tests', match: 'the tests stage', reply: 'I wrote a test.', writeFiles: [UNCHANGED_TEST] },
+					...RULES
+				]
+			});
+			const prototype = await pressRelease(page);
+
+			// Paused at once, as trying again can not mend it, the AI saying what it found
+			await expect.poll(async () => (await releaseState(request)).outcome, { timeout: 600_000, intervals: [2_000] })
+				.toBe('paused');
+			expect(await releaseState(request)).toMatchObject({ stage: 'tests', status: 'officeassistant_fault' });
+			await expect(page.getByText(await wordsOf('paused.officeassistant_fault'))).toBeVisible({ timeout: 60_000 });
+			await expect(page.locator('.ai-answer').filter({ hasText: 'OfficeAssistant could not make your code' }))
+				.toHaveCount(1, { timeout: 60_000 });
+			await expect(page.getByText('No fix is out yet. Try again later, or start OfficeAssistant again.')).toBeVisible();
+			{
+				const turns: { text: string; rule: string }[] = (await (await request.get(`${CONTROL}/record`)).json()).turns;
+				const tested = turns.filter((turn) => turn.text.includes(`Release the change ${id}`));
+				expect(tested.map((turn) => turn.rule), 'Not tried again').toEqual(['tests', 'fault']);
+			}
+
+			// A fix is published, so the page says to start OfficeAssistant again
+			pinAssistant(good);
+			await expect(page.getByText('A newer OfficeAssistant is out, which may mend this. Start OfficeAssistant again, '
+				+ 'as you did the first time, to get it, then press Try again.')).toBeVisible({ timeout: 120_000 });
+			await startedAgainByProgram(request);
+			await page.goto(ASSISTANT);
+			expect(await releaseState(request)).toMatchObject({ stage: 'tests', outcome: 'paused', status: 'officeassistant_fault' });
+
+			// Tried again, the tests are run against the code before the change,
+			// which they pass, so test nothing of it
+			await control(request, '/rules', {
+				rules: [{ name: 'untested', match: 'the tests stage', reply: 'I wrote a test.', writeFiles: [UNCHANGED_TEST] }, ...RULES]
+			});
+			await page.getByRole('button', { name: 'Try again', exact: true }).click();
+			await expect(page.getByText('The last try did not pass, so trying again, 2 of 3.')).toBeVisible({ timeout: 600_000 });
+			await page.getByRole('button', { name: 'Cancel release' }).click();
+			await page.getByRole('button', { name: 'Yes, cancel the release' }).click();
+			expect(await releaseEnded(request)).toMatchObject({ outcome: 'cancelled' });
+			await asItWas(page, request, id, prototype);
+		} finally {
+			// The stages after start from the OfficeAssistant tested
+			pinAssistant(good);
+		}
 	});
 
 	test('says another change is going live, so this one is released once it is live', async ({ page, request }) => {

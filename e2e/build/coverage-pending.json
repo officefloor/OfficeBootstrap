@@ -1,20 +1,12 @@
 {
 	"pending": {
-		"refused.removing_from_aws": "The removal's window covers the page in every tab while removing, so a person can only meet it pressing Release in the moment before the page learns of the removal",
-		"refused.syncing": "Taking in what went live is a moment in the background, with Release pressed in it only by chance, so a test of it would be timing, not what a person does",
-		"refused.not_prototyping": "Release is shown only while a change is tried, so a person meets it only pressing Release as the change ends, in another tab or by chance",
-		"release.tests/not_checked": "Only when the folder for the code before the change can not be made, or its tools not started, which nothing a person or AI does brings about",
-		"release.clean_code/schema_path_differs": "The checks of migrations kept, missing and out of order run first, and catch every way found to make the path differ, so no change reaches it. OfficeCloud tests only its words",
-		"release.going_live/schema_path_differs": "As release.clean_code/schema_path_differs",
-		"release.security/schema_path_differs": "As release.clean_code/schema_path_differs, with the same words as release.review/schema_path_differs",
-		"release.review/schema_path_differs": "As release.clean_code/schema_path_differs",
-		"release.going_live/migration_refused": "Checked again at going live only for what another computer's release changed since final review, and a migration refused would have been refused on that computer first",
-		"release.going_live/schema_cleaned_too_soon": "Found at going live only once another computer's code that maps what this release removes went live since final review, which the stand ins can not make",
-		"release.going_live/schema_not_checked": "Found at going live only should the code that went live on another computer since final review not build, which the stand ins can not make",
-		"release.going_live/not_connected": "Only on the third try of going live, with AWS's sign in ended on each, as each earlier ending pauses for the person to sign in, as paused.not_connected tests",
-		"release.review/not_fixed": "Final review's fixes are scanned by the security stage that follows Looks good, release, which finds a secret left in one as release.security/not_fixed, so final review's own check never gives it. Its words may be for nothing",
-		"paused.set_up_failed": "Needs AWS to refuse making the release pipeline, which AWS Emulator never does, and a release pipeline the person deleted in AWS is left part deleted, so can not be read, and goes back as release.going_live/set_up_failed without the AI looking into it",
-		"release.going_live/image_not_found": "Found only from the log of the release pipeline's version check in CodeBuild, saying no build image of this version was found, and AWS Emulator's CodeBuild runs no build, so keeps no log, and the stand in for CodePipeline is of this version",
-		"release.going_live/push_failed": "Only once CodeCommit refuses the code three times, other than by another computer's push, which AWS Emulator's CodeCommit never does"
+		"refused.release_not_read": "Tried on real AWS in step 20 of OfficeAssistant's docs/lifecycle.md, as decided on 24 December 2026. Only when reading the release branch kept in CodeCommit is refused while AWS is connected, and AWS Emulator never denies by IAM; the unit tests prove it is never taken as free",
+		"release.going_live/image_not_found": "Tried on real AWS in step 20 of OfficeAssistant's docs/lifecycle.md, as decided on 24 December 2026. Found only from the log of the release pipeline's version check in CodeBuild, and AWS Emulator's CodeBuild runs no build, so keeps no log",
+		"release.going_live/push_failed": "Tried on real AWS in step 20 of OfficeAssistant's docs/lifecycle.md, as decided on 24 December 2026. Only once CodeCommit refuses the code, other than by another computer's push, and AWS Emulator never denies by IAM"
+	},
+	"guarded": {
+		"refused.syncing": "Release waits, greyed out with a moving bar, while what went live is taken in: canRelease and releaseWaiting in OfficeAssistant's web/src/failures.test.ts",
+		"refused.removing_from_aws": "Release waits, greyed out with a moving bar, while the application is removed from AWS, and the removal's window covers the page: canRelease and releaseWaiting in OfficeAssistant's web/src/failures.test.ts",
+		"refused.not_prototyping": "Release is shown only while a change is tried: canRelease in OfficeAssistant's web/src/failures.test.ts"
 	}
 }

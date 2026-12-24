@@ -100,6 +100,50 @@ stage('deploy-paused', () => {
 		await expect(page.locator('.ai-answer').last()).toHaveText(LIVE, { timeout: 30_000 });
 	});
 
+	test('goes back as the AWS sign in ends on every try of going live', async ({ page, request }) => {
+		allow(2_400_000);
+		// Ended first, so the keys given once signed in last only a moment
+		await awsSessionEnded(request);
+		await page.goto(ASSISTANT);
+		await expect(page.getByText(/something in your AWS account needs changing/)).toBeVisible({ timeout: 60_000 });
+		const pausedRun = (await releaseState(request)).run;
+		await page.getByRole('button', { name: 'Try again', exact: true }).click();
+		await expect.poll(async () => (await releaseState(request)).outcome, { timeout: 300_000 }).toBe('needs_aws');
+
+		// The deploy slow, so each sign in ends part way through going live
+		await request.post(`${AWS_CONTROL}/control/state`, { data: { sessionSeconds: 30 } });
+		pipelineControl('hold-next');
+		await request.post(`${AWS_CONTROL}/control/sign-in`);
+		await expect.poll(() => JSON.parse(pipelineControl('held')).held, { timeout: 600_000 }).toBe(true);
+
+		// Ended on the first two tries, so paused each time for the person to sign in again.
+		// Each is ended only once the run is followed, so within a try, as an ending
+		// before going live tries, such as reading the secrets, pauses with no try used.
+		const following = async () => {
+			const read = JSON.parse(pipelineControl('runs-read')).read;
+			await expect.poll(() => JSON.parse(pipelineControl('runs-read')).read, { timeout: 600_000 })
+				.toBeGreaterThan(read + 1);
+		};
+		for (let tries = 1; tries < 3; tries++) {
+			await following();
+			await request.post(`${AWS_CONTROL}/control/end-session`);
+			await expect.poll(async () => {
+				const state = await releaseState(request);
+				return { stage: state.stage, outcome: state.outcome, status: state.status };
+			}, { timeout: 600_000 }).toEqual({ stage: 'going_live', outcome: 'paused', status: 'not_connected' });
+			await expect(page.getByText(await wordsOf('paused.not_connected'))).toBeVisible({ timeout: 60_000 });
+			await request.post(`${AWS_CONTROL}/control/sign-in`);
+			await expect.poll(async () => (await releaseState(request)).outcome, { timeout: 300_000 }).not.toBe('paused');
+		}
+
+		// Ended on the last try too, so it goes back, as signing in keeps failing
+		await following();
+		await request.post(`${AWS_CONTROL}/control/end-session`);
+		expect(await nextRunEnded(request, pausedRun)).toMatchObject({ outcome: 'went_back', stage: 'going_live', status: 'not_connected' });
+		await expect(page.locator('.ai-error').last()).toHaveText(await wordsOf('release.going_live/not_connected'));
+		pipelineControl('let-run');
+	});
+
 	test('goes back as another computer took the release branch while paused', async ({ page, request }) => {
 		allow(900_000);
 		await page.goto(ASSISTANT);
@@ -129,7 +173,7 @@ stage('deploy-paused', () => {
 		expect(await nextRunEnded(request, pausedRun)).toMatchObject({ outcome: 'live', stage: 'ready' });
 	});
 
-	test('goes back as the person deleted the release pipeline in AWS, as it can not be read', async ({ page, request }) => {
+	test('pauses as the person deleted the release pipeline in AWS, as it can not be read, the AI looking into why', async ({ page, request }) => {
 		allow(1_800_000);
 		await page.goto(ASSISTANT);
 		await expect(page.getByText(/something in your AWS account needs changing/)).toBeVisible({ timeout: 60_000 });
@@ -138,8 +182,12 @@ stage('deploy-paused', () => {
 		expect(JSON.parse(pipelineControl('delete-operations'))).toEqual({ status: 'DELETE_FAILED' });
 		const pausedRun = (await releaseState(request)).run;
 		await page.getByRole('button', { name: 'Try again', exact: true }).click();
-		expect(await nextRunEnded(request, pausedRun)).toMatchObject({ outcome: 'went_back', stage: 'going_live', status: 'set_up_failed' });
-		await expect(page.locator('.ai-error').last()).toHaveText(await wordsOf('release.going_live/set_up_failed'));
-		await expect.poll(async () => (await projects(request)).change.stage, { timeout: 60_000 }).toBe('prototyping');
+		// Releasing again can not mend it, so paused, with no try used, for the person to change it in AWS
+		await expect.poll(async () => {
+			const state = await releaseState(request);
+			return state.run !== pausedRun && { stage: state.stage, outcome: state.outcome, status: state.status };
+		}, { timeout: 600_000 }).toEqual({ stage: 'going_live', outcome: 'paused', status: 'set_up_failed' });
+		await expect(page.getByText(await wordsOf('paused.set_up_failed'))).toBeVisible({ timeout: 60_000 });
+		expect((await projects(request)).change.stage).not.toBe('prototyping');
 	});
 });

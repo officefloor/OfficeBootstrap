@@ -180,6 +180,11 @@ export E2E_PROGRAM
 E2E_PROGRAM="$(cd "$(dirname "$OFFICEBOOTSTRAP")" && pwd)/$(basename "$OFFICEBOOTSTRAP")"
 export E2E_LOCAL="$LOCAL"
 export E2E_REGISTRY="$USE_REGISTRY"
+# OfficeAssistant with a fault of its own, and the key the configuration is
+# signed with, so a test pins it, then the good one as a fix published would
+export E2E_BROKEN_ASSISTANT="${ASSISTANT_IMAGE%:*}:broken"
+export E2E_CONFIG_KEY
+E2E_CONFIG_KEY="$(realpath "${OFFICEBOOTSTRAP_KEY:-target/configuration-key/private.pem}")"
 # The words OfficeAssistant's page gives each status, for the coverage of the
 # statuses, which is checked only once every stage has run
 export E2E_WORDS="$ASSISTANT_REPO/web/src/failures.ts"
@@ -233,6 +238,11 @@ elif [[ "$MOCK_IMAGE" == *:local ]]; then
 elif ! docker image inspect "$MOCK_IMAGE" > /dev/null 2>&1; then
 	docker pull "$MOCK_IMAGE"
 fi
+
+# OfficeAssistant with a fault of its own, built on the one tested, so the
+# test pins it, then the good one as newer
+BROKEN_IMAGE="${ASSISTANT_IMAGE%:*}:broken"
+docker build --quiet --tag "$BROKEN_IMAGE" --build-arg OFFICEASSISTANT="$ASSISTANT_IMAGE" e2e/build/broken > /dev/null
 
 if ! docker image inspect "$BUILD_IMAGE" > /dev/null 2>&1; then
 	echo "No release pipeline build image $BUILD_IMAGE. Build it with ~/OfficeBuild/build-image/build.sh" >&2
