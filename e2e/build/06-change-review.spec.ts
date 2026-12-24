@@ -4,12 +4,15 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { wordsOf } from './coverage';
 import { allow, stage } from './stages';
 import {
 	ASSISTANT,
 	CONTROL,
 	DEV,
 	GOOD_MORNING,
+	GOOD_MORNING_GREETING,
+	GREETING,
 	KINDER,
 	NAMED,
 	OPENING_HOURS,
@@ -27,6 +30,7 @@ import {
 	git,
 	madeAgain,
 	nextRunEnded,
+	pipelineControl,
 	pressReleaseOf,
 	projects,
 	releaseState,
@@ -66,6 +70,24 @@ async function releasedAgain(page: Page, request: APIRequestContext, id: string,
 	});
 	expect(await nextRunEnded(request, await pressReleaseOf(page, request))).toMatchObject({ outcome: 'ready', stage: 'review' });
 }
+
+/** The greeting changed, so the greeting's test no longer passes. */
+const EVENING = { path: GREETING, content: GOOD_MORNING_GREETING.replace(GOOD_MORNING, 'Good evening, welcome to the shop') };
+
+/** The application's class, as the change left it, each fix a few lines of it within final review's limit. */
+const APPLICATION = 'app/src/main/java/app/Application.java';
+const application = () => readFileSync(join(named(), APPLICATION), 'utf8');
+
+/** A rule of the code's quality turned off, which the quality rules refuse. */
+const ruleOff = () => ({
+	path: APPLICATION,
+	content: application().replace(/(public class Application implements[^{]*\{\n)/, '$1\n\t@SuppressWarnings("PMD")\n\tprivate int unused;\n')
+});
+
+const FIX_GOES_BACK: { status: string; files: () => { path: string; content: string }[] }[] = [
+	{ status: 'check_failed', files: () => [EVENING] },
+	{ status: 'quality_failed', files: () => [ruleOff()] }
+];
 
 stage('change-review', () => {
 	test('is in final review with no test, as only how it looks changed', async ({ page, request }) => {
@@ -163,4 +185,43 @@ stage('change-review', () => {
 		await expect(page.locator('.review-figures')).toHaveText(/^No test was needed, as only how it looks changed\./);
 		expect(readFileSync(join(named(), OPENING_HOURS.path), 'utf8')).toBe(OPENING_HOURS.content);
 	});
+
+	test('goes back as another computer took the release branch while a fix in final review was checked', async ({ page, request }) => {
+		allow(900_000);
+		const id = await opened(page, request);
+		// A small fix asked for in final review, checked once another computer
+		// took the release branch
+		await control(request, '/rules', {
+			rules: [{
+				name: 'note', match: 'add a note', reply: 'I added the note. {mcp}',
+				writeFiles: [{ path: 'web/src/note.txt', content: 'Open every day.\n' }],
+				mcp: [{ name: 'build', arguments: {} }]
+			}, ...RULES]
+		});
+		pipelineControl('hold-release', { change: '2026-12-01T11-00-00Z' });
+		const readyRun = (await releaseState(request)).run;
+		await send(page, 'Please add a note');
+		expect(await nextRunEnded(request, readyRun)).toMatchObject({ outcome: 'went_back', stage: 'review', status: 'release_taken' });
+		await expect(page.locator('.ai-error').last()).toHaveText(await wordsOf('release.review/release_taken'));
+		await expect.poll(async () => (await projects(request)).change, { timeout: 60_000 })
+			.toEqual({ stage: 'prototyping', id, building: false, joining: false });
+	});
+
+	for (const back of FIX_GOES_BACK) {
+		test(`goes back with its fixes as a fix is ${back.status}, three times`, async ({ page, request }) => {
+			allow(1_800_000);
+			const id = await opened(page, request);
+			const fix = { reply: 'I added the opening hours. {mcp}', writeFiles: back.files(), mcp: [{ name: 'build', arguments: {} }] };
+			await control(request, '/rules', {
+				rules: [{ name: 'fix', match: 'opening hours to the page', ...fix },
+					{ name: 'fixing', match: `Release the change ${id}: final review`, ...fix }, ...RULES]
+			});
+			const readyRun = (await releaseState(request)).run;
+			await send(page, 'Please add the opening hours to the page');
+			expect(await nextRunEnded(request, readyRun)).toMatchObject({ outcome: 'went_back', stage: 'review', status: back.status });
+			await expect(page.locator('.ai-error').last()).toHaveText(await wordsOf(`release.review/${back.status}`));
+			await expect.poll(async () => (await projects(request)).change, { timeout: 60_000 })
+				.toEqual({ stage: 'prototyping', id, building: false, joining: false });
+		});
+	}
 });

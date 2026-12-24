@@ -5,18 +5,22 @@
 import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { wordsOf } from './coverage';
 import { allow, stage } from './stages';
 import {
 	ASSISTANT,
+	AWS_CONTROL,
 	DEV,
 	LIVE,
 	NAMED,
 	STORE,
 	STORE_ADDED,
+	awsSessionEnded,
 	awsSignIn,
 	git,
 	keptBranches,
 	nextRunEnded,
+	pipelineControl,
 	projects,
 	releaseState,
 	startedAgain
@@ -65,5 +69,77 @@ stage('deploy-paused', () => {
 		const kept = keptBranches();
 		expect(kept.main).toBe(git(named, 'rev-parse', 'main')[0]);
 		expect(kept.release).toBeUndefined();
+	});
+
+	test('pauses going live as the AWS sign in ends part way, carrying on by itself once signed in again', async ({ page, request }) => {
+		allow(1_800_000);
+		// Tried again the next day, when AWS's sign in has ended, so it waits for
+		// the person to sign in first
+		await awsSessionEnded(request);
+		await page.goto(ASSISTANT);
+		await expect(page.getByText(/something in your AWS account needs changing/)).toBeVisible({ timeout: 60_000 });
+		const pausedRun = (await releaseState(request)).run;
+		await page.getByRole('button', { name: 'Try again', exact: true }).click();
+		await expect.poll(async () => (await releaseState(request)).outcome, { timeout: 300_000 }).toBe('needs_aws');
+
+		// Signed in, with keys lasting only a moment, and the deploy slow, so the
+		// session ending is found part way through going live
+		await request.post(`${AWS_CONTROL}/control/state`, { data: { sessionSeconds: 30 } });
+		pipelineControl('hold-next');
+		await request.post(`${AWS_CONTROL}/control/sign-in`);
+		await expect.poll(() => JSON.parse(pipelineControl('held')).held, { timeout: 600_000 }).toBe(true);
+		await request.post(`${AWS_CONTROL}/control/end-session`);
+		await expect(page.getByText('Your AWS sign in ended. A window has opened for you to sign in to AWS again. '
+			+ 'Going live carries on by itself once you are signed in.')).toBeVisible({ timeout: 600_000 });
+		expect(await releaseState(request)).toMatchObject({ stage: 'going_live', outcome: 'paused', status: 'not_connected' });
+
+		// Signed in again in the AWS window, so it carries on, and goes live
+		await request.post(`${AWS_CONTROL}/control/sign-in`);
+		pipelineControl('let-run');
+		expect(await nextRunEnded(request, pausedRun)).toMatchObject({ outcome: 'live', stage: 'ready' });
+		await expect(page.locator('.ai-answer').last()).toHaveText(LIVE, { timeout: 30_000 });
+	});
+
+	test('goes back as another computer took the release branch while paused', async ({ page, request }) => {
+		allow(900_000);
+		await page.goto(ASSISTANT);
+		await expect(page.getByText(/something in your AWS account needs changing/)).toBeVisible({ timeout: 60_000 });
+		pipelineControl('hold-release', { change: '2026-12-01T12-00-00Z' });
+		const pausedRun = (await releaseState(request)).run;
+		await page.getByRole('button', { name: 'Try again', exact: true }).click();
+		expect(await nextRunEnded(request, pausedRun)).toMatchObject({ outcome: 'went_back', stage: 'going_live', status: 'release_taken' });
+		await expect(page.locator('.ai-error').last()).toHaveText(await wordsOf('release.going_live/release_taken'));
+		await expect.poll(async () => (await projects(request)).change.stage, { timeout: 60_000 }).toBe('prototyping');
+	});
+
+	test('pauses as a newer OfficeAssistant set up the release pipeline, leaving it, then carries on', async ({ page, request }) => {
+		allow(1_800_000);
+		await page.goto(ASSISTANT);
+		await expect(page.getByText(/something in your AWS account needs changing/)).toBeVisible({ timeout: 60_000 });
+		// Set up again by a newer OfficeAssistant on another computer
+		expect(JSON.parse(pipelineControl('operations-version', { version: 99 }))).toEqual({ version: '99' });
+		const pausedRun = (await releaseState(request)).run;
+		await page.getByRole('button', { name: 'Try again', exact: true }).click();
+		await expect(page.getByText(await wordsOf('paused.operations_newer'))).toBeVisible({ timeout: 600_000 });
+		expect(await releaseState(request)).toMatchObject({ stage: 'going_live', outcome: 'paused', status: 'operations_newer' });
+
+		// That computer's OfficeAssistant is the same version again, so it carries on
+		pipelineControl('operations-version', { version: 1 });
+		await page.getByRole('button', { name: 'Carry on', exact: true }).click();
+		expect(await nextRunEnded(request, pausedRun)).toMatchObject({ outcome: 'live', stage: 'ready' });
+	});
+
+	test('goes back as the person deleted the release pipeline in AWS, as it can not be read', async ({ page, request }) => {
+		allow(1_800_000);
+		await page.goto(ASSISTANT);
+		await expect(page.getByText(/something in your AWS account needs changing/)).toBeVisible({ timeout: 60_000 });
+		// Deleted in AWS by the person, which AWS can do only in part, as the
+		// application's stack still uses some of it
+		expect(JSON.parse(pipelineControl('delete-operations'))).toEqual({ status: 'DELETE_FAILED' });
+		const pausedRun = (await releaseState(request)).run;
+		await page.getByRole('button', { name: 'Try again', exact: true }).click();
+		expect(await nextRunEnded(request, pausedRun)).toMatchObject({ outcome: 'went_back', stage: 'going_live', status: 'set_up_failed' });
+		await expect(page.locator('.ai-error').last()).toHaveText(await wordsOf('release.going_live/set_up_failed'));
+		await expect.poll(async () => (await projects(request)).change.stage, { timeout: 60_000 }).toBe('prototyping');
 	});
 });

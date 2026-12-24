@@ -26,7 +26,19 @@
 // database, then is stopped before it changes any stack, as a stack failing
 // in AWS would, so the code that is live keeps running on what migrated. With
 // POST /control/hold-release, given the change, it keeps a release branch in
-// CodeCommit for that change, as another computer releasing it would. With
+// CodeCommit for that change, as another computer releasing it would, and
+// given {"deploying":true} too, a run of it is shown under way, as that
+// computer deploying it would, until POST /control/held-stopped. With
+// POST /control/push-main, given the file and its content, main in
+// CodeCommit moves on with that file changed, as another computer's release
+// reaching main would. With POST /control/operations-version, given the
+// version, the operations stack says it is that version, as another
+// OfficeAssistant setting it up would. With
+// POST /control/hold-next, the next run waits as a slow deploy would, which
+// GET /control/held says, until POST /control/let-run. With
+// POST /control/delete-operations, the operations stack is deleted, as the
+// person may in AWS, which leaves it part deleted, as in AWS, and with
+// POST /control/delete-application, the application's own stack. With
 // POST /control/restoring, given {"restoring":true}, a pipeline made again
 // does not run by itself, while a stage is restored, until given false.
 // POST /control/delete-repository it deletes the code's repository, as the
@@ -70,6 +82,10 @@ let failingAfterMigrating = 0;
 // While a stage of the tests is restored, a pipeline made again does not run
 // by itself, as the restore runs it on the commit it deploys
 let restoring = false;
+
+/** Whether the next run is held, and how a held run is let go. */
+let holdingNext = false;
+let letRun = null;
 
 /** What the deploy says once the work before the stacks, such as migrating, is done. */
 const BEFORE_STACKS = /^\[INFO\] Running \S+ before the stacks$/;
@@ -131,6 +147,105 @@ function call(service, target, region, body) {
 		request.on('error', reject);
 		request.end(content);
 	});
+}
+
+/** Calls one of AWS Emulator's query services, such as CloudFormation, signed with its keys, answering its XML. */
+function query(service, version, region, params) {
+	const { accessKeyId, secretAccessKey } = keys();
+	const content = new URLSearchParams({ ...params, Version: version }).toString();
+	const time = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+	const date = time.slice(0, 8);
+	const host = `127.0.0.1:${EMULATOR_PORT}`;
+	const headers = { 'content-type': 'application/x-www-form-urlencoded', host, 'x-amz-date': time };
+	const names = Object.keys(headers).sort();
+	const canonical = ['POST', '/', '', ...names.map((name) => `${name}:${headers[name]}`), '', names.join(';'),
+		sha256(content)].join('\n');
+	const scope = `${date}/${region}/${service}/aws4_request`;
+	const signature = hmac(signingKey(secretAccessKey, date, region, service),
+		['AWS4-HMAC-SHA256', time, scope, sha256(canonical)].join('\n')).toString('hex');
+	headers.authorization = `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${scope}, SignedHeaders=${names.join(';')}, `
+		+ `Signature=${signature}`;
+	return new Promise((resolve, reject) => {
+		const request = https.request({ host: '127.0.0.1', port: EMULATOR_PORT, method: 'POST', path: '/', headers,
+			ca: fs.readFileSync(ca()) }, (response) => {
+			const chunks = [];
+			response.on('data', (chunk) => chunks.push(chunk));
+			response.on('end', () => {
+				const text = Buffer.concat(chunks).toString('utf8');
+				if (response.statusCode !== 200) {
+					reject(new Error(`${params.Action} answered ${response.statusCode}: ${text}`));
+				} else {
+					resolve(text);
+				}
+			});
+		});
+		request.on('error', reject);
+		request.end(content);
+	});
+}
+
+/** The text of an XML element, its entities read. */
+function xmlText(xml, tag) {
+	const found = xml.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`));
+	return found ? found[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+		.replace(/&#xD;/g, '\r').replace(/&#xA;/g, '\n').replace(/&amp;/g, '&') : null;
+}
+
+/**
+ * Sets the version the operations stack says it is, as another OfficeAssistant
+ * setting it up would, keeping all else in it.
+ */
+async function operationsVersion(state, version) {
+	const stack = `${state.name}-operations`;
+	const cfn = (params) => query('cloudformation', '2010-05-15', state.region, params);
+	const template = xmlText(await cfn({ Action: 'GetTemplate', StackName: stack }), 'TemplateBody');
+	const versioned = template.replace(/(Version:\s*\n\s*Description: Version of the operations stack[^\n]*\n\s*Value: )"[^"]*"/,
+		`$1"${version}"`);
+	if (versioned === template) {
+		throw new Error(`No version to set in ${stack}`);
+	}
+	const described = await cfn({ Action: 'DescribeStacks', StackName: stack });
+	const keys = [...described.matchAll(/<ParameterKey>([^<]+)<\/ParameterKey>/g)].map((each) => each[1]);
+	const params = { Action: 'UpdateStack', StackName: stack, TemplateBody: versioned,
+		'Capabilities.member.1': 'CAPABILITY_IAM', 'Capabilities.member.2': 'CAPABILITY_NAMED_IAM' };
+	keys.forEach((key, at) => {
+		params[`Parameters.member.${at + 1}.ParameterKey`] = key;
+		params[`Parameters.member.${at + 1}.UsePreviousValue`] = 'true';
+	});
+	await cfn(params);
+	for (let attempt = 1; attempt <= 120; attempt++) {
+		const status = xmlText(await cfn({ Action: 'DescribeStacks', StackName: stack }), 'StackStatus');
+		if (status === 'UPDATE_COMPLETE') {
+			console.log(`${stack} says it is version ${version}`);
+			return { version };
+		} else if (!status || !status.endsWith('_IN_PROGRESS')) {
+			throw new Error(`${stack} is ${status}, setting its version`);
+		}
+		await new Promise((resolve) => setTimeout(resolve, 1_000));
+	}
+	throw new Error(`${stack} took too long setting its version`);
+}
+
+/**
+ * Deletes a stack, as the person may in AWS. As in AWS, what another stack
+ * still uses can not be deleted, such as the operations stack's boundary and
+ * bucket of builds, which the application's stack uses, so that stack is left
+ * part deleted, its pipeline gone.
+ */
+async function stackDeleted(state, stack) {
+	const cfn = (params) => query('cloudformation', '2010-05-15', state.region, params);
+	await cfn({ Action: 'DeleteStack', StackName: stack });
+	let status = null;
+	for (let attempt = 1; attempt <= 600; attempt++) {
+		const described = await cfn({ Action: 'DescribeStacks', StackName: stack }).catch(() => null);
+		status = described ? xmlText(described, 'StackStatus') : 'DELETE_COMPLETE';
+		if (!status.endsWith('_IN_PROGRESS')) {
+			console.log(`${stack} deleted, as the person may in AWS: ${status}`);
+			return { status };
+		}
+		await new Promise((resolve) => setTimeout(resolve, 1_000));
+	}
+	throw new Error(`${stack} took too long to delete, still ${status}`);
 }
 
 /** The password Git signs in to CodeCommit with, as OfficeBuild's CodePush makes it. */
@@ -257,6 +372,13 @@ async function next(state) {
 	try {
 		// Check version: this is the image of the version
 		run.actions.push({ stage: 'CheckVersion', name: 'CheckVersion', status: 'InProgress' });
+		if (holdingNext) {
+			// Held as a slow deploy would be, until the test lets it go
+			holdingNext = false;
+			console.log(`Run ${run.id} held`);
+			await new Promise((resolve) => { letRun = resolve; });
+			letRun = null;
+		}
 		run.actions[run.actions.length - 1].status = 'Succeeded';
 
 		// Deploy, as the deploy project says, the commit of the run
@@ -694,6 +816,51 @@ async function holdRelease(state, change) {
 	git(folder, state.repository, state.region, 'push', '--quiet', '--force', state.repository,
 		`${lock}:refs/heads/${BRANCH}`);
 	console.log(`Release branch of ${state.name} held for ${change}, at ${lock}`);
+	return lock;
+}
+
+/**
+ * Commits a file onto main in CodeCommit, as another computer's release
+ * reaching main would, answering the commit.
+ */
+async function pushMain(state, file, content) {
+	await head(state);
+	const folder = path.join(WORK, 'other-main');
+	fs.rmSync(folder, { recursive: true, force: true });
+	fs.mkdirSync(folder, { recursive: true });
+	execFileSync('git', ['init', '--quiet'], { cwd: folder });
+	git(folder, state.repository, state.region, 'fetch', '--quiet', state.repository, 'refs/heads/main');
+	const run = (...args) => execFileSync('git', args, { cwd: folder, encoding: 'utf8', input: args[0] === 'hash-object' ? content : undefined }).trim();
+	run('read-tree', 'FETCH_HEAD');
+	const blob = run('hash-object', '-w', '--stdin');
+	run('update-index', '--add', '--cacheinfo', `100644,${blob},${file}`);
+	const tree = run('write-tree');
+	const commit = execFileSync('git', ['-c', 'user.name=Another', '-c', 'user.email=another@example.com',
+		'commit-tree', tree, '-p', 'FETCH_HEAD', '-m', `Change ${file}, on another computer`], { cwd: folder, encoding: 'utf8' }).trim();
+	git(folder, state.repository, state.region, 'push', '--quiet', state.repository, `${commit}:refs/heads/main`);
+	console.log(`main of ${state.name} moved on to ${commit}, changing ${file}`);
+	return commit;
+}
+
+/**
+ * Shows a run of the release branch held for another change under way, as
+ * another computer deploying it would, until ended. It is never run here.
+ */
+function deployingHeld(state, lock) {
+	state.runs.unshift({
+		id: crypto.randomUUID(), commit: lock, status: 'InProgress', started: Date.now() / 1000, held: true,
+		actions: [{ stage: 'Source', name: 'Source', status: 'Succeeded' },
+			{ stage: 'Deploy', name: 'Deploy', status: 'InProgress' }]
+	});
+	console.log(`Run of ${state.name} shown deploying ${lock}, for another computer`);
+}
+
+/** Ends the runs shown deploying for another computer, as stopped. */
+function heldDeployed(state) {
+	state.runs.filter((run) => run.held && run.status === 'InProgress').forEach((run) => {
+		run.status = 'Stopped';
+		run.actions.filter((action) => action.status === 'InProgress').forEach((action) => action.status = 'Stopped');
+	});
 }
 
 /** Answers a call of the test. */
@@ -705,7 +872,33 @@ async function controlled(request, body) {
 		failingAfterMigrating++;
 		return null;
 	} else if (request.method === 'POST' && request.url === '/control/hold-release') {
-		await holdRelease(only(), JSON.parse(body || '{}').change);
+		const asked = JSON.parse(body || '{}');
+		const lock = await holdRelease(only(), asked.change);
+		if (asked.deploying === true) {
+			deployingHeld(only(), lock);
+		}
+		return null;
+	} else if (request.method === 'POST' && request.url === '/control/push-main') {
+		const asked = JSON.parse(body || '{}');
+		return { commit: await pushMain(only(), asked.file, asked.content) };
+	} else if (request.method === 'POST' && request.url === '/control/operations-version') {
+		return operationsVersion(only(), String(JSON.parse(body || '{}').version));
+	} else if (request.method === 'POST' && request.url === '/control/hold-next') {
+		holdingNext = true;
+		return null;
+	} else if (request.method === 'GET' && request.url === '/control/held') {
+		return { held: letRun !== null };
+	} else if (request.method === 'POST' && request.url === '/control/let-run') {
+		if (letRun) {
+			letRun();
+		}
+		return null;
+	} else if (request.method === 'POST' && request.url === '/control/delete-operations') {
+		return stackDeleted(only(), `${only().name}-operations`);
+	} else if (request.method === 'POST' && request.url === '/control/delete-application') {
+		return stackDeleted(only(), only().name);
+	} else if (request.method === 'POST' && request.url === '/control/held-stopped') {
+		heldDeployed(only());
 		return null;
 	} else if (request.method === 'POST' && request.url === '/control/delete-repository') {
 		const state = only();
@@ -722,7 +915,8 @@ async function controlled(request, body) {
 	} else if (request.method === 'GET' && request.url === '/control/armed') {
 		// What the test asked for that has not yet happened, so a test leaving
 		// one armed is seen to change what the next test starts from
-		return { failNext: failing, failAfterMigratingNext: failingAfterMigrating };
+		return { failNext: failing, failAfterMigratingNext: failingAfterMigrating,
+			...((holdingNext || (letRun !== null)) ? { holdNext: true } : {}) };
 	}
 	throw new Error(`No control ${request.method} ${request.url}`);
 }

@@ -28,6 +28,15 @@ export function statuses(): Promise<Status[]> {
 	return loaded;
 }
 
+/** The words the page shows for a status, such as <code>release.tests/no_tests</code>. */
+export async function wordsOf(status: string): Promise<string> {
+	const found = (await statuses()).find((each) => each.status === status);
+	if (!found) {
+		throw new Error(`No status ${status} in ${wordsSource()}`);
+	}
+	return found.words;
+}
+
 /** Where the statuses shown in this run are kept, one line for each. */
 function shownFile(): string | null {
 	return process.env.E2E_TMP ? join(process.env.E2E_TMP, 'statuses-shown.jsonl') : null;
@@ -63,6 +72,25 @@ export async function watchStatuses(page: Page, by: string) {
 				void report(shown);
 			}
 		};
+		// On every change, as words shown only a moment, such as one replaced by
+		// the next at once, are still shown, and now and then as well
+		let looking = false;
+		const soon = () => {
+			if (!looking) {
+				looking = true;
+				queueMicrotask(() => {
+					looking = false;
+					look();
+				});
+			}
+		};
+		const watch = () => new MutationObserver(soon)
+			.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+		if (document.documentElement) {
+			watch();
+		} else {
+			document.addEventListener('DOMContentLoaded', watch);
+		}
 		window.setInterval(look, 250);
 	}, known);
 }

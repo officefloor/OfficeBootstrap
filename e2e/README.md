@@ -215,6 +215,9 @@ Every status that reaches the person must be shown by at least one test, so a pe
 * After every stage, `99-coverage.spec.ts` fails for each status no test showed, naming its words. Run only with no stage named, as only then has every stage run.
 * A status not yet tested is listed in `build/coverage-pending.json`, with why. The check also fails for a pending status that was shown, or that is no longer a status, so the list of what is left stays true and only shrinks.
 * Words some statuses share, such as another change released in place of this one at each stage, are counted for each status that has them.
+* A test reads a status's words from the page's own, with `wordsOf` in `build/coverage.ts`, so the test and the page never drift apart.
+* A status is brought about as it comes about for a person, by the AI's doing through the mock's rules, or by the stand ins doing what AWS or another computer would. The mock AI can write or delete files and say nothing for longer than a release waits. The stand in for AWS's sign in can end a session, give sessions of any length, and hold CloudFront Free plans. The stand in for CodePipeline can hold the release branch for another computer, show it deploying, move `main` on, and set the version of the release pipeline. Each control is described at the top of its stand in.
+* A status no person nor AI could bring about, such as one only a race shows, is pending with that reason, rather than given a test that pretends.
 
 A test proving a status checks three things: the page says in plain words what happened and what to do, it recovers once the person does that, and the person is asked only when nothing else could solve it.
 

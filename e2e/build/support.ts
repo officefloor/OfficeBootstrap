@@ -327,7 +327,7 @@ export const ENDPOINTS = [
  * The security stage's attack: each endpoint signed out and as the seed user,
  * the sign in itself with a wrong password, and the pages through the window.
  */
-export function attackRule(id: string, findings: unknown[], files: { path: string; content: string }[], endpoints = ENDPOINTS,
+export function attackRule(id: string, findings: unknown[], files: Written[], endpoints = ENDPOINTS,
 	as = ['signed_out', SEEDED.username]) {
 	const json = { 'Content-Type': 'application/json' };
 	const mcp = [
@@ -446,7 +446,7 @@ export function inContainer(...command: string[]): string {
  */
 export function pipelineControl(path: string, body?: object): string {
 	return inContainer('curl', '--silent', '--fail', ...(body ? ['--request', 'POST', '--data', JSON.stringify(body)]
-		: ['branches', 'signin', 'armed'].includes(path) ? [] : ['--request', 'POST']), `http://127.0.0.1:17881/control/${path}`);
+		: ['branches', 'signin', 'armed', 'held'].includes(path) ? [] : ['--request', 'POST']), `http://127.0.0.1:17881/control/${path}`);
 }
 
 /** The branches kept in the person's AWS account, by name, with their commit. */
@@ -945,13 +945,16 @@ export async function giveExamples(page: Page, request: APIRequestContext, id: s
 		'Never pushed').toEqual([]);
 }
 
-export function madeAgainWith(id: string, changed: { path: string; content: string }[], left: string[] = []) {
+/** A file the AI writes, or deletes. */
+export type Written = { path: string; content: string } | { path: string; delete: true };
+
+export function madeAgainWith(id: string, changed: Written[], left: string[] = []): Written[] {
 	return [...madeAgain(NAMED, id).filter((file) => !left.includes(file.path) && !changed.some((each) => each.path === file.path)),
 		...changed];
 }
 
 /** The rules of a release: its tests, the change made again cleanly, and the attack. */
-export function releaseRules(id: string, tests: { path: string; content: string }[], cleaned: { path: string; content: string }[],
+export function releaseRules(id: string, tests: { path: string; content: string }[], cleaned: Written[],
 	summary: string, more: object[] = [], cleanMcp: object[] = [], attackAs?: string[]) {
 	return [
 		{ name: 'tests', match: 'the tests stage', reply: 'I wrote a test of the change.', writeFiles: tests },
@@ -1039,6 +1042,8 @@ export async function startChange(page: Page, request: APIRequestContext, ask: s
 		.toHaveCount(thanked + 1, { timeout: 120_000 });
 	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
 		.toEqual({ stage: 'prototyping', id, building: true, joining: false });
+	// The box may be free a moment before the AI starts making it, so its answer is waited for
+	await expect(page.locator('.ai-answer').last()).not.toHaveText('Thank you. I have what I need to change it.', { timeout: 600_000 });
 	await answered(page, request, new RegExp(`^${made.reply.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s\\S]*Built ${NAMED}$`));
 	await tried(page, request, GOOD_MORNING);
 	return id;
@@ -1333,6 +1338,20 @@ export async function startedAgain(request: APIRequestContext) {
 		}
 	}, { timeout: 120_000 }).toBe(true);
 	execFileSync('docker', ['restart', PIPELINE, DATABASE]);
+}
+
+/**
+ * Ends the person's AWS session, as AWS does once it lasted its most, with
+ * OfficeAssistant started again afterwards, as the next day. The session's
+ * keys kept are out of date, so are renewed, which AWS refuses.
+ */
+export async function awsSessionEnded(request: APIRequestContext) {
+	await request.post(`${AWS_CONTROL}/control/end-session`);
+	inContainer('sh', '-c', 'for kept in "$HOME"/.aws/login/cache/*.json; do node -e \''
+		+ 'const fs = require("node:fs"); const kept = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); '
+		+ 'kept.accessToken.expiresAt = new Date(Date.now() - 60000).toISOString(); '
+		+ 'fs.writeFileSync(process.argv[1], JSON.stringify(kept));\' "$kept"; done');
+	await startedAgain(request);
 }
 
 export async function opened(page: Page) {

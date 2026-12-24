@@ -5,20 +5,27 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { wordsOf } from './coverage';
 import { allow, stage } from './stages';
 import {
 	ASSISTANT,
 	DEV,
 	GOOD_MORNING,
+	MIGRATIONS,
 	NAMED,
 	ORDER_FORM,
 	PRICES_TEST,
+	PRODUCT_ENDPOINTS,
 	PRICE_LIST,
+	RULES,
 	SEED_PRICED,
 	SUMMARIES,
+	V1,
 	V1_CHANGED,
 	V3,
+	type Written,
 	application,
+	attackRule,
 	calls,
 	cleanCodeTurns,
 	commitsOf,
@@ -33,6 +40,7 @@ import {
 	nextRunEnded,
 	onMain,
 	pressReleaseOf,
+	releaseSummary,
 	projects,
 	releaseRules,
 	requirements,
@@ -51,6 +59,33 @@ async function opened(page: Page, request: APIRequestContext): Promise<string> {
 	await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeEnabled({ timeout: 60_000 });
 	return (await projects(request)).change.id;
 }
+
+/** A new migration older than the one the live database applied, so never applied. */
+const V0 = { path: `${MIGRATIONS}/V0__add_product_size.sql`,
+	content: '-- The size of each product\nALTER TABLE product ADD COLUMN size VARCHAR(255);\n' };
+/** Two changes of the schema in one migration, which DSQL refuses. */
+const TWO_CHANGES = { path: `${MIGRATIONS}/V3__add_product_size_and_colour.sql`,
+	content: '-- The size and colour of each product\nALTER TABLE product ADD COLUMN size VARCHAR(255);\n'
+		+ 'ALTER TABLE product ADD COLUMN colour VARCHAR(255);\n' };
+/** A migration of a table there is not, so it can not be applied to check it. */
+const NO_TABLE = { path: `${MIGRATIONS}/V3__add_shelf_size.sql`,
+	content: '-- The size of each shelf\nALTER TABLE shelf ADD COLUMN size VARCHAR(255);\n' };
+/** The first migration deleted, though the live database applied it. */
+const V1_GONE: Written = { path: V1, delete: true };
+
+/** Why a release of the prices goes back, by what the AI writes making it again cleanly, or attacking it. */
+const GOES_BACK: { stage: 'clean_code' | 'security'; status: string; files: (id: string) => Written[] }[] = [
+	{ stage: 'clean_code', status: 'migration_missing', files: () => [V1_GONE] },
+	{ stage: 'clean_code', status: 'migration_out_of_order', files: () => [V0] },
+	{ stage: 'clean_code', status: 'migration_refused', files: () => [TWO_CHANGES] },
+	{ stage: 'clean_code', status: 'schema_not_checked', files: () => [NO_TABLE] },
+	{ stage: 'security', status: 'migration_changed', files: () => [V1_CHANGED] },
+	{ stage: 'security', status: 'migration_missing', files: () => [V1_GONE] },
+	{ stage: 'security', status: 'migration_out_of_order', files: () => [V0] },
+	{ stage: 'security', status: 'migration_refused', files: () => [TWO_CHANGES] },
+	{ stage: 'security', status: 'schema_cleaned_too_soon', files: () => [V3] },
+	{ stage: 'security', status: 'schema_not_checked', files: () => [NO_TABLE] }
+];
 
 stage('priced', () => {
 	test('is told the first migration is live, from main, with no AWS sign in', async ({ page, request }) => {
@@ -131,4 +166,32 @@ stage('priced', () => {
 			.toBe(SUMMARIES[PRICE_LIST].holds);
 		expect(commitsOf(named, '.examples'), 'Never committed, nor released').toEqual([]);
 	});
+
+	for (const back of GOES_BACK) {
+		test(`goes back as ${back.stage}'s try is ${back.status}, three times`, async ({ page, request }) => {
+			allow(1_800_000);
+			const id = await opened(page, request);
+			const cleanCode = back.stage === 'clean_code' ? madeAgainWith(id, back.files(id)) : madeAgain(NAMED, id);
+			await control(request, '/rules', {
+				rules: [
+					{ name: 'tests', match: 'the tests stage', reply: 'I wrote a test of the change.', writeFiles: TESTS },
+					{ name: 'clean', match: 'the clean code stage', reply: 'I made the change again cleanly.',
+						writeFiles: [...cleanCode, releaseSummary(id, 'Each product says what it costs.')] },
+					attackRule(id, [], back.stage === 'security' ? back.files(id) : [], PRODUCT_ENDPOINTS),
+					...RULES
+				]
+			});
+			let ended = await nextRunEnded(request, await pressReleaseOf(page, request));
+			if (back.stage === 'security') {
+				// Attacked only once the person says it looks good in final review
+				expect(ended).toMatchObject({ outcome: 'ready', stage: 'review' });
+				ended = await looksGood(page, request);
+			}
+			expect(ended).toMatchObject({ outcome: 'went_back', stage: back.stage, status: back.status });
+			await expect(page.locator('.ai-error').last()).toHaveText(await wordsOf(`release.${back.stage}/${back.status}`));
+			expect(liveMigrations(), 'Nothing applied').toEqual(['V1__create_product.sql']);
+			await expect.poll(async () => (await projects(request)).change, { timeout: 60_000 })
+				.toEqual({ stage: 'prototyping', id, building: false, joining: false });
+		});
+	}
 });

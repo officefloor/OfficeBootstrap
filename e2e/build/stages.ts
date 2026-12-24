@@ -138,6 +138,9 @@ async function firstReview({ page, request }: Context) {
 
 /** Live: the account upgraded, attacked once, deployed, and its first administrator added. */
 async function firstLive({ page, request }: Context) {
+	// Its own rules, as those of the step before are gone once its stage is restored
+	const id = (await projects(request)).change.id;
+	await control(request, '/rules', { rules: [attackRule(id, [], []), ...RULES] });
 	await request.post(`${AWS_CONTROL}/control/upgrade`);
 	await page.goto(ASSISTANT);
 	const before = (await releaseState(request)).run;
@@ -221,6 +224,9 @@ async function secondReview({ page, request }: Context) {
  * account for the person to change.
  */
 async function deployPaused({ page, request }: Context) {
+	// Its own rules, as those of the step before are gone once its stage is restored
+	const id = (await projects(request)).change.id;
+	await control(request, '/rules', { rules: [attackRule(id, [], []), ...RULES] });
 	await page.goto(ASSISTANT);
 	pipelineControl('delete-repository');
 	pipelineControl('fail-next');
@@ -650,9 +656,16 @@ async function reach(name: string, browser: Browser, request: APIRequestContext)
 		}
 	}
 	const context = await browser.newContext({ permissions: ['microphone'] });
+	context.setDefaultTimeout(300_000); // as the build project's actionTimeout
 	const page = await context.newPage();
 	await watchStatuses(page, `reaching stage ${name}`);
 	try {
+		// A stage restored or carried on from leaves no page open, as its steps
+		// would have, so the next step finds OfficeAssistant open
+		if (start > 0) {
+			await page.goto(ASSISTANT);
+			await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeVisible({ timeout: 180_000 });
+		}
 		for (const stage of path.slice(start)) {
 			for (const step of STAGES[stage].steps) {
 				const began = Date.now();

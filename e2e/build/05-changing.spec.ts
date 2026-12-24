@@ -6,21 +6,31 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { wordsOf } from './coverage';
 import { allow, stage } from './stages';
 import {
 	ASSISTANT,
 	CONTROL,
 	DEV,
+	ENDPOINTS,
 	GOOD_MORNING,
+	GOOD_MORNING_GREETING,
+	HOME_TEST,
+	GREETING,
+	KINDER,
 	NAMED,
 	RULES,
+	SIGN_IN_PAGE,
 	STORE,
 	STORE_ADDED,
 	STORE_LIVE,
 	STORE_RENAMED,
 	UNCHANGED_TEST,
+	attackRule,
 	control,
 	git,
+	inContainer,
+	looksGood,
 	keptBranches,
 	madeAgain,
 	pipelineControl,
@@ -66,6 +76,70 @@ async function asItWas(page: Page, request: APIRequestContext, id: string, proto
 	await tried(page, request, GOOD_MORNING);
 }
 
+/** Only how it looks changed, so the tests stage writes none. */
+const looksOnly = (id: string) => ({
+	name: 'looks only',
+	match: 'the tests stage',
+	reply: 'Only how it looks changed, so no test is needed.',
+	writeFiles: [{ path: `changes/${id}/tests.json`, content: JSON.stringify({ version: 1, reason: 'looks_only' }) }]
+});
+
+/** Made again cleanly, with its summary, and anything more given. */
+const cleaned = (id: string, more: { path: string; content: string }[] = [], summary = true) => ({
+	name: 'clean',
+	match: 'the clean code stage',
+	reply: 'I made the change again cleanly.',
+	writeFiles: [...madeAgain(NAMED, id), ...more, ...(summary ? [releaseSummary(id, 'Kinder words when the shop can not be reached.')] : [])]
+});
+
+/** The greeting changed, so the greeting's test no longer passes. */
+const EVENING = { path: GREETING, content: GOOD_MORNING_GREETING.replace(GOOD_MORNING, 'Good evening, welcome to the shop') };
+
+/** A rule of the code's quality turned off, which the quality rules refuse. */
+const RULE_OFF = {
+	path: 'app/src/main/java/app/Hours.java',
+	content: 'package app;\n\n/**\n * Opening hours, still to come.\n */\nfinal class Hours {\n\n'
+		+ '\t@SuppressWarnings("PMD")\n\tprivate int unused;\n\n\tprivate Hours() {\n\t}\n}\n'
+};
+
+/** A test failing whatever the code, as nothing says it. */
+const FAILING_TEST = {
+	path: 'tests/web/hours.spec.ts',
+	content: `import { expect, test } from '../fixtures';
+
+test('shows the opening hours', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByText('Open 9 to 5, every day but Sunday')).toBeVisible();
+});
+`
+};
+
+/** Why a release goes back, by what the AI does in each stage. */
+const GOES_BACK: { stage: string; status: string; rules: (id: string) => object[] }[] = [
+	{ stage: 'tests', status: 'no_tests', rules: () => [{ name: 'tests', match: 'the tests stage', reply: 'There is nothing to test.' }] },
+	{ stage: 'tests', status: 'check_failed', rules: () => [{ name: 'tests', match: 'the tests stage', reply: 'I wrote a test.', writeFiles: [FAILING_TEST] }] },
+	{ stage: 'clean_code', status: 'tests_changed', rules: (id) => [looksOnly(id), cleaned(id, [UNCHANGED_TEST])] },
+	{ stage: 'clean_code', status: 'no_summary', rules: (id) => [looksOnly(id), cleaned(id, [], false)] },
+	{ stage: 'clean_code', status: 'check_failed', rules: (id) => [looksOnly(id), cleaned(id, [EVENING])] },
+	{ stage: 'clean_code', status: 'quality_failed', rules: (id) => [looksOnly(id), cleaned(id, [RULE_OFF])] },
+	{ stage: 'security', status: 'no_report', rules: (id) => [looksOnly(id), cleaned(id),
+		{ name: 'security', match: 'the security stage', reply: 'I attacked your application.' }] },
+	// A test added while fixing is the fix's own, so only a test already there changed counts
+	{ stage: 'security', status: 'tests_changed', rules: (id) => [looksOnly(id), cleaned(id), attackRule(id, [], [{
+		path: HOME_TEST, content: `${readFileSync(join(named(), HOME_TEST), 'utf8')}// Changed while attacking\n`
+	}])] },
+	{ stage: 'security', status: 'not_attacked', rules: (id) => [looksOnly(id), cleaned(id), attackRule(id, [], [], ENDPOINTS.slice(1))] },
+	{ stage: 'security', status: 'no_test', rules: (id) => [looksOnly(id), cleaned(id), attackRule(id, [{
+		severity: 'high', issue: 'Anyone could read the shop\'s name', where: 'GET /api/greeting', fixed: true,
+		test: 'tests/web/never-written.spec.ts'
+	}], [])] },
+	{ stage: 'security', status: 'not_fixed', rules: (id) => [looksOnly(id), cleaned(id), attackRule(id, [{
+		severity: 'critical', issue: 'Anyone could change the shop\'s name', where: 'GET /api/greeting', fixed: false
+	}], [])] },
+	{ stage: 'security', status: 'check_failed', rules: (id) => [looksOnly(id), cleaned(id), attackRule(id, [], [EVENING])] },
+	{ stage: 'security', status: 'quality_failed', rules: (id) => [looksOnly(id), cleaned(id), attackRule(id, [], [RULE_OFF])] }
+];
+
 stage('changing', () => {
 	test('releases in place of another computer\'s change, waits for a busy AI, and goes back when the tests do not test the change', async ({ page, request }) => {
 		allow(1_800_000);
@@ -104,6 +178,83 @@ stage('changing', () => {
 			expect(tested.map((turn) => turn.rule)).toEqual(['busy', 'untested', 'untested', 'untested']);
 			expect(tested.at(-1)!.text).toContain('The last try failed: not_testing_change');
 		}
+		await asItWas(page, request, id, prototype);
+	});
+
+	test('says another change is going live, so this one is released once it is live', async ({ page, request }) => {
+		allow(600_000);
+		const id = await opened(page, request);
+		const held = keptBranches().release;
+		pipelineControl('hold-release', { change: '2026-12-01T09-00-00Z', deploying: true });
+		try {
+			await pressRelease(page);
+			await expect(page.getByText('Another change is going live right now. Press Release again once it is live.'))
+				.toBeVisible({ timeout: 120_000 });
+			expect((await releaseState(request)).outcome, 'Nothing started').not.toBe('running');
+			expect(keptBranches().release, 'Never taken').not.toBe(held);
+		} finally {
+			pipelineControl('held-stopped');
+		}
+		expect((await projects(request)).change).toMatchObject({ stage: 'prototyping', id });
+	});
+
+	test('says the AI is still joining what went live, as a join is under way', async ({ page, request }) => {
+		allow(600_000);
+		const id = await opened(page, request);
+		// A join left open, as when what went live is joined by hand
+		const work = `/work/${NAMED}`;
+		const asGit = (...args: string[]) => inContainer('git', '-C', work, '-c', 'user.name=Person',
+			'-c', 'user.email=person@example.com', ...args).trim();
+		const other = asGit('commit-tree', 'HEAD~1^{tree}', '-p', 'HEAD~1', '-m', 'Joined by hand');
+		asGit('merge', '--no-ff', '--no-commit', other);
+		try {
+			await expect.poll(async () => (await projects(request)).change.joining, { timeout: 60_000 }).toBe(true);
+			await expect(page.getByRole('button', { name: 'Release', exact: true })).toBeVisible({ timeout: 300_000 });
+			await pressRelease(page);
+			await expect(page.getByText('Your AI is still joining your change with what went live. '
+				+ 'Try it once it is done, then press Release again.')).toBeVisible({ timeout: 60_000 });
+			expect((await releaseState(request)).outcome, 'Nothing started').not.toBe('running');
+		} finally {
+			asGit('merge', '--abort');
+		}
+		expect((await projects(request)).change).toMatchObject({ stage: 'prototyping', id, joining: false });
+	});
+
+	test('pauses as the AI can not pay, is busy, or stops answering, carrying on from where it paused', async ({ page, request }) => {
+		allow(2_400_000);
+		const id = await opened(page, request);
+		const atTests = (rule: object) => control(request, '/rules', { rules: [{ name: 'tests', match: 'the tests stage', ...rule }, ...RULES] });
+		const carryOn = page.getByRole('button', { name: 'Carry on', exact: true });
+
+		// The AI's account can not pay
+		await atTests({ error: 'billing' });
+		const prototype = await pressRelease(page);
+		await expect(page.getByText("Your AI's account could not pay for this. Check your account with the AI's provider, "
+			+ 'then press Carry on.')).toBeVisible({ timeout: 120_000 });
+		expect(await releaseState(request)).toMatchObject({ outcome: 'paused', stage: 'tests', status: 'billing' });
+
+		// Busy, so waited for and asked once more, still busy
+		await atTests({ error: 'busy' });
+		await carryOn.click();
+		await expect(page.getByText('Your AI is busy, so waiting a moment, then trying again.')).toBeVisible({ timeout: 120_000 });
+		await expect(page.getByText('Your AI is busy. Press Carry on again in a moment, when it may be less busy.'))
+			.toBeVisible({ timeout: 300_000 });
+
+		// Saying nothing for longer than the release waits, twice
+		await atTests({ reply: 'I am still thinking.', delaySeconds: 330 });
+		await carryOn.click();
+		await expect(page.getByText('Your AI stopped answering, twice. Press Carry on to ask it again.'))
+			.toBeVisible({ timeout: 1_200_000 });
+		expect(await releaseState(request)).toMatchObject({ outcome: 'paused', stage: 'tests', status: 'silent' });
+		{
+			const turns: { text: string; rule: string }[] = (await (await request.get(`${CONTROL}/record`)).json()).turns;
+			const tested = turns.filter((turn) => turn.text.includes(`Release the change ${id}: the tests stage`));
+			expect(tested.map((turn) => turn.rule)).toEqual(['tests', 'tests', 'tests', 'tests', 'tests']);
+		}
+
+		await page.getByRole('button', { name: 'Cancel release' }).click();
+		await page.getByRole('button', { name: 'Yes, cancel the release' }).click();
+		expect(await releaseEnded(request)).toMatchObject({ outcome: 'cancelled' });
 		await asItWas(page, request, id, prototype);
 	});
 
@@ -160,4 +311,77 @@ stage('changing', () => {
 		expect(readFileSync(join(named(), STORE), 'utf8'), 'The prototype keeps the field added').toBe(STORE_ADDED);
 		await asItWas(page, request, id, prototype);
 	});
+
+	test('goes back as another computer takes the release branch while the tests are written', async ({ page, request }) => {
+		allow(1_200_000);
+		const id = await opened(page, request);
+		await control(request, '/rules', { rules: [{ ...looksOnly(id), delaySeconds: 90 }, ...RULES] });
+		const prototype = await pressRelease(page);
+		await expect.poll(async () => (await releaseState(request)).stage, { timeout: 120_000 }).toBe('tests');
+		// Taken by this release in AWS first, then by the other computer
+		await expect.poll(() => {
+			const local = git(named(), 'branch', '--list', 'release').length > 0 ? git(named(), 'rev-parse', 'release')[0] : null;
+			return local !== null && keptBranches().release === local;
+		}, { timeout: 60_000 }).toBe(true);
+		pipelineControl('hold-release', { change: '2026-12-01T10-00-00Z' });
+		expect(await releaseEnded(request)).toMatchObject({ outcome: 'went_back', stage: 'tests', status: 'release_taken' });
+		await expect(page.locator('.ai-error').last()).toHaveText(await wordsOf('release.tests/release_taken'));
+		await asItWas(page, request, id, prototype);
+	});
+
+	test('goes back as main kept in AWS changed where main here did, so they can not be joined', async ({ page, request }) => {
+		allow(1_200_000);
+		const id = await opened(page, request);
+		// main here has a change not yet kept in AWS, and another computer kept
+		// another, to the same lines
+		const page0 = git(named(), 'show', `main:${SIGN_IN_PAGE}`).join('\n') + '\n';
+		inContainer('sh', '-c', `cd /work/${NAMED} && export GIT_INDEX_FILE=$(mktemp -u) && git read-tree main`
+			+ ` && blob=$(printf '%s' "$0" | git hash-object -w --stdin)`
+			+ ` && git update-index --cacheinfo 100644,$blob,${SIGN_IN_PAGE}`
+			+ ` && commit=$(git -c user.name=Person -c user.email=person@example.com commit-tree $(git write-tree) -p main -m 'One way')`
+			+ ' && git update-ref refs/heads/main $commit && rm -f "$GIT_INDEX_FILE"', page0 + '// One way\n');
+		pipelineControl('push-main', { file: SIGN_IN_PAGE, content: page0 + '// Another way\n' });
+		const prototype = await pressRelease(page);
+		expect(await releaseEnded(request)).toMatchObject({ outcome: 'went_back', stage: 'tests', status: 'main_conflict' });
+		await expect(page.locator('.ai-error').last()).toHaveText(await wordsOf('release.tests/main_conflict'));
+		await asItWas(page, request, id, prototype);
+	});
+
+	test('goes back to join what went live on another computer, as it changed what the change did', async ({ page, request }) => {
+		allow(1_200_000);
+		const id = await opened(page, request);
+		const page0 = git(named(), 'show', `main:${SIGN_IN_PAGE}`).join('\n') + '\n';
+		const changed = readFileSync(join(named(), SIGN_IN_PAGE), 'utf8');
+		expect(changed, 'The change changed the page').not.toBe(page0);
+		pipelineControl('push-main', { file: SIGN_IN_PAGE, content: changed.replace(KINDER, 'The shop is closed just now.') });
+		await pressRelease(page);
+		expect(await releaseEnded(request)).toMatchObject({ outcome: 'went_back', stage: 'tests', status: 'joining_main' });
+		await expect(page.locator('.ai-error').last()).toHaveText(await wordsOf('release.tests/joining_main'));
+		await expect.poll(async () => (await projects(request)).change, { timeout: 60_000 })
+			.toMatchObject({ stage: 'prototyping', id, joining: true });
+	});
+
+	for (const back of GOES_BACK) {
+		test(`goes back as ${back.stage}'s try is ${back.status}, three times`, async ({ page, request }) => {
+			allow(1_800_000);
+			const id = await opened(page, request);
+			await control(request, '/rules', { rules: [...back.rules(id), ...RULES] });
+			const prototype = await pressRelease(page);
+			let ended = await releaseEnded(request);
+			if (back.stage === 'security') {
+				// Attacked only once the person says it looks good in final review
+				expect(ended).toMatchObject({ outcome: 'ready', stage: 'review' });
+				ended = await looksGood(page, request);
+			}
+			expect(ended).toMatchObject({ outcome: 'went_back', stage: back.stage, status: back.status });
+			await expect(page.locator('.ai-error').last()).toHaveText(await wordsOf(`release.${back.stage}/${back.status}`));
+			if (back.stage === 'security') {
+				// Made again cleanly before, so kept, to be tried
+				await expect(page.getByRole('button', { name: 'Release', exact: true })).toBeVisible({ timeout: 600_000 });
+				expect((await projects(request)).change).toEqual({ stage: 'prototyping', id, building: false, joining: false });
+			} else {
+				await asItWas(page, request, id, prototype);
+			}
+		});
+	}
 });

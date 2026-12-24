@@ -3,6 +3,7 @@
 // the live application.
 
 import { expect, test } from '@playwright/test';
+import { wordsOf } from './coverage';
 import { allow, stage } from './stages';
 import {
 	ADMINISTRATOR,
@@ -50,18 +51,20 @@ stage('providers-live', () => {
 		expect(before.pools).toHaveLength(1);
 		expect(people(before.users)).toEqual(expect.arrayContaining(['facebook_alice', 'google_alice', ADMINISTRATOR.username]));
 
-		// Signing in is taken away, Google's plug in then the base, and goes live
-		// with nothing asked
+		// Signing in is taken away, each provider's plug in then the base, and goes
+		// live with nothing asked
 		await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
 			.toEqual({ stage: 'released', id: null, building: false, joining: false });
 		const removing = await startChange(page, request, 'Please take away signing in', {
 			reply: 'I took away signing in.',
 			files: [...NO_SIGN_IN, NOBODY_SIGNED_IN_TEST],
-			mcp: [{ name: 'remove_component', arguments: { name: 'google' } },
+			mcp: [{ name: 'remove_component', arguments: { name: 'facebook' } },
+				{ name: 'remove_component', arguments: { name: 'google' } },
 				{ name: 'remove_component', arguments: { name: 'cognito' } }, { name: 'build', arguments: {} }]
 		});
 		expect((await calls(request, 'made')).map(([name, status, failed]) => [name, name === 'build' ? null : status, failed]))
-			.toEqual([['remove_component', 'removed', false], ['remove_component', 'removed', false], ['build', null, false]]);
+			.toEqual([['remove_component', 'removed', false], ['remove_component', 'removed', false],
+				['remove_component', 'removed', false], ['build', null, false]]);
 		await control(request, '/rules', {
 			// Nobody can sign in, so it is attacked only signed out
 			rules: releaseRules(removing, [NO_SIGN_IN_TEST], madeAgain(NAMED, removing), 'Nobody signs in.', [], [], ['signed_out'])
@@ -116,6 +119,13 @@ stage('providers-live', () => {
 			await administrator.getByLabel('User name', { exact: true }).fill(SECOND_ADMINISTRATOR.username);
 			await administrator.getByLabel('Password, at least 12 characters').fill(SECOND_ADMINISTRATOR.password);
 			await administrator.getByLabel('Password again').fill(SECOND_ADMINISTRATOR.password);
+			// First as a page left open since Facebook was taken away would ask
+			await page.route('**/api/release/administrator', (route) => route.continue({
+				postData: JSON.stringify({ ...route.request().postDataJSON(), way: 'facebook' })
+			}));
+			await administrator.getByRole('button', { name: 'Add' }).click();
+			await expect(administrator.getByText(await wordsOf('administrator.no_such_way'))).toBeVisible({ timeout: 600_000 });
+			await page.unroute('**/api/release/administrator');
 			await administrator.getByRole('button', { name: 'Add' }).click();
 			await expect(administrator.getByText('The administrator was added.')).toBeVisible({ timeout: 600_000 });
 			await closeSettings(page);

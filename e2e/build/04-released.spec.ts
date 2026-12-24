@@ -5,6 +5,7 @@ import { expect, test } from '@playwright/test';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { wordsOf } from './coverage';
 import { allow, stage } from './stages';
 import {
 	ASSISTANT,
@@ -19,10 +20,12 @@ import {
 	RULES,
 	STORE,
 	STORE_LIVE,
+	addAdministrator,
 	answered,
 	application,
 	control,
 	git,
+	pipelineControl,
 	projects,
 	releaseState,
 	sendLeavingRunning,
@@ -122,5 +125,15 @@ stage('released', () => {
 			.not.toContain('officeassistant-narrow');
 		await expect(page.locator('.ai-answer').last()).toHaveText(FIRST_QUESTION, { timeout: 60_000 });
 		expect((await request.get(`${ASSISTANT}/api/release/live`)).status()).toBe(404);
+	});
+
+	test('says an administrator is added once the application is live again, as the person deleted it in AWS', async ({ page }) => {
+		allow(900_000);
+		// Deleted by the person in AWS, which OfficeAssistant learns of only on asking it
+		expect(JSON.parse(pipelineControl('delete-application')).status).toMatch(/^DELETE_(COMPLETE|FAILED)$/);
+		await page.goto(ASSISTANT);
+		const settings = await addAdministrator(page);
+		await expect(settings.locator('.administrators').getByText(await wordsOf('administrator.not_deployed')))
+			.toBeVisible({ timeout: 300_000 });
 	});
 });

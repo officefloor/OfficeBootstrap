@@ -3,6 +3,7 @@
 // connected to AWS yet.
 
 import { expect, test } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { allow, stage } from './stages';
@@ -10,6 +11,7 @@ import {
 	ASSISTANT,
 	AWS_ADMINISTRATOR,
 	AWS_CONTROL,
+	CONTAINER,
 	CONTROL,
 	DEV,
 	FINAL_REVIEW,
@@ -22,6 +24,8 @@ import {
 	RULES,
 	SEEDED,
 	SIGN_IN_IN_THE_WINDOW,
+	STORE,
+	STORE_LIVE,
 	USAGE_QUERY,
 	WELCOME_TEST,
 	answered,
@@ -29,12 +33,14 @@ import {
 	awsSignIn,
 	control,
 	git,
+	inContainer,
 	madeAgain,
 	opened,
 	projects,
 	releaseEnded,
 	releaseState,
 	releaseSummary,
+	send,
 	sendLeavingRunning,
 	sendWhileTrying,
 	signInFromList,
@@ -305,5 +311,128 @@ stage('prototyped', () => {
 		expect(readFileSync(join(named, 'app', 'pom.xml'), 'utf8')).toContain(`<application>${NAMED}</application>`);
 		expect(readFileSync(join(named, 'app', 'pom.xml'), 'utf8')).toContain('<artifactId>officecloud_cognito</artifactId>');
 		expect(readFileSync(join(named, 'app', 'pom.xml'), 'utf8')).toContain('<artifactId>officeauthentication_password</artifactId>');
+	});
+	test('says in plain words why a file was not given', async ({ page, request }) => {
+		await page.goto(ASSISTANT);
+		const give = page.getByRole('button', { name: 'Give a file' });
+		await expect(give).toBeEnabled({ timeout: 60_000 });
+		const input = page.locator('input[type="file"]');
+		const text = (size: number) => Buffer.alloc(size, 'a');
+
+		// Larger than 10 MB, so never sent
+		await input.setInputFiles({ name: 'Every order.csv', mimeType: 'text/csv', buffer: text(10 * 1024 * 1024 + 1) });
+		await expect(page.getByText('Every order.csv: That file is larger than 10 MB, so it can not be given. '
+			+ 'Give a smaller one, or only part of it.')).toBeVisible();
+
+		// A name of only dots, which OfficeAssistant can not keep
+		await input.setInputFiles({ name: '...', mimeType: 'text/plain', buffer: text(10) });
+		await expect(page.getByText('...: That file has no name OfficeAssistant can keep. Rename it, then give it '
+			+ 'again.')).toBeVisible();
+
+		// Its second part sent for an upload OfficeAssistant no longer has, as
+		// when OfficeAssistant started again part way
+		await page.route('**/api/examples?*', async (route) => {
+			const url = new URL(route.request().url());
+			if (url.searchParams.has('upload')) {
+				url.searchParams.set('upload', 'gone');
+			}
+			await route.continue({ url: url.href });
+		});
+		await input.setInputFiles({ name: 'Stock.csv', mimeType: 'text/csv', buffer: text(600 * 1024) });
+		await expect(page.getByText('Stock.csv: That file was not given in full. Give it again.')).toBeVisible();
+		await page.unroute('**/api/examples?*');
+
+		// So many files being given at once that no more is taken, the one above
+		// among them
+		const waiting: string[] = [];
+		for (let i = 0; ; i++) {
+			const started = await request.post(`${ASSISTANT}/api/examples?name=Waiting+${i}.txt&last=false`,
+				{ data: Buffer.from('a') });
+			if (started.status() === 503) {
+				break;
+			}
+			expect(started.ok(), `Upload ${i} started`).toBe(true);
+			expect(i, 'At most 8 at once').toBeLessThan(8);
+			waiting.push((await started.json()).id);
+		}
+		try {
+			await input.setInputFiles({ name: 'Notes.txt', mimeType: 'text/plain', buffer: text(10) });
+			await expect(page.getByText('Notes.txt: That file could not be given. Try again.')).toBeVisible();
+		} finally {
+			for (const id of waiting) {
+				await request.post(`${ASSISTANT}/api/examples?upload=${id}&last=true`, { data: Buffer.from('') });
+			}
+		}
+	});
+
+	test('says the application could not be built, or its sample data loaded, until the AI mends it', async ({ page, request }) => {
+		allow(900_000);
+		await page.goto(ASSISTANT);
+		await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeEnabled({ timeout: 60_000 });
+		const broken = 'app/src/main/java/app/Broken.java';
+		await control(request, '/rules', {
+			rules: [{
+				name: 'broken', match: 'Please add the opening hours', mode: 'exact', reply: 'I added them. {mcp}',
+				writeFiles: [{ path: broken, content: 'package app;\n\nfinal class Broken {\n' }],
+				mcp: [{ name: 'build', arguments: {} }]
+			}, {
+				name: 'mended', match: 'Please fix the build', mode: 'exact', reply: 'I fixed it. {mcp}',
+				writeFiles: [{ path: broken, content: 'package app;\n\n/**\n * Opening hours, still to come.\n */\n'
+					+ 'final class Broken {\n\n\tprivate Broken() {\n\t}\n}\n' }],
+				mcp: [{ name: 'build', arguments: {} }]
+			}, {
+				name: 'unread', match: 'Please add a note to the shop', mode: 'exact', reply: 'I added it. {mcp}',
+				writeFiles: [{ path: STORE, content: '{ "shop": ' }], mcp: [{ name: 'build', arguments: {} }]
+			}, {
+				name: 'read', match: 'Please fix the data', mode: 'exact', reply: 'I fixed it. {mcp}',
+				writeFiles: [{ path: STORE, content: STORE_LIVE }], mcp: [{ name: 'build', arguments: {} }]
+			}, ...RULES]
+		});
+		const state = page.locator('.application-state');
+		await send(page, 'Please add the opening hours');
+		await expect(state).toHaveText('Your application could not be built, so it can not be tried yet. '
+			+ 'Ask OfficeAssistant to fix it.', { timeout: 600_000 });
+		await send(page, 'Please fix the build');
+		await expect(state).toHaveCount(0, { timeout: 600_000 });
+		await expect.poll(async () => (await application(request)).state, { timeout: 600_000 }).toBe('running');
+
+		// Its sample data written so it can not be read
+		await send(page, 'Please add a note to the shop');
+		await expect(state).toHaveText("Your application's sample data could not be loaded, so it can not be tried yet. "
+			+ 'Ask OfficeAssistant to fix it.', { timeout: 600_000 });
+		await send(page, 'Please fix the data');
+		await expect(state).toHaveCount(0, { timeout: 600_000 });
+		await expect.poll(async () => (await application(request)).state, { timeout: 600_000 }).toBe('running');
+	});
+
+	test('says the tools running the application are not answering, or where it runs could not be started', async ({ page, request }) => {
+		allow(900_000);
+		await page.goto(ASSISTANT);
+		await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeEnabled({ timeout: 60_000 });
+		const state = page.locator('.application-state');
+		const changed = (name: string, match: string) => ({
+			name, match, mode: 'exact', reply: 'I changed it.',
+			writeFiles: [{ path: 'web/src/note.txt', content: `${name}\n` }]
+		});
+		await control(request, '/rules', {
+			rules: [changed('no emulator', 'Please change the note'), changed('no tools', 'Please change the note again'), ...RULES]
+		});
+
+		// Where it runs stopped, and can not be started again, as when it is broken.
+		// The stage is restored for the next test in a container made again.
+		const asRoot = (...command: string[]) => execFileSync('docker', ['exec', '--user', '0', CONTAINER, ...command],
+			{ encoding: 'utf8' });
+		asRoot('chmod', 'a-x', '/opt/aws-emulator/bin/aws-emulator');
+		inContainer('sh', '-c', "pkill -f '[a]ws-emulator -p 9497' || true");
+		await send(page, 'Please change the note');
+		await expect(state).toHaveText('The place your application runs could not be started. '
+			+ 'Close OfficeAssistant, then start it again.', { timeout: 600_000 });
+		asRoot('chmod', 'a+x', '/opt/aws-emulator/bin/aws-emulator');
+
+		// OfficeBuild's tools stopped, so the application can not be run
+		inContainer('sh', '-c', "pkill -f 'net.officefloor.build.mcp.OfficeBuild[M]cp' || true");
+		await send(page, 'Please change the note again');
+		await expect(state).toHaveText('The tools that run your application are not answering. '
+			+ 'Close OfficeAssistant, then start it again.', { timeout: 600_000 });
 	});
 });

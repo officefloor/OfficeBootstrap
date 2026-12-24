@@ -185,6 +185,46 @@ stage('fresh', () => {
 		await expect(prompt).toBeEnabled({ timeout: 60_000 });
 	});
 
+	test('says in plain words why the AI stopped, for each reason it gives, then takes the next message', async ({ page, request }) => {
+		await page.goto(ASSISTANT);
+		const prompt = page.getByRole('textbox', { name: 'Your prompt' });
+		await expect(page.locator('.ai-answer').last()).toHaveText(FIRST_QUESTION, { timeout: 60_000 });
+		const reasons: Record<string, string> = {
+			billing: "Your AI's account could not pay for this. Check your account with the AI's provider, then try again.",
+			busy: 'Your AI is busy right now. Wait a moment, then send your message again.',
+			too_many_steps: 'Your AI stopped, as the change took many steps. Send "Continue" to carry on.',
+			not_understood: 'Your AI could not take that request. Try saying it another way.',
+			unanswered: 'Your AI stopped, as its question was not answered. Send your message again when you are ready.',
+			tools_unavailable:
+				'Your AI could not reach the tools that build your application. Close OfficeAssistant, then start it again.',
+			failed: 'Your AI could not finish. Try again.'
+		};
+		await control(request, '/rules', {
+			rules: [...Object.keys(reasons).map((reason) => ({
+				name: reason, match: `Stop with ${reason}`, mode: 'exact', delaySeconds: 1, error: reason
+			})), ...RULES]
+		});
+		for (const [reason, words] of Object.entries(reasons)) {
+			await send(page, `Stop with ${reason}`);
+			await expect(page.locator('.ai-error').last()).toHaveText(words, { timeout: 60_000 });
+			await expect(prompt, 'Ready for the next message').toBeEnabled();
+		}
+	});
+
+	test('says files are given once a change is being tried, as one is dropped before', async ({ page }) => {
+		await page.goto(ASSISTANT);
+		await expect(page.locator('.ai-answer').last()).toHaveText(FIRST_QUESTION, { timeout: 60_000 });
+		await expect(page.getByRole('button', { name: 'Give a file' })).toHaveCount(0);
+		const dropped = await page.evaluateHandle(() => {
+			const transfer = new DataTransfer();
+			transfer.items.add(new File(['Bread, 4.50'], 'Prices.csv', { type: 'text/csv' }));
+			return transfer;
+		});
+		await page.locator('section.workspace').dispatchEvent('drop', { dataTransfer: dropped });
+		await expect(page.getByText('Your files: Files are given while your change is being tried, before you release it.'))
+			.toBeVisible();
+	});
+
 	test('ends its AI session as the page goes, so the AI keeps nothing running for it', async ({ page, request }) => {
 		const open = async () => ((await (await request.get(`${CONTROL}/record`)).json()).sessions ?? []) as string[];
 		const before = await open();

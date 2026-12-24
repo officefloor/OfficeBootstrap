@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { allow, stage } from './stages';
 import {
 	ASSISTANT,
+	AWS_CONTROL,
 	CONTROL,
 	DEV,
 	LIVE,
@@ -18,6 +19,7 @@ import {
 	SECRETS_GUIDE,
 	WEB_BROWSER,
 	calls,
+	closeSettings,
 	control,
 	madeAgain,
 	nextRunEnded,
@@ -87,9 +89,30 @@ stage('providers-only', () => {
 		await expect(administrators.getByRole('button', { name: 'Sign in with Facebook' })).toBeVisible();
 		await expect(administrators.getByLabel('User name')).toHaveCount(0);
 
+		// Disconnected from AWS, so the administrator waits until connected again
+		await page.getByRole('button', { name: 'Settings' }).click();
+		const settings = page.getByRole('dialog', { name: 'Settings' });
+		await settings.getByRole('button', { name: 'Disconnect' }).click();
+		await expect(settings.getByRole('button', { name: 'Connect to AWS' })).toBeVisible({ timeout: 60_000 });
+		await closeSettings(page);
+		await page.reload();
+		await expect(administrators.getByText('Your AWS sign in ended. Connect to AWS from the menu, then try again.'))
+			.toBeVisible({ timeout: 120_000 });
+		await page.getByRole('button', { name: 'Settings' }).click();
+		await settings.getByRole('button', { name: 'Connect to AWS' }).click();
+		await request.post(`${AWS_CONTROL}/control/sign-in`);
+		await expect(settings.getByRole('heading', { name: 'AWS connected' })).toBeVisible({ timeout: 120_000 });
+		await closeSettings(page);
+		await page.reload();
+		await expect(administrators.getByRole('button', { name: 'Sign in with Google' })).toBeVisible({ timeout: 120_000 });
+
 		// Added by signing in with Google, in the web window, on the application that is live
 		await administrators.getByRole('button', { name: 'Sign in with Google' }).click();
 		await expect(administrators.getByRole('button', { name: 'Add me' })).toBeVisible();
+		// Pressed before signing in, so they are asked to sign in first
+		await administrators.getByRole('button', { name: 'Add me' }).click();
+		await expect(administrators.getByText('You are not signed in to your application in the web window yet. '
+			+ 'Sign in there, then press Add me again.')).toBeVisible({ timeout: 120_000 });
 		expect(windowAccount('choose', WEB_BROWSER, LIVE_ADDRESS, 'Google', 'alice')).toEqual({ offered: ['Continue as alice'], at: LIVE_ADDRESS });
 		await administrators.getByRole('button', { name: 'Add me' }).click();
 		await expect(administrators).toHaveCount(0, { timeout: 600_000 });

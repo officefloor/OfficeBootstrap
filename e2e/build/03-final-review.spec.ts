@@ -102,6 +102,23 @@ stage('final-review', () => {
 		expect(readFileSync(join(named, SIGN_IN_PAGE), 'utf8')).toContain(SHOP_HEADING);
 	});
 
+	test('says a fix is still being made, as the person changed the code themselves', async ({ page, request }) => {
+		allow(600_000);
+		await page.goto(ASSISTANT);
+		await expect(page.getByText(READY)).toBeVisible({ timeout: 60_000 });
+		// Changed in their own editor, so not yet checked
+		const note = `/work/${NAMED}/web/src/note.txt`;
+		inContainer('sh', '-c', `echo 'A note' > '${note}'`);
+		try {
+			await page.getByRole('button', { name: 'Looks good, release' }).click();
+			await expect(page.getByText('Your fix is still being made or checked. Press Looks good, release once it is ready.'))
+				.toBeVisible({ timeout: 60_000 });
+			expect(await releaseState(request)).toMatchObject({ outcome: 'ready', stage: 'review' });
+		} finally {
+			inContainer('rm', '-f', note);
+		}
+	});
+
 	test('stops going live on AWS\'s Free plan, the AI guiding the person, then goes live once upgraded, attacked once', async ({ page, request }) => {
 		allow(1_800_000);
 		await page.goto(ASSISTANT);
@@ -170,7 +187,16 @@ stage('final-review', () => {
 		// Upgraded in AWS, so going live carries on, setting up the release pipeline,
 		// not yet in the account, with nothing asked
 		await request.post(`${AWS_CONTROL}/control/upgrade`);
+		// The account already has the most applications on CloudFront's Free plan,
+		// so the person removes one first
+		await request.post(`${AWS_CONTROL}/control/state`, { data: { freePlans: 3 } });
 		await continueRelease.click();
+		await expect(page.getByText("Your AWS account already has 3 applications on CloudFront's free price plan, the most AWS allows. "
+			+ 'Remove one you no longer need, in the web window that has opened, then press Continue release.'))
+			.toBeVisible({ timeout: 120_000 });
+		expect(await releaseState(request)).toMatchObject({ stage: 'going_live', outcome: 'paused', status: 'no_free_plan_left' });
+		await request.post(`${AWS_CONTROL}/control/state`, { data: { freePlans: 2 } });
+		await page.getByRole('button', { name: 'Continue release', exact: true }).click();
 		// Then it pauses for the person to choose where it is found, as it is the first release
 		await keepAwsAddress(page, request);
 		// Going live's steps counted as one, the pipeline's parts set up and the deploy's steps together
@@ -180,8 +206,9 @@ stage('final-review', () => {
 		// for CodePipeline, deploying with the release pipeline's build image
 		expect(await nextRunEnded(request, reviewedRun)).toMatchObject({ outcome: 'live', stage: 'ready' });
 		// Asked as it reached going live, again as continued too soon, then as
-		// continued once upgraded, and once more as continued once the domain is chosen
-		expect(await awsSignIn(request)).toMatchObject({ accountPlan: 'PAID', planAsked: asked + 4 });
+		// continued once upgraded, then with a Free plan left, and once more as
+		// continued once the domain is chosen
+		expect(await awsSignIn(request)).toMatchObject({ accountPlan: 'PAID', planAsked: asked + 5 });
 		await expect(page.getByRole('button', { name: "Open AWS's sign in again" })).toHaveCount(0);
 		await expect(page.locator('.ai-answer').last()).toHaveText(LIVE, { timeout: 30_000 });
 		const live = (await (await request.get(`${ASSISTANT}/api/release/live`)).json()) as { address: string; administratorNeeded: boolean };

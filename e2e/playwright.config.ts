@@ -36,6 +36,8 @@ export default defineConfig({
 			expect: { timeout: 30_000 },
 			// A stand in microphone, so speaking can be tried
 			use: {
+				// An action waits at most this, failing fast on a box never shown or enabled
+				actionTimeout: 300_000,
 				permissions: ['microphone'],
 				launchOptions: { args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] }
 			}

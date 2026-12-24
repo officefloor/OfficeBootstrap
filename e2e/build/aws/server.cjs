@@ -23,10 +23,16 @@
 //                          account from AWS's new sign up, AccountFullAccessRole,
 //                          until signed in otherwise
 //   POST /control/reset    the next sign in waits again
+//   POST /control/end-session  the session ends, as AWS's does once it lasted
+//                          its most, so it is not renewed until the person
+//                          signs in again, and the next sign in waits
 //   POST /control/upgrade  the person upgrades the account to the Paid plan
 //   GET  /control          how often it was opened, sessions given, the
 //                          account plan, and how often it was asked
-//   POST /control/state    sets all of that again, as a stage is restored
+//   POST /control/state    sets all of that again, as a stage is restored, or
+//                          with {"freePlans":3}, the CloudFront Free plans
+//                          the account already has, or {"sessionSeconds":30},
+//                          how long each session's keys last
 //
 // Usage: node server.cjs
 const http = require('node:http');
@@ -39,7 +45,7 @@ const NEW_SIGN_UP = 'arn:aws:sts::000000000000:assumed-role/AccountFullAccessRol
 
 const state = {
 	signedIn: false, opened: 0, sessions: 0, accountPlan: 'FREE', planAsked: 0,
-	asRoot: false, asNew: false, rootSessions: 0, revoked: 0, cookieSent: []
+	asRoot: false, asNew: false, rootSessions: 0, revoked: 0, cookieSent: [], ended: false, freePlans: 0, sessionSeconds: 3600
 };
 
 function send(response, status, type, content) {
@@ -105,6 +111,14 @@ http
 				json(response, 400, { error: 'invalid_grant', message: 'Not the code given' });
 				return;
 			}
+			if (tokenInput.grantType === 'refresh_token' && state.ended) {
+				// The session ended, so it is not renewed, as AWS refuses once it lasted its most
+				json(response, 401, { error: 'AccessDeniedException', message: 'The session ended' });
+				return;
+			}
+			if (tokenInput.grantType === 'authorization_code') {
+				state.ended = false;
+			}
 			state.sessions++;
 			let principal = state.asNew ? NEW_SIGN_UP : PRINCIPAL;
 			if (tokenInput.grantType === 'authorization_code' && state.asRoot) {
@@ -118,7 +132,7 @@ http
 			json(response, 200, {
 				accessToken: { accessKeyId: 'ASIA-STAND-IN', secretAccessKey: 'stand-in', sessionToken: 'stand-in' },
 				tokenType: 'aws_sigv4',
-				expiresIn: 3600,
+				expiresIn: state.sessionSeconds,
 				refreshToken: `refresh-${state.sessions}`,
 				idToken: identity
 			});
@@ -128,9 +142,13 @@ http
 			state.planAsked++;
 			json(response, 200, { accountId: '000000000000', accountPlanType: state.accountPlan, accountPlanStatus: 'ACTIVE' });
 		} else if (request.method === 'POST' && url.pathname === '/v1/ListSubscriptions') {
-			// No CloudFront plans yet, so room for a Free plan
+			// The CloudFront Free plans the account has, none unless the test says,
+			// so room for another
 			await body(request);
-			json(response, 200, { subscriptionSummaries: [] });
+			json(response, 200, { subscriptionSummaries: Array.from({ length: state.freePlans }, (_, at) => ({
+				subscriptionArn: `arn:aws:pricingplanmanager::000000000000:subscription/free-${at}`,
+				planFamily: 'CloudFront', planTier: 'FREE', status: 'ACTIVE'
+			})) });
 		} else if (request.method === 'POST' && url.pathname === '/control/upgrade') {
 			state.accountPlan = 'PAID';
 			json(response, 200, state);
@@ -144,11 +162,20 @@ http
 			state.asNew = given.as === 'new';
 			state.signedIn = true;
 			json(response, 200, state);
+		} else if (request.method === 'POST' && url.pathname === '/control/end-session') {
+			state.ended = true;
+			state.signedIn = false;
+			json(response, 200, state);
 		} else if (request.method === 'POST' && url.pathname === '/control/reset') {
 			state.signedIn = false;
 			json(response, 200, state);
 		} else if (request.method === 'POST' && url.pathname === '/control/state') {
 			const given = JSON.parse((await body(request)) || '{}');
+			// Not ended, nor anything else only some tests set, unless given, as
+			// saves made before these were kept do not say
+			state.ended = false;
+			state.freePlans = 0;
+			state.sessionSeconds = 3600;
 			for (const key of Object.keys(state)) {
 				if (key in given) {
 					state[key] = given[key];
