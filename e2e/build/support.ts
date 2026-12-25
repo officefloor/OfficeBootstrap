@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { execFileSync } from 'node:child_process';
 import { createHash, createPrivateKey, sign } from 'node:crypto';
 import { userInfo } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ASSISTANT = process.env.OFFICEASSISTANT_URL ?? 'http://127.0.0.1:17878';
@@ -438,6 +438,11 @@ export async function projects(request: APIRequestContext) {
 /** Runs a command in OfficeAssistant's container, giving what it wrote. */
 export function inContainer(...command: string[]): string {
 	return execFileSync('docker', ['exec', CONTAINER, ...command], { encoding: 'utf8' });
+}
+
+/** Reads a file the person gave, byte for byte, as OfficeAssistant kept it. */
+function exampleKept(project: string, name: string): Buffer {
+	return Buffer.from(inContainer('base64', '--wrap=0', `/work/${basename(project)}/.examples/${name}`), 'base64');
 }
 
 /**
@@ -932,8 +937,9 @@ export async function giveExamples(page: Page, request: APIRequestContext, id: s
 		{ name: ORDER_FORM, kind: 'application/pdf', size: orderForm.length, by, summarised: expect.any(String),
 			...SUMMARIES[ORDER_FORM] }
 	]);
-	expect(readFileSync(join(named, '.examples', PRICE_LIST))).toEqual(priceList);
-	expect(readFileSync(join(named, '.examples', ORDER_FORM))).toEqual(orderForm);
+	// Read in the container, as only OfficeAssistant's own user may read them
+	expect(exampleKept(named, PRICE_LIST)).toEqual(priceList);
+	expect(exampleKept(named, ORDER_FORM)).toEqual(orderForm);
 	expect(commitsOf(named, '.examples'), 'Never committed').toEqual([]);
 	// Ignored, so nothing is left to commit but the usage of trying the change,
 	// which is committed with the next prompt
