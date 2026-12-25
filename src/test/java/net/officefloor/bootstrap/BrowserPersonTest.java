@@ -154,10 +154,13 @@ public class BrowserPersonTest {
 	@Test
 	public void choose() throws Exception {
 		CompletableFuture<Integer> chosen = CompletableFuture
-				.supplyAsync(() -> this.person.choose("Choose your AI", List.of("Free one", "Paid one")));
+				.supplyAsync(() -> this.person.choose("Choose your AI", 
+						List.of(new Person.Option("Free one", "Costs nothing.", "Free", true),
+								new Person.Option("Paid one", "", "Paid", false))));
 		Map<?, ?> question = this.waitForQuestion();
 		assertEquals("choose", question.get("kind"));
-		assertEquals(List.of("Free one", "Paid one"), question.get("options"));
+		assertEquals(List.of(Map.of("name", "Free one", "description", "Costs nothing.", "heading", "Free", "installed", true),
+				Map.of("name", "Paid one", "description", "", "heading", "Paid", "installed", false)), question.get("options"));
 		assertEquals(204, this.answer("{\"id\": " + question.get("id") + ", \"answer\": 1}", null));
 		assertEquals(1, chosen.get(5, TimeUnit.SECONDS));
 	}

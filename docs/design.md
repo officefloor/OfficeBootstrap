@@ -124,7 +124,7 @@ Published at `https://bootstrap.officefloor.net/configuration.json`, from `site/
 | `folders` | Further folders to create, such as the Maven repository at `{home}/.officefloor/m2`, mounted at `/home/assistant/.m2`, and the AI's home at `{home}/.officefloor/ai/<provider>/home` |
 | `network` | The Docker network joining the containers, such as `officeassistant` |
 | `tools` | Groups where one tool is needed, such as the container engine and xpra. The first already installed is used, otherwise one is installed. A group can be optional |
-| `containers` | The images to run, in order. Each names its title, container name, pinned image, whether to pull, whether it is required, its run arguments, the address answering when ready, its timeout, and an optional `choice` group with a description for the person. Only the chosen container of a group starts |
+| `containers` | The images to run, in order. Each names its title, container name, pinned image, whether to pull, whether it is required, its run arguments, the address answering when ready, its timeout, and an optional `choice` group with a description for the person, whether it is `free` to try, and its `cost` in plain words. Only the chosen container of a group starts |
 | `display` | The xpra client command showing the application's window, the address and xpra command answering once its xpra server is ready, and the timeout |
 | `aiDisplay` | The same for the AI's own browser. It names the container it belongs to, so it is skipped when that container is not running |
 | `handover` | The address opened in the person's browser |
@@ -153,6 +153,8 @@ A system key can be `linux`, `mac` or `windows`, or name the architecture, such 
 
 * `settings.json`: the tool chosen in each group, and optional tools declined, so the person is not asked again.
 * `configuration.json`: the last configuration read, used when the internet is not available.
+
+**Choices are easy to see at a glance.** Each is a button with its name, and its description smaller under it. A tool already on this computer is green and listed first. Any other choice is blue.
 
 **Setting up again,** with `--setup`: every choice is shown again, marking what is already on this computer. Whatever is chosen but missing is installed, with the person's approval, and the choices are kept.
 The setup page always offers Set up again at the top, from as soon as it opens until OfficeAssistant opens.
@@ -183,7 +185,7 @@ Whoever changes what `bootstrap.officefloor.net` serves could otherwise change w
 
 The configuration starts OfficeAssistant, then the chosen AI provider.
 
-The AI providers share a `choice` group. Setup asks which to use the first time, before starting anything. The choice is kept in `~/.officeassistant/settings.json`, so a normal start uses it without asking. Only the chosen provider's container starts, using the shared name `officeassistant-ai` and the shared xpra port. Pressing Set up again asks all the choices again, with the current AI marked, so the person can switch providers without changing the configuration. Each provider keeps its own home folder, so switching back keeps its sign in.
+The AI providers share a `choice` group. Setup asks which to use the first time, before starting anything. OfficeAssistant is the framework around the AI, so it favours none: every AI looks the same, and only the order differs, by cost then by name. Those marked `free` come first, under Free to try, and the others under Needs payment before you start, so a person can get somewhere at no cost before they pay. Each says its `cost`, including any limit, such as where the provider allows no free use. An offer that changes is a change to the configuration, with no release. The choice is kept in `~/.officeassistant/settings.json`, so a normal start uses it without asking. Only the chosen provider's container starts, using the shared name `officeassistant-ai` and the shared xpra port. Pressing Set up again asks all the choices again, with the current AI marked, so the person can switch providers without changing the configuration. Each provider keeps its own home folder, so switching back keeps its sign in.
 
 OfficeAssistant's image holds the web interface, OfficeBuild's MCP server and command line tools, Chromium and the xpra server.
 OfficeAssistant itself has no MCP server. OfficeBuild provides it, listening on 7879 on the Docker network only.

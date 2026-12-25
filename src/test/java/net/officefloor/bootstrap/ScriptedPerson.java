@@ -162,10 +162,15 @@ public class ScriptedPerson implements Person {
 	}
 
 	@Override
-	public int choose(String title, List<String> options) {
+	public int choose(String title, List<Option> options) {
 		this.heard.add("CHOOSE: " + title);
-		for (String option : options) {
-			this.heard.add("OPTION: " + option);
+		String heading = "";
+		for (Option option : options) {
+			if (!option.heading().equals(heading)) {
+				heading = option.heading();
+				this.heard.add("UNDER: " + heading);
+			}
+			this.heard.add((option.installed() ? "INSTALLED: " : "OPTION: ") + option.name() + ". " + option.description());
 		}
 		return this.choices.isEmpty() ? -1 : this.choices.removeFirst();
 	}

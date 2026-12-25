@@ -379,11 +379,20 @@ public class BrowserPerson implements Person, AutoCloseable {
 	}
 
 	@Override
-	public int choose(String title, List<String> options) {
+	public int choose(String title, List<Option> options) {
 		Map<String, Object> asked = new LinkedHashMap<>();
 		asked.put("kind", "choose");
 		asked.put("title", title);
-		asked.put("options", List.copyOf(options));
+		List<Object> shown = new ArrayList<>();
+		for (Option option : options) {
+			Map<String, Object> one = new LinkedHashMap<>();
+			one.put("name", option.name());
+			one.put("description", option.description());
+			one.put("heading", option.heading());
+			one.put("installed", option.installed());
+			shown.add(one);
+		}
+		asked.put("options", shown);
 		Object chosen = this.ask(asked);
 		if (chosen instanceof Long index && (index >= 0) && (index < options.size())) {
 			return index.intValue();

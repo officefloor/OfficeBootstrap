@@ -155,10 +155,14 @@ public record Configuration(int version, String minimumBootstrap, String user, S
 	 * @param choice         Group the person chooses one from, such as
 	 *                       <code>ai</code>, or empty to always start it.
 	 * @param description    Plain words on it, shown when the person chooses.
+	 * @param free           Whether it can be tried without paying, so it is
+	 *                       listed first when the person chooses.
+	 * @param cost           Plain words on what it costs, shown when the person
+	 *                       chooses.
 	 */
 	public record Container(String id, String title, String name, String image, boolean pull, boolean required,
 			boolean enabled, List<String> runArguments, String ready, int timeoutSeconds, String choice,
-			String description) {
+			String description, boolean free, String cost) {
 	}
 
 	/**
@@ -298,7 +302,8 @@ public record Configuration(int version, String minimumBootstrap, String user, S
 					container.string("image"), container.bool("pull"), container.optionalBoolean("required", true),
 					container.optionalBoolean("enabled", true), container.strings("runArguments"),
 					container.optionalString("ready"), container.optionalInteger("timeoutSeconds", 120),
-					container.optionalString("choice"), container.optionalString("description")));
+					container.optionalString("choice"), container.optionalString("description"),
+					container.optionalBoolean("free"), container.optionalString("cost")));
 		}
 		checkContainers(containers);
 		if (containers.stream().noneMatch(Container::enabled)) {

@@ -10,6 +10,19 @@ import java.util.List;
 public interface Person {
 
 	/**
+	 * Something the person may choose.
+	 *
+	 * @param name        Name, seen at a glance.
+	 * @param description Plain words on it, shown smaller under the name, or
+	 *                    empty.
+	 * @param heading     Heading it is under, or empty for none.
+	 * @param installed   Whether it is already on this computer, so choosing it
+	 *                    installs nothing.
+	 */
+	record Option(String name, String description, String heading, boolean installed) {
+	}
+
+	/**
 	 * Tells the person something.
 	 *
 	 * @param text Plain words.
@@ -42,10 +55,10 @@ public interface Person {
 	 * Asks the person to choose one of several options.
 	 *
 	 * @param title   Title of the choice.
-	 * @param options Options, each in plain words.
+	 * @param options Options, with those under the same heading together.
 	 * @return Index of the option chosen, or <code>-1</code> if none.
 	 */
-	int choose(String title, List<String> options);
+	int choose(String title, List<Option> options);
 
 	/**
 	 * Tells the person what is happening overall, such as "Installing what

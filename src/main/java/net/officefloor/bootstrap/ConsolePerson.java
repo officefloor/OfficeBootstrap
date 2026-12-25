@@ -67,11 +67,20 @@ public class ConsolePerson implements Person {
 	}
 
 	@Override
-	public int choose(String title, List<String> options) {
+	public int choose(String title, List<Option> options) {
 		this.out.println();
 		this.out.println(title);
+		String heading = "";
 		for (int i = 0; i < options.size(); i++) {
-			this.out.println("  " + (i + 1) + ". " + options.get(i));
+			Option option = options.get(i);
+			if (!option.heading().equals(heading)) {
+				heading = option.heading();
+				this.out.println(heading);
+			}
+			this.out.println("  " + (i + 1) + ". " + option.name());
+			if (!option.description().isBlank()) {
+				this.out.println("     " + option.description());
+			}
 		}
 		while (true) {
 			this.out.print("Type the number of your choice: ");

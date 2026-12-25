@@ -314,13 +314,19 @@ public class OfficeBootstrapTest {
 
 	@Test
 	public void choosesTheAiAndStartsOnlyThatOne() {
-		this.person.choices.add(1); // Gemini, from the local configuration
+		this.person.choices.add(0); // Gemini, from the local configuration
 
 		assertEquals(OfficeBootstrap.SUCCESS, this.run("--config", ConfigurationTest.LOCAL.toString()));
 
 		assertHeard("CHOOSE: Which AI would you like to use?");
-		assertHeard("OPTION: Claude. Your AI, from Anthropic. Sign in with a Claude account or an Anthropic API key.");
-		assertHeard("OPTION: Gemini. Your AI, from Google. Free to try with a Google AI Studio API key.");
+		assertTrue(this.person.heard().contains("""
+				UNDER: Free to try
+				OPTION: Gemini. Your AI, from Google. Sign in with a Google AI Studio API key. The free key needs no payment."""),
+				"Free to try comes first, though later in the configuration: " + this.person.heard());
+		assertTrue(this.person.heard().contains("""
+				UNDER: Needs payment before you start
+				OPTION: Claude. Your AI, from Anthropic. Sign in with a Claude account or an Anthropic API key. Needs a paid"""),
+				this.person.heard());
 		List<String> runs = this.computer.commands.stream().map(Command::describe)
 				.filter((command) -> command.startsWith("docker run ")).toList();
 		assertEquals(3, runs.size(), "OfficeAssistant, the AI chosen and the local registry: " + runs);
@@ -333,7 +339,7 @@ public class OfficeBootstrapTest {
 
 	@Test
 	public void remembersTheChosenAiOnTheNextStart() {
-		this.person.choices.add(1); // Gemini first time
+		this.person.choices.add(0); // Gemini first time
 		assertEquals(OfficeBootstrap.SUCCESS, this.run("--config", ConfigurationTest.LOCAL.toString()));
 
 		this.person.heard.clear();
@@ -350,7 +356,7 @@ public class OfficeBootstrapTest {
 
 	@Test
 	public void theChosenAiMustBeAvailable() {
-		this.person.choices.add(1); // Gemini, whose image is not built
+		this.person.choices.add(0); // Gemini, whose image is not built
 		this.computer.answer("docker image inspect --format {{.Id}} ghcr.io/officefloor/officeai-gemini:local",
 				() -> new Result(1, "", "No such image"));
 
@@ -360,15 +366,14 @@ public class OfficeBootstrapTest {
 
 	@Test
 	public void keepsTheChosenAiWhenSettingUpAgain() {
-		this.person.choices.add(1); // Gemini first time
+		this.person.choices.add(0); // Gemini first time
 		assertEquals(OfficeBootstrap.SUCCESS, this.run("--config", ConfigurationTest.LOCAL.toString()));
 
-		this.person.choices.add(1); // Gemini again
+		this.person.choices.add(0); // Gemini again
 		this.person.choices.add(0); // Docker, shown again when setting up again
 		assertEquals(OfficeBootstrap.SUCCESS, this.run("--setup", "--config", ConfigurationTest.LOCAL.toString()));
 
-		assertHeard("OPTION: Gemini. Your AI, from Google. Free to try with a Google AI Studio API key."
-				+ " Currently selected.");
+		assertHeard("Google asks for a paid key. Currently selected.");
 	}
 
 	@Test
@@ -486,10 +491,28 @@ public class OfficeBootstrapTest {
 		assertEquals(OfficeBootstrap.SUCCESS, this.run("--setup", "--config", ConfigurationTest.PUBLISHED.toString()));
 		assertHeard("HEADING: Setting up OfficeAssistant again");
 		assertHeard("CHOOSE: A container engine, which runs OfficeAssistant and its AI");
-		assertHeard("OPTION: Docker. Runs OfficeAssistant and the AI, each in a container of its own."
-				+ " Docker Desktop is free for small businesses. Docker Engine is free." + OfficeBootstrap.ALREADY_INSTALLED);
+		assertHeard("INSTALLED: Docker. Runs OfficeAssistant and the AI, each in a container of its own."
+				+ " Docker Desktop is free for small businesses. Docker Engine is free. " + OfficeBootstrap.ALREADY_INSTALLED);
 		assertFalse(this.person.heard().contains("ASKED: Install"), "Nothing installed, as Docker is already there");
 		assertTrue(this.computer.ran("docker run"), this.computer.describe());
+	}
+
+	@Test
+	public void setUpAgainListsWhatIsInstalledFirst() {
+		this.computer.answer("docker version", () -> Result.NOT_RUN);
+		this.computer.answer("docker --version", () -> Result.NOT_RUN);
+		this.computer.succeed("podman version");
+		this.computer.succeed("podman pull");
+		this.computer.answer("podman image inspect", () -> Result.success("abc"));
+		this.computer.succeed("podman container rm");
+		this.computer.succeed("podman run");
+		this.person.choices.add(0); // Podman, the only one installed
+
+		assertEquals(OfficeBootstrap.SUCCESS, this.run("--setup", "--config", ConfigurationTest.PUBLISHED.toString()));
+		String heard = this.person.heard();
+		assertTrue(heard.contains("INSTALLED: Podman. "), heard);
+		assertTrue(heard.indexOf("INSTALLED: Podman. ") < heard.indexOf("OPTION: Docker. "), heard);
+		assertEquals("podman", UserSettings.load(this.home).getTool("engine"));
 	}
 
 	@Test

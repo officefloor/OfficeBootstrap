@@ -194,6 +194,8 @@ public class ConfigurationTest {
 		assertEquals("claude", claude.id());
 		assertEquals("ai", claude.choice());
 		assertEquals("Claude", claude.title());
+		assertFalse(claude.free(), "Needs a paid plan or credit first");
+		assertFalse(claude.cost().isBlank(), "Says what it costs");
 		assertEquals("officeassistant-ai", claude.name());
 		assertEquals("ghcr.io/officefloor/officeai-claude:local", claude.image());
 		assertFalse(claude.pull());
@@ -210,7 +212,8 @@ public class ConfigurationTest {
 		assertEquals("gemini", gemini.id());
 		assertEquals("ai", gemini.choice());
 		assertEquals("Gemini", gemini.title());
-		assertTrue(gemini.description().contains("Free to try"), gemini.description());
+		assertTrue(gemini.free(), "Listed first, as it can be tried without paying");
+		assertTrue(gemini.cost().contains("United Kingdom"), "Says where Google asks for a paid key");
 		assertEquals("officeassistant-ai", gemini.name());
 		assertEquals("ghcr.io/officefloor/officeai-gemini:local", gemini.image());
 		assertFalse(gemini.pull());

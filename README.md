@@ -7,7 +7,7 @@ Download it for your computer, and run it. That is all.
 OfficeAssistant is free and open source. You pay only for your own AI subscription and what AWS charges to run your application, often little or nothing for a small business.
 
 It installs Docker if Docker is missing, starts Docker if it is not running, and installs xpra on Mac and Windows.
-The first time, it asks which AI you would like to use, then remembers your choice. It starts OfficeAssistant and that AI, each in a container of its own, and shows OfficeAssistant's browser window on your screen.
+The first time, it asks which AI you would like to use, listing those free to try before those needing payment, then remembers your choice. It starts OfficeAssistant and that AI, each in a container of its own, and shows OfficeAssistant's browser window on your screen.
 It asks you before installing anything.
 
 You will see it called OfficeAssistant. OfficeBootstrap is only the name of this repository.

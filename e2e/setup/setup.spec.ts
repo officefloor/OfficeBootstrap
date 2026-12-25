@@ -169,6 +169,13 @@ test.describe('starting three times in one home', () => {
 
 		// Which AI, asked before anything starts, once what is installed is checked
 		await expect(page.locator('#question-text')).toHaveText('Which AI would you like to use?', STARTING);
+		// Those free to try come first, whatever their order in the configuration
+		await expect(page.locator('#choices > *')).toHaveText([
+			'Free to try',
+			'Second AI The second stand in AI. Costs nothing.',
+			'Needs payment before you start',
+			'First AI The first stand in AI.',
+		]);
 		await page.locator('#choices button', { hasText: 'Second AI' }).click();
 
 		// Installing needs the person's approval
@@ -245,7 +252,16 @@ test.describe('starting three times in one home', () => {
 
 		await expect(page.locator('#question-text')).toHaveText('Which AI would you like to use?', STARTING);
 		await expect(page.locator('#choices button', { hasText: 'Second AI' })).toContainText('Currently selected.');
+		// No AI is favoured, not even the current one
+		await expect(page.locator('#choices button.installed')).toHaveCount(0);
 		await page.locator('#choices button', { hasText: 'First AI' }).click();
+
+		// What is installed comes first, whatever its order in the configuration
+		await expect(page.locator('#question-text')).toHaveText('A stand in xpra', STARTING);
+		await expect(page.locator('#choices button .name')).toHaveText(['Stand in xpra', 'Another stand in xpra']);
+		await expect(page.locator('#choices button').first()).toHaveClass('installed');
+		await expect(page.locator('#choices button').last()).not.toHaveClass('installed');
+		await page.locator('#choices button', { hasText: 'Already on this computer.' }).click();
 
 		await page.waitForURL(`http://localhost:${home.ports.assistant}/**`, { timeout: 120_000 });
 		expect(await run.ended(BROWSER_ENDS)).toBe(0);

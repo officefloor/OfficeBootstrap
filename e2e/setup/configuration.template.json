@@ -189,6 +189,21 @@
 			"title": "A stand in xpra",
 			"options": [
 				{
+					"id": "other",
+					"name": "Another stand in xpra",
+					"description": "Never on this computer.",
+					"free": true,
+					"programs": [
+						"{home}/bin/never-installed"
+					],
+					"detect": [
+						"--version"
+					],
+					"provides": {
+						"xpra": "{program}"
+					}
+				},
+				{
 					"id": "xpra",
 					"name": "Stand in xpra",
 					"description": "Stands in for xpra in the setup test.",
@@ -255,6 +270,8 @@
 			"id": "second",
 			"title": "Second AI",
 			"description": "The second stand in AI.",
+			"free": true,
+			"cost": "Costs nothing.",
 			"choice": "ai",
 			"name": "standin-ai",
 			"image": "standin/second-ai:1",

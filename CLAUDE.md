@@ -34,7 +34,7 @@ Publishing it needs no release of the program.
 | `folders` | Further folders to create, such as the Maven repository, `{home}/.officefloor/m2`, and the AI's home, `{home}/.officefloor/ai/<provider>/home` |
 | `network` | The Docker network joining the containers, so they reach each other by name |
 | `tools` | Groups where one tool is needed, such as the container engine and xpra. Each option says how to detect, install and start it, for each system and architecture |
-| `containers` | The images to run, in order. Each names its pinned image, ports, volumes, and the address answering when ready. `required` false lets an image not yet published be skipped. A `choice` group makes the person choose one, such as the AI, and only the chosen one starts |
+| `containers` | The images to run, in order. Each names its pinned image, ports, volumes, and the address answering when ready. `required` false lets an image not yet published be skipped. A `choice` group makes the person choose one, such as the AI, and only the chosen one starts. Those marked `free` are listed first, under Free to try, and the rest under Needs payment before you start, each with its `cost` |
 | `display` | The xpra command showing the application's window, one for every system or one for each, and the address and xpra command that answer once its xpra server is ready. On Linux the client runs through XWayland, with `--env=GDK_BACKEND=x11`, as only then is it told where the desktop put a window, so OfficeAssistant can open the application's window again in place |
 | `aiDisplay` | The same for the AI's own browser, naming the container it belongs to. It is skipped when that container is not running |
 | `handover` | The address opened in the person's browser |

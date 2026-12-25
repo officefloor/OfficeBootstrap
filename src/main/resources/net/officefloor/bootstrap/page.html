@@ -7,7 +7,7 @@
 	<style>
 		:root {
 			--background: #f7f7f5; --surface: #ffffff; --text: #1d1d1b; --muted: #5f5f5a; --border: #e2e2dc;
-			--accent: #1f5fbf; --accent-text: #ffffff; --ok: #1e7a3c; --problem: #b3261e;
+			--accent: #1f5fbf; --accent-text: #ffffff; --ok: #1e7a3c; --ok-text: #ffffff; --problem: #b3261e;
 			color-scheme: light dark;
 			font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 			line-height: 1.5;
@@ -15,7 +15,7 @@
 		@media (prefers-color-scheme: dark) {
 			:root {
 				--background: #161615; --surface: #20201e; --text: #ededea; --muted: #a3a39c; --border: #34342f;
-				--accent: #7fb0ff; --accent-text: #0d1b33; --ok: #6fd28f; --problem: #ff8a80;
+				--accent: #7fb0ff; --accent-text: #0d1b33; --ok: #6fd28f; --ok-text: #0c2414; --problem: #ff8a80;
 			}
 			.banner { background: #f7f7f5; border-radius: 8px; padding: 6px 10px; }
 		}
@@ -58,9 +58,17 @@
 		.question p.terms { font-weight: normal; }
 		.question a { color: var(--accent); }
 		.choices { display: grid; gap: 0.5rem; }
+		.choices h2 { font-size: 1rem; margin: 0.5rem 0 0; }
+		.choices h2:first-child { margin-top: 0; }
 		button { font: inherit; border-radius: 8px; padding: 0.6rem 1rem; cursor: pointer; border: 1px solid var(--border); background: var(--surface); color: var(--text); text-align: left; }
 		button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 		button:disabled, button[aria-disabled="true"] { color: var(--muted); opacity: 0.6; cursor: not-allowed; }
+		.choices button { background: var(--accent); color: var(--accent-text); border-color: transparent; padding: 0.75rem 1rem; }
+		.choices button.installed { background: var(--ok); color: var(--ok-text); }
+		.choices button:hover { filter: brightness(1.08); }
+		.choices .name, .choices .description { display: block; }
+		.choices .name { font-size: 1.15rem; font-weight: 700; }
+		.choices .description { font-size: 0.85rem; margin-top: 0.15rem; }
 		.buttons { display: flex; gap: 0.75rem; flex-wrap: wrap; }
 		.failed h2 { color: var(--problem); font-size: 1.15rem; margin: 0 0 0.5rem; }
 		pre { white-space: pre-wrap; word-break: break-word; background: var(--background); border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem; font-size: 0.85rem; max-height: 24rem; overflow: auto; }
@@ -225,9 +233,26 @@
 			const choices = document.getElementById('choices');
 			choices.replaceChildren();
 			if (question.kind === 'choose') {
+				let under = '';
 				question.options.forEach((option, index) => {
+					if (option.heading !== under) {
+						under = option.heading;
+						const heading = document.createElement('h2');
+						heading.textContent = under;
+						choices.appendChild(heading);
+					}
 					const button = document.createElement('button');
-					button.textContent = option;
+					button.classList.toggle('installed', option.installed);
+					const name = document.createElement('span');
+					name.className = 'name';
+					name.textContent = option.name;
+					button.appendChild(name);
+					if (option.description) {
+						const description = document.createElement('span');
+						description.className = 'description';
+						description.textContent = option.description;
+						button.append(' ', description);
+					}
 					button.addEventListener('click', () => answer(question.id, index));
 					choices.appendChild(button);
 				});

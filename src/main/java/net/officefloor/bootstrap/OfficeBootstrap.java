@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -17,6 +18,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import net.officefloor.bootstrap.CommandRunner.Command;
 import net.officefloor.bootstrap.CommandRunner.Mode;
@@ -402,21 +404,25 @@ public class OfficeBootstrap {
 		}
 		Map<String, String> chosen = new LinkedHashMap<>();
 		for (Map.Entry<String, List<Configuration.Container>> group : groups.entrySet()) {
-			List<Configuration.Container> options = group.getValue();
+			// Free to try first, so the person can get somewhere before paying,
+			// then by name, as OfficeAssistant favours no AI
+			List<Configuration.Container> options = group.getValue().stream()
+					.sorted(Comparator.comparing(Configuration.Container::free).reversed()
+							.thenComparing(Configuration.Container::title)).toList();
 			String previous = settings.getChoice(group.getKey());
 			int previousIndex = indexOf(options, previous);
 			boolean chooseAgain = this.isSetUpAgain || (previousIndex < 0);
 			Configuration.Container selection;
 			if (chooseAgain && (options.size() > 1)) {
-				List<String> labels = new ArrayList<>();
+				List<Person.Option> offered = new ArrayList<>();
 				for (Configuration.Container option : options) {
-					String label = this.label(option, placeholders);
-					if (option.id().equals(previous)) {
-						label += " Currently selected.";
-					}
-					labels.add(label);
+					offered.add(new Person.Option(this.expand(placeholders, option.title()),
+							sentences(this.expand(placeholders, option.description()),
+									this.expand(placeholders, option.cost()),
+									option.id().equals(previous) ? CURRENTLY_SELECTED : ""),
+							option.free() ? FREE_TO_TRY : PAYMENT_NEEDED, false));
 				}
-				int index = this.person.choose(choiceTitle(group.getKey()), labels);
+				int index = this.person.choose(choiceTitle(group.getKey()), offered);
 				if (index < 0) {
 					this.checkSetUpAgain();
 					index = previousIndex;
@@ -453,12 +459,6 @@ public class OfficeBootstrap {
 			}
 		}
 		return selected;
-	}
-
-	private String label(Configuration.Container container, Placeholders placeholders) throws StepFailure {
-		String label = this.expand(placeholders, container.title());
-		String description = this.expand(placeholders, container.description());
-		return description.isBlank() ? label : label + ". " + description;
 	}
 
 	private static String choiceTitle(String group) {
@@ -821,7 +821,12 @@ public class OfficeBootstrap {
 	/**
 	 * Words marking an option already on this computer.
 	 */
-	public static final String ALREADY_INSTALLED = " Already on this computer.";
+	public static final String ALREADY_INSTALLED = "Already on this computer.";
+
+	/**
+	 * Words marking the AI in use.
+	 */
+	public static final String CURRENTLY_SELECTED = "Currently selected.";
 
 	/**
 	 * An option chosen by the person.
@@ -844,37 +849,46 @@ public class OfficeBootstrap {
 	 */
 	private Chosen choose(String title, List<Component> options, Placeholders placeholders, boolean isOptional)
 			throws StepFailure {
-		List<String> programs = new ArrayList<>();
-		List<String> labels = new ArrayList<>();
+		List<Chosen> choices = new ArrayList<>();
 		for (Component option : options) {
-			String program = this.detect(option, placeholders).program();
-			programs.add(program);
-			labels.add(label(option) + ((program != null) ? ALREADY_INSTALLED : ""));
+			choices.add(new Chosen(option, this.detect(option, placeholders).program()));
+		}
+
+		// Those already installed first, as choosing one is ready straight away
+		choices.sort(Comparator.comparing((Chosen choice) -> choice.program() == null));
+		List<Person.Option> offered = new ArrayList<>();
+		for (Chosen choice : choices) {
+			offered.add(option(choice.component(), choice.program() != null));
 		}
 		if (isOptional) {
-			labels.add(NOT_NOW);
+			offered.add(new Person.Option(NOT_NOW, "It is optional.", "", false));
 		}
-		int choice = this.person.choose(title, labels);
-		if ((choice < 0) || (choice >= options.size())) {
-			return null;
-		}
-		return new Chosen(options.get(choice), programs.get(choice));
+		int choice = this.person.choose(title, offered);
+		return ((choice < 0) || (choice >= choices.size())) ? null : choices.get(choice);
 	}
+
+	/**
+	 * Heading of the options that can be tried without paying.
+	 */
+	public static final String FREE_TO_TRY = "Free to try";
+
+	/**
+	 * Heading of the options that need paying for first.
+	 */
+	public static final String PAYMENT_NEEDED = "Needs payment before you start";
 
 	/**
 	 * Option to go without an optional tool.
 	 */
-	public static final String NOT_NOW = "Not now. It is optional.";
+	public static final String NOT_NOW = "Not now";
 
-	private static String label(Component component) {
-		StringBuilder label = new StringBuilder(component.name());
-		if (!component.description().isEmpty()) {
-			label.append(". ").append(component.description());
-		}
-		if (!component.cost().isEmpty()) {
-			label.append(" ").append(component.cost());
-		}
-		return label.toString();
+	private static Person.Option option(Component component, boolean isInstalled) {
+		return new Person.Option(component.name(),
+				sentences(component.description(), component.cost(), isInstalled ? ALREADY_INSTALLED : ""), "", isInstalled);
+	}
+
+	private static String sentences(String... sentences) {
+		return String.join(" ", Stream.of(sentences).filter((sentence) -> !sentence.isBlank()).toList());
 	}
 
 	/**
@@ -945,7 +959,7 @@ public class OfficeBootstrap {
 		}
 		Component option = installable.get(0);
 		if (installable.size() > 1) {
-			int choice = this.person.choose(group.title(), installable.stream().map(OfficeBootstrap::label).toList());
+			int choice = this.person.choose(group.title(), installable.stream().map((each) -> option(each, false)).toList());
 			if (choice < 0) {
 				throw new NotApproved("No choice was made for " + group.title() + ".");
 			}

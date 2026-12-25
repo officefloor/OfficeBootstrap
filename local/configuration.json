@@ -174,7 +174,7 @@
 				{
 					"id": "podman",
 					"name": "Podman",
-					"description": "Used when already on this computer.",
+					"description": "Runs containers, as Docker does.",
 					"programs": [
 						"podman"
 					],
@@ -371,6 +371,8 @@
 			"id": "claude",
 			"title": "Claude",
 			"description": "Your AI, from Anthropic. Sign in with a Claude account or an Anthropic API key.",
+			"free": false,
+			"cost": "Needs a paid Claude plan, or at least US$5 of credit for the API key.",
 			"choice": "ai",
 			"name": "officeassistant-ai",
 			"image": "ghcr.io/officefloor/officeai-claude:local",
@@ -402,7 +404,9 @@
 		{
 			"id": "gemini",
 			"title": "Gemini",
-			"description": "Your AI, from Google. Free to try with a Google AI Studio API key.",
+			"description": "Your AI, from Google. Sign in with a Google AI Studio API key.",
+			"free": true,
+			"cost": "The free key needs no payment. Google limits how much it does each day, and may use what you type to improve its products. In the European Economic Area, Switzerland and the United Kingdom, Google asks for a paid key.",
 			"choice": "ai",
 			"name": "officeassistant-ai",
 			"image": "ghcr.io/officefloor/officeai-gemini:local",

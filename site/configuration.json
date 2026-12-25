@@ -173,7 +173,7 @@
 				{
 					"id": "podman",
 					"name": "Podman",
-					"description": "Used when already on this computer.",
+					"description": "Runs containers, as Docker does.",
 					"programs": [
 						"podman"
 					],
