@@ -220,6 +220,9 @@ jobs:
   end-to-end-part:
     name: End to end ${{ matrix.part }}, ${{ matrix.name }}
     needs: [ native, end-to-end-parts ]
+    # Even when another system's program failed, as GitHub at times has no Mac free
+    # to build it, and these need only the Linux one, whose download fails without it
+    if: ${{ !cancelled() && needs.end-to-end-parts.result == 'success' }}
     runs-on: ubuntu-22.04
     # Fails plainly before GitHub's six hours, so the part is split again
     timeout-minutes: 300
@@ -380,7 +383,7 @@ jobs:
   # that is skipped is taken as passed
   end-to-end:
     name: End to end
-    needs: [ native, end-to-end-part ]
+    needs: end-to-end-part
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
