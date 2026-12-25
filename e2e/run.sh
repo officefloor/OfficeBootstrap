@@ -8,6 +8,8 @@
 #   ./e2e/run.sh --from released         That stage, then every stage after it
 #   ./e2e/run.sh --stage released --grep "cancelled"
 #                                        One stage's setup, then only the tests named
+#   ./e2e/run.sh --part 3                One of the parts GitHub runs at the same time,
+#                                        in e2e/parts.json
 #   ./e2e/run.sh --list                  The stages in order, with their tests
 #   ./e2e/run.sh --stage released --fresh
 #                                        The same, with no stage saved before
@@ -80,6 +82,12 @@ while [[ $# -gt 0 ]]; do
 		--stage)
 			FILES+=("$(stage_file "$2")")
 			shift 2
+			;;
+		--part)
+			PART="$(node e2e/parts.cjs args "$2")"
+			mapfile -t PART <<< "$PART"
+			shift 2
+			set -- "${PART[@]}" "$@"
 			;;
 		--from)
 			FROM="$(stage_file "$2")"
@@ -323,6 +331,10 @@ node -e '
 		echo
 		echo "Statuses shown to the person in this run:"
 		sed -E 's/^\{"status":"([^"]*)".*/  \1/' "$TMP/statuses-shown.jsonl" | sort -u
+		# Kept when asked, as GitHub checks the statuses of every part together
+		if [[ -n "${E2E_STATUSES:-}" ]]; then
+			cp "$TMP/statuses-shown.jsonl" "$E2E_STATUSES"
+		fi
 	fi
 	exit "${failed:-0}"
 )

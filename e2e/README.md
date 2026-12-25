@@ -243,6 +243,14 @@ A test proving a status checks three things: the page says in plain words what h
 | `14-providers-only` | Signing in by password taken away | providers-added | Each provider's secrets typed, attacked as a seed user through a provider, the administrator added by Google |
 | `15-providers-live` | Only Google and Facebook, live | providers-only | Taking Facebook away, changing where the application is found and giving Google the new address, taking signing in away and adding the password again |
 
+### On GitHub, in parts
+
+A whole run takes about seven hours, and GitHub stops any job at six. So `build.yml` splits it into the eight parts of `parts.json`, each a job of its own, run at the same time. Each part reaches its own stages, so none waits for another. A stage too long for one part is split by its tests' names, with `only` in one part and `without` in another. A job is stopped at five hours, so a part that has grown says so.
+
+The job End to end then passes only once every part has. It checks every test is in one part and only one, with `node e2e/parts.cjs check`, and every status was shown, by the parts together. Run that check after adding a stage, or renaming a test a part is split by.
+
+On this computer a whole run stays one, a test at a time, as its containers' names are fixed and it needs the memory. `./e2e/run.sh --part 3` runs one part, to try what failed there.
+
 ### Things to watch
 
 * **The mock must answer the same way each time.** A step that depends on timing could go differently on one run, and every test after it would inherit that. The capture shows it as a change.

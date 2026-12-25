@@ -1,0 +1,10 @@
+[
+	{ "part": 1, "name": "fresh to first live", "stages": [ "fresh", "prototyped", "final-review" ] },
+	{ "part": 2, "name": "released, and providers", "stages": [ "released", "providers-added", "providers-only", "providers-live" ] },
+	{ "part": 3, "name": "changing", "stages": [ "changing" ], "without": "three times" },
+	{ "part": 4, "name": "changing, tries that go back", "stages": [ "changing" ], "only": "three times" },
+	{ "part": 5, "name": "change review, and deploy paused", "stages": [ "change-review", "deploy-paused" ] },
+	{ "part": 6, "name": "database live, and priced", "stages": [ "database-live", "priced" ], "without": "security's try" },
+	{ "part": 7, "name": "priced, security's tries", "stages": [ "priced" ], "only": "security's try" },
+	{ "part": 8, "name": "prices and gift card live", "stages": [ "priced-live", "gift-card-back", "gift-card-live" ] }
+]

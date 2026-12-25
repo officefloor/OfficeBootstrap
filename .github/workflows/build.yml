@@ -203,10 +203,31 @@ jobs:
   # runners can not run Linux containers, so building through OfficeAssistant
   # is tested here. The native jobs above cover the operating system specific
   # parts, with their setup end to end test.
-  end-to-end:
-    name: End to end
-    needs: native
+  #
+  # A whole run is longer than the six hours GitHub gives a job, so it is split
+  # into the parts of e2e/parts.json, run at the same time. Locally it is one.
+  end-to-end-parts:
+    name: End to end parts
+    runs-on: ubuntu-latest
+    outputs:
+      parts: ${{ steps.parts.outputs.parts }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - id: parts
+        run: echo "parts=$(node e2e/parts.cjs matrix)" >> "$GITHUB_OUTPUT"
+
+  end-to-end-part:
+    name: End to end ${{ matrix.part }}, ${{ matrix.name }}
+    needs: [ native, end-to-end-parts ]
     runs-on: ubuntu-22.04
+    # Fails plainly before GitHub's six hours, so the part is split again
+    timeout-minutes: 300
+    strategy:
+      # Each part says what it found, whatever the others do
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.end-to-end-parts.outputs.parts) }}
     steps:
       - uses: actions/checkout@v7
 
@@ -262,6 +283,19 @@ jobs:
       # a Maven repository run.sh gives OfficeAssistant, and the plugin into
       # the local registry, as OfficeAssistant's own image build does. OfficeCloud
       # is made on OfficeFloor's next version, not yet released, so it is first.
+      # OfficeFloor and all on it compile for Java 17, newer than the runner's own
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # The words its page gives each status, which the tests look for
+      - name: Check out OfficeAssistant
+        uses: actions/checkout@v7
+        with:
+          repository: officefloor/OfficeAssistant
+          path: .deps/OfficeAssistant
+
       - name: Check out OfficeFloor
         uses: actions/checkout@v7
         with:
@@ -316,14 +350,23 @@ jobs:
         env:
           OFFICEBOOTSTRAP: ${{ github.workspace }}/target/officebootstrap
           OFFICEASSISTANT_UNPUBLISHED_REPOSITORY: ${{ runner.temp }}/unpublished-m2
-        run: ./e2e/run.sh
+          OFFICEASSISTANT_REPO: ${{ github.workspace }}/.deps/OfficeAssistant
+          E2E_STATUSES: ${{ runner.temp }}/statuses-shown.jsonl
+        run: ./e2e/run.sh --part ${{ matrix.part }}
+
+      - name: Keep the statuses shown
+        uses: actions/upload-artifact@v7
+        with:
+          name: statuses-shown-${{ matrix.part }}
+          path: ${{ runner.temp }}/statuses-shown.jsonl
+          if-no-files-found: error
 
       # Never for a release, as the report holds what its key signed
       - name: Keep the build report
         if: failure() && !inputs.version
         uses: actions/upload-artifact@v7
         with:
-          name: build-report
+          name: build-report-${{ matrix.part }}
           path: e2e/playwright-report
           if-no-files-found: ignore
 
@@ -331,6 +374,58 @@ jobs:
         if: always()
         with:
           cleanup: 'true'
+
+  # Passes only once every part has, and together they ran every test and showed
+  # every status that reaches the person. Runs even when a part fails, as a check
+  # that is skipped is taken as passed
+  end-to-end:
+    name: End to end
+    needs: [ native, end-to-end-part ]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every part passed
+        run: |
+          echo "The parts: ${{ needs.end-to-end-part.result }}"
+          [[ "${{ needs.end-to-end-part.result }}" == success ]]
+
+      - uses: actions/checkout@v7
+
+      - name: Check out OfficeAssistant
+        uses: actions/checkout@v7
+        with:
+          repository: officefloor/OfficeAssistant
+          path: .deps/OfficeAssistant
+
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: e2e/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: e2e/pnpm-lock.yaml
+
+      - name: Every test is in one part
+        run: |
+          (cd e2e && pnpm install --frozen-lockfile)
+          node e2e/parts.cjs check
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: statuses-shown-*
+          path: ${{ runner.temp }}/parts
+
+      - name: Every status was shown
+        working-directory: e2e
+        env:
+          E2E_COVERAGE: '1'
+          E2E_TMP: ${{ runner.temp }}
+          E2E_WORDS: ${{ github.workspace }}/.deps/OfficeAssistant/web/src/failures.ts
+        run: |
+          cat "$RUNNER_TEMP"/parts/*/statuses-shown.jsonl > "$RUNNER_TEMP/statuses-shown.jsonl"
+          pnpm exec playwright test --project=build 99-coverage
 
   # One program for both Apple silicon and Intel Macs, so there is one download
   macos-universal:
