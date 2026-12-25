@@ -45,7 +45,11 @@
 // POST /control/restoring, given {"restoring":true}, a pipeline made again
 // does not run by itself, while a stage is restored, until given false.
 // POST /control/delete-repository it deletes the code's repository, as the
-// person may in AWS. GET /control/branches answers the branches kept, by
+// person may in AWS. With POST /control/buy-domain, given the domain, it is
+// bought through Route 53, so has its hosted zone, and with
+// POST /control/name-servers, given the domain and its servers, the domain
+// answers from them, as the person sets them where they bought it.
+// GET /control/branches answers the branches kept, by
 // name, with their commit. Each acts on the one pipeline asked about so far.
 //
 // AWS Emulator has no hosting, so once a run deploys, the release is served
@@ -62,8 +66,13 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
+const dns = require('./dns.cjs');
 
 const PORT = 17881;
+
+/** Where DNS is stood in for, as OFFICEASSISTANT_DNS_SERVER tells OfficeAssistant. */
+const DNS_PORT = 17853;
+
 const EMULATOR_PORT = Number(process.env.EMULATOR_PORT || '9397');
 const EMULATOR = path.join(process.env.HOME, '.aws', 'emulator', String(EMULATOR_PORT));
 const WORK = '/tmp/pipeline';
@@ -120,16 +129,15 @@ function signingKey(secret, date, region, service) {
 	return hmac(hmac(hmac(hmac(`AWS4${secret}`, date), region), service), 'aws4_request');
 }
 
-/** Calls one of AWS Emulator's JSON services, signed with its keys. */
-function call(service, target, region, body) {
+/** Calls AWS Emulator, signed with its keys, answering the text it answers. */
+function signed(service, region, { method = 'POST', path: asked = '/', type, target, content, name }) {
 	const { accessKeyId, secretAccessKey } = keys();
-	const content = JSON.stringify(body);
 	const time = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
 	const date = time.slice(0, 8);
 	const host = `127.0.0.1:${EMULATOR_PORT}`;
-	const headers = { 'content-type': 'application/x-amz-json-1.1', host, 'x-amz-date': time, 'x-amz-target': target };
+	const headers = { 'content-type': type, host, 'x-amz-date': time, ...(target ? { 'x-amz-target': target } : {}) };
 	const names = Object.keys(headers).sort();
-	const canonical = ['POST', '/', '', ...names.map((name) => `${name}:${headers[name]}`), '', names.join(';'),
+	const canonical = [method, asked, '', ...names.map((header) => `${header}:${headers[header]}`), '', names.join(';'),
 		sha256(content)].join('\n');
 	const scope = `${date}/${region}/${service}/aws4_request`;
 	const signature = hmac(signingKey(secretAccessKey, date, region, service),
@@ -137,49 +145,14 @@ function call(service, target, region, body) {
 	headers.authorization = `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${scope}, SignedHeaders=${names.join(';')}, `
 		+ `Signature=${signature}`;
 	return new Promise((resolve, reject) => {
-		const request = https.request({ host: '127.0.0.1', port: EMULATOR_PORT, method: 'POST', path: '/', headers,
+		const request = https.request({ host: '127.0.0.1', port: EMULATOR_PORT, method, path: asked, headers,
 			ca: fs.readFileSync(ca()) }, (response) => {
 			const chunks = [];
 			response.on('data', (chunk) => chunks.push(chunk));
 			response.on('end', () => {
 				const text = Buffer.concat(chunks).toString('utf8');
-				if (response.statusCode !== 200) {
-					reject(new Error(`${target} answered ${response.statusCode}: ${text}`));
-				} else {
-					resolve(text ? JSON.parse(text) : {});
-				}
-			});
-		});
-		request.on('error', reject);
-		request.end(content);
-	});
-}
-
-/** Calls one of AWS Emulator's query services, such as CloudFormation, signed with its keys, answering its XML. */
-function query(service, version, region, params) {
-	const { accessKeyId, secretAccessKey } = keys();
-	const content = new URLSearchParams({ ...params, Version: version }).toString();
-	const time = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
-	const date = time.slice(0, 8);
-	const host = `127.0.0.1:${EMULATOR_PORT}`;
-	const headers = { 'content-type': 'application/x-www-form-urlencoded', host, 'x-amz-date': time };
-	const names = Object.keys(headers).sort();
-	const canonical = ['POST', '/', '', ...names.map((name) => `${name}:${headers[name]}`), '', names.join(';'),
-		sha256(content)].join('\n');
-	const scope = `${date}/${region}/${service}/aws4_request`;
-	const signature = hmac(signingKey(secretAccessKey, date, region, service),
-		['AWS4-HMAC-SHA256', time, scope, sha256(canonical)].join('\n')).toString('hex');
-	headers.authorization = `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${scope}, SignedHeaders=${names.join(';')}, `
-		+ `Signature=${signature}`;
-	return new Promise((resolve, reject) => {
-		const request = https.request({ host: '127.0.0.1', port: EMULATOR_PORT, method: 'POST', path: '/', headers,
-			ca: fs.readFileSync(ca()) }, (response) => {
-			const chunks = [];
-			response.on('data', (chunk) => chunks.push(chunk));
-			response.on('end', () => {
-				const text = Buffer.concat(chunks).toString('utf8');
-				if (response.statusCode !== 200) {
-					reject(new Error(`${params.Action} answered ${response.statusCode}: ${text}`));
+				if (Math.floor(response.statusCode / 100) !== 2) {
+					reject(new Error(`${name} answered ${response.statusCode}: ${text}`));
 				} else {
 					resolve(text);
 				}
@@ -188,6 +161,31 @@ function query(service, version, region, params) {
 		request.on('error', reject);
 		request.end(content);
 	});
+}
+
+/** Calls one of AWS Emulator's JSON services. */
+async function call(service, target, region, body) {
+	const text = await signed(service, region,
+		{ type: 'application/x-amz-json-1.1', target, content: JSON.stringify(body), name: target });
+	return text ? JSON.parse(text) : {};
+}
+
+/** Calls one of AWS Emulator's query services, such as CloudFormation, answering its XML. */
+function query(service, version, region, params) {
+	return signed(service, region, { type: 'application/x-www-form-urlencoded',
+		content: new URLSearchParams({ ...params, Version: version }).toString(), name: params.Action });
+}
+
+/**
+ * Makes the hosted zone of a domain in Route 53, as AWS does once the person
+ * buys one there, as AWS Emulator's registration makes none.
+ */
+async function buyDomain(domain) {
+	const name = String(domain).replace(/[^A-Za-z0-9.-]/g, '');
+	await signed('route53', 'us-east-1', { path: '/2013-04-01/hostedzone', type: 'application/xml', name: 'CreateHostedZone',
+		content: '<?xml version="1.0" encoding="UTF-8"?><CreateHostedZoneRequest xmlns="https://route53.amazonaws.com/doc/2013-04-01/">'
+			+ `<Name>${name}</Name><CallerReference>bought-${crypto.randomUUID()}</CallerReference></CreateHostedZoneRequest>` });
+	console.log(`Domain ${name} bought, as the person may in AWS`);
 }
 
 /** The text of an XML element, its entities read. */
@@ -917,6 +915,13 @@ async function controlled(request, body) {
 		await call('codecommit', 'CodeCommit_20150413.DeleteRepository', state.region, { repositoryName: state.name });
 		console.log(`Repository ${state.name} deleted, as the person may in AWS`);
 		return null;
+	} else if (request.method === 'POST' && request.url === '/control/buy-domain') {
+		await buyDomain(JSON.parse(body || '{}').domain);
+		return null;
+	} else if (request.method === 'POST' && request.url === '/control/name-servers') {
+		const asked = JSON.parse(body || '{}');
+		dns.set(asked.domain, asked.servers);
+		return null;
 	} else if (request.method === 'POST' && request.url === '/control/restoring') {
 		restoring = JSON.parse(body || '{}').restoring === true;
 		return { restoring };
@@ -984,6 +989,8 @@ http.createServer((request, response) => {
 		}
 	});
 }).listen(PORT, '127.0.0.1', () => console.log(`Standing in for CodePipeline on 127.0.0.1:${PORT}`));
+
+dns.serve(DNS_PORT);
 
 // The live application, through a proxy on localhost, as its hosting
 http.createServer((request, response) => {

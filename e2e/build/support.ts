@@ -158,7 +158,7 @@ export const RULES = [
 	{
 		// OfficeAssistant opens the conversation while the questions are worked through
 		name: 'domain',
-		match: 'Going live paused at the first release, for the person to choose where their application is found',
+		match: 'for them to choose where their application is found',
 		reply: DOMAIN_GUIDE
 	},
 	{
@@ -966,23 +966,30 @@ export function releaseRules(id: string, tests: { path: string; content: string 
 	];
 }
 
-/** Presses Release, releasing anyway should it be a large change, giving the run before it. */
-/**
- * The first release pauses going live for the person to choose where their
- * application is found, so they keep the address AWS gives, which costs
- * nothing, then carry on.
- */
-export async function keepAwsAddress(page: Page, request: APIRequestContext) {
+/** Where the application's domain is kept, with its code, in the hosting's settings. */
+export const HOSTING_SETTINGS = 'app/src/main/resources/officecloud/lambda.properties';
+
+/** Going live pauses at the first release, for the person to choose where their application is found. */
+export async function domainAsked(page: Page, request: APIRequestContext) {
 	await expect.poll(async () => (await releaseState(request)).status, { timeout: 1_200_000, intervals: [2_000] })
 		.toBe('domain_needed');
 	expect(await releaseState(request)).toMatchObject({ stage: 'going_live', outcome: 'paused' });
 	await expect(page.locator('.ai-answer', { hasText: DOMAIN_GUIDE })).toHaveCount(1, { timeout: 60_000 });
+}
+
+/** What the mock AI says as the person's services are given the application's new address. */
+export const ADDRESS_GUIDE = 'In Google\'s console, add your new address beside the old one, then press Continue release.';
+
+/** The person keeps the address AWS gives, which costs nothing, then carries on. */
+export async function keepAwsAddress(page: Page, request: APIRequestContext) {
+	await domainAsked(page, request);
 	await page.getByRole('button', { name: 'Keep the address AWS gives' }).click();
 	await expect(page.getByText('Your application will be found at the address AWS gives. Press Continue release.'))
 		.toBeVisible({ timeout: 120_000 });
 	await page.getByRole('button', { name: 'Continue release', exact: true }).click();
 }
 
+/** Presses Release, releasing anyway should it be a large change, giving the run before it. */
 export async function pressReleaseOf(page: Page, request: APIRequestContext): Promise<number> {
 	const before = (await releaseState(request)).run;
 	await page.getByRole('button', { name: 'Release', exact: true }).click();
@@ -1121,6 +1128,7 @@ test('people sign in with Google or Facebook', async ({ page }) => {
 });
 `
 };
+
 export const GOOGLE_ONLY_TEST = {
 	path: 'tests/web/providers.spec.ts',
 	content: `import { expect, test } from '../fixtures';

@@ -165,7 +165,7 @@ A resume still runs the steps of the path to the stage, never the earlier stages
 
 Each stage reached is saved in `saves`, beside the runs' folders, and kept for the next run. So working on a later stage, a run restores it in place of every step reaching it, and a fix is tried in minutes. The capture, in `stage.json`, goes with the run.
 
-`--fresh` removes every save first, so each stage is reached by its steps again. A run with no stage, the full run, always starts fresh, as it proves every step on one version of the code. Start fresh too once a stage's steps change, as the saves of it and of every stage after it were made by the old steps. Each restore says when its save was made, and whether OfficeAssistant's or the mock's image has changed since, as a save is only data, made with what was built then.
+`--fresh` removes every save first, so each stage is reached by its steps again. A run with no stage, the full run, always starts fresh, as it proves every step on one version of the code. Start fresh too once a stage's steps change, as the saves of it and of every stage after it were made by the old steps. A database kept in a save was running when saved, so its lock is left in it, as when a computer goes down. OfficeCloud's `LocalDatabase` finds the lock stale and starts it. Each restore says when its save was made, and whether OfficeAssistant's or the mock's image has changed since, as a save is only data, made with what was built then.
 
 The runs' folder is `~/.cache/officeassistant-e2e`, or `E2E_RUNS`, never in `/tmp`, which may be held in memory, as each save holds a copy of the projects, about half a gigabyte. A run stopped part way leaves its folder, so the next run removes it, first putting back the person's settings it kept. A save stopped part way is never taken, as it is marked made only once it is whole.
 
@@ -217,6 +217,8 @@ Every status that reaches the person must be shown by at least one test, so a pe
 * Words some statuses share, such as another change released in place of this one at each stage, are counted for each status that has them.
 * A test reads a status's words from the page's own, with `wordsOf` in `build/coverage.ts`, so the test and the page never drift apart.
 * A status is brought about as it comes about for a person, by the AI's doing through the mock's rules, or by the stand ins doing what AWS or another computer would. The mock AI can write or delete files and say nothing for longer than a release waits. The stand in for AWS's sign in can end a session, give sessions of any length, and hold CloudFront Free plans. The stand in for CodePipeline can hold the release branch for another computer, show it deploying, move `main` on, and set the version of the release pipeline. Each control is described at the top of its stand in.
+* OfficeAssistant's own fault is brought about by an image with one, built from `build/broken` on the image tested, in which Git can not make the code from before the change. The test pins it in the signed configuration and starts OfficeAssistant again through the native program, then pins the good image, as a fix published would.
+* A status the page stops from ever happening, as Release waits until it can start, is under `guarded` in `build/coverage-pending.json`, with the unit test proving it. The check fails if one is ever shown.
 * A status no person nor AI could bring about, such as one only a race shows, is pending with that reason, rather than given a test that pretends.
 
 A test proving a status checks three things: the page says in plain words what happened and what to do, it recovers once the person does that, and the person is asked only when nothing else could solve it.
@@ -227,19 +229,19 @@ A test proving a status checks three things: the page says in plain words what h
 | --- | --- | --- | --- |
 | `01-fresh` | A fresh project, its first question asked | | The questions and the first build, signing in while the AI is signed out, a new project from the menu, answering in the person's own words, reading aloud, the AI session ending, the web window, the Billing page |
 | `02-prototyped` | The first change built, with sign in | fresh | A change its tests do not yet match, a question, the fix after the AI looks at the window, signing in from the list of seed users, AWS's root sign in and the administrator made, then released to final review |
-| `03-final-review` | The first change in final review, the account on the Free plan | prototyped | A small fix of the heading, the Free plan pausing going live, then live once upgraded |
+| `03-final-review` | The first change in final review, the account on the Free plan | prototyped | A small fix of the heading, the Free plan pausing going live, then live once upgraded, going live at a domain the person has once its name servers are set, and taking one bought through AWS |
 | `04-released` | The first change live | final-review | The next change with the lighter questions, removing the application from AWS |
-| `05-changing` | The next change being tried | released | Another computer holding the release branch, a busy AI, tests not testing the change, a paused release cancelled, a field of the store renamed |
+| `05-changing` | The next change being tried | released | Another computer holding the release branch, which is a lock naming who started the release, a busy AI, tests not testing the change, a paused release cancelled, a field of the store renamed, OfficeAssistant itself going wrong, then carrying on once a newer one is started |
 | `06-change-review` | The next change in final review | changing | Its review, a fix renaming a field of the store, fixes beyond the limit |
-| `07-deploy-paused` | Going live paused, the code's repository deleted and its deploy failed | change-review | OfficeAssistant starting again while paused, then Try again |
+| `07-deploy-paused` | Going live paused, the code's repository deleted and its deploy failed | change-review | OfficeAssistant starting again while paused, then Try again, the AWS sign in ending part way and on every try, another computer taking the release branch, a newer OfficeAssistant having set up the release pipeline |
 | `08-database-live` | The database live | released | Migrated without its seed data |
-| `09-priced` | The prices being tried | database-live | Told what is live, a migration changed, the schema cleaned too soon, the spreadsheet and PDF given |
+| `09-priced` | The prices being tried | database-live | Told what is live, a migration changed, the schema cleaned too soon, the live database not answering as the change goes live, the spreadsheet and PDF given |
 | `10-priced-live` | The prices live | priced | The live database migrated, keeping the note |
 | `11-gift-card-back` | The gift card's deploy failed, after a migration applied | priced-live | Only that migration on main, it edited, another computer's migration |
 | `12-gift-card-live` | The gift card live | gift-card-back | A deploy stopped after migrating, then Try again |
 | `13-providers-added` | Google and Facebook added beside the password | released | Each provider's stand in in the window, a forgotten password |
 | `14-providers-only` | Signing in by password taken away | providers-added | Each provider's secrets typed, attacked as a seed user through a provider, the administrator added by Google |
-| `15-providers-live` | Only Google and Facebook, live | providers-only | Taking Facebook away, taking signing in away and adding the password again |
+| `15-providers-live` | Only Google and Facebook, live | providers-only | Taking Facebook away, changing where the application is found and giving Google the new address, taking signing in away and adding the password again |
 
 ### Things to watch
 

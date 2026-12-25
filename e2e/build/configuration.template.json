@@ -85,6 +85,8 @@
 				"--env",
 				"OFFICEASSISTANT_LIVE_ADDRESS=http://localhost:18080",
 				"--env",
+				"OFFICEASSISTANT_DNS_SERVER=dns://127.0.0.1:17853",
+				"--env",
 				"OFFICECLOUD_DATABASE_LOCAL=127.0.0.1:5690"
 			],
 			"ready": "http://localhost:17878/api/status",

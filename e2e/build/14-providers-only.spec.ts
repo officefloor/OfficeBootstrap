@@ -83,7 +83,7 @@ stage('providers-only', () => {
 
 		// Its administrator signed in by password, which is taken away, so a first
 		// administrator is asked for again, offered only Google and Facebook
-		expect(await (await request.get(`${ASSISTANT}/api/release/live`)).json()).toEqual({ address: LIVE_ADDRESS, administratorNeeded: true });
+		expect(await (await request.get(`${ASSISTANT}/api/release/live`)).json()).toMatchObject({ address: LIVE_ADDRESS, administratorNeeded: true });
 		const administrators = page.locator('.administrators');
 		await expect(administrators.getByRole('button', { name: 'Sign in with Google' })).toBeVisible({ timeout: 60_000 });
 		await expect(administrators.getByRole('button', { name: 'Sign in with Facebook' })).toBeVisible();
@@ -116,7 +116,7 @@ stage('providers-only', () => {
 		expect(windowAccount('choose', WEB_BROWSER, LIVE_ADDRESS, 'Google', 'alice')).toEqual({ offered: ['Continue as alice'], at: LIVE_ADDRESS });
 		await administrators.getByRole('button', { name: 'Add me' }).click();
 		await expect(administrators).toHaveCount(0, { timeout: 600_000 });
-		expect(await (await request.get(`${ASSISTANT}/api/release/live`)).json()).toEqual({ address: LIVE_ADDRESS, administratorNeeded: false });
+		expect(await (await request.get(`${ASSISTANT}/api/release/live`)).json()).toMatchObject({ address: LIVE_ADDRESS, administratorNeeded: false });
 
 		// People sign in through each provider on the application that is live,
 		// each made the first time, named by the provider, as in Cognito

@@ -2,13 +2,19 @@
 // its first administrator added by Google, and alice signed in through each on
 // the live application.
 
-import { expect, test } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { join } from 'node:path';
 import { wordsOf } from './coverage';
 import { allow, stage } from './stages';
 import {
+	ADDRESS_GUIDE,
 	ADMINISTRATOR,
 	ASSISTANT,
 	CONTROL,
+	DEV,
+	GOOGLE_ONLY,
+	GOOGLE_ONLY_TEST,
+	HOSTING_SETTINGS,
 	LIVE,
 	LIVE_ADDRESS,
 	NAMED,
@@ -19,20 +25,40 @@ import {
 	PASSWORD_AGAIN_TEST,
 	SECOND_ADMINISTRATOR,
 	SECURITY_TEST,
+	WEB_BROWSER,
 	addAdministrator,
 	calls,
 	closeSettings,
 	control,
+	domainAsked,
+	git,
 	looksGood,
 	madeAgain,
 	nextRunEnded,
 	people,
+	pipelineControl,
 	pressReleaseOf,
 	projects,
 	releaseRules,
+	releaseState,
 	signInLive,
-	startChange
+	startChange,
+	windowAccount
 } from './support';
+
+/** The next change, taking away signing in with Facebook, being tried. */
+async function facebookTakenAway(page: Page, request: APIRequestContext): Promise<string> {
+	await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
+		.toEqual({ stage: 'released', id: null, building: false, joining: false });
+	const id = await startChange(page, request, 'Please take away signing in with Facebook', {
+		reply: 'I took away signing in with Facebook.',
+		files: GOOGLE_ONLY,
+		mcp: [{ name: 'remove_component', arguments: { name: 'facebook' } }, { name: 'build', arguments: {} }]
+	});
+	expect((await calls(request, 'made')).map(([name, status, failed]) => [name, name === 'build' ? null : status, failed]))
+		.toEqual([['remove_component', 'removed', false], ['build', null, false]]);
+	return id;
+}
 
 stage('providers-live', () => {
 	test('takes away Facebook, removing its provider and secrets from AWS', async ({ page, request }) => {
@@ -41,7 +67,73 @@ stage('providers-live', () => {
 		await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeEnabled({ timeout: 60_000 });
 		// A later change takes away Facebook, which goes live with nothing asked,
 		// Facebook's provider gone from Cognito and its secrets from Parameter Store
-		await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
+		const id = await facebookTakenAway(page, request);
+		await control(request, '/rules', {
+			rules: releaseRules(id, [GOOGLE_ONLY_TEST], madeAgain(NAMED, id), 'People sign in with Google.')
+		});
+		expect(await nextRunEnded(request, await pressReleaseOf(page, request))).toMatchObject({ outcome: 'ready', stage: 'review' });
+		expect(await looksGood(page, request)).toMatchObject({ outcome: 'live', stage: 'ready' });
+		await expect(page.locator('.ai-answer').last()).toHaveText(LIVE, { timeout: 30_000 });
+		await expect(page.locator('.first-administrator')).toHaveCount(0);
+		const kept = signInLive();
+		expect(kept.providers).toEqual(['Google']);
+		expect(kept.secrets).toEqual(expect.arrayContaining(['cognito.provider.google.client_id', 'cognito.provider.google.client_secret']));
+		expect(kept.secrets.filter((name) => name.startsWith('cognito.provider.facebook.'))).toEqual([]);
+		// Only Google is offered an administrator, which opens the web window at the live application
+		const settings = await addAdministrator(page);
+		await expect(settings.getByRole('button', { name: 'Sign in with Google' })).toBeVisible({ timeout: 120_000 });
+		await expect(settings.getByRole('button', { name: 'Sign in with Facebook' })).toHaveCount(0);
+		await settings.getByRole('button', { name: 'Sign in with Google' }).click();
+		await expect(settings.getByRole('button', { name: 'Add me' })).toBeVisible({ timeout: 60_000 });
+		await closeSettings(page);
+		expect(windowAccount('provider', WEB_BROWSER, LIVE_ADDRESS, 'Google', 'alice', 'Google_alice'))
+			.toEqual({ offered: ['Continue as alice'], signedInAs: 'google_alice', at: LIVE_ADDRESS });
+	});
+
+	test('changes where the application is found, guiding the person through giving Google the new address', async ({ page, request }) => {
+		allow(1_800_000);
+		await page.goto(ASSISTANT);
+		await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeEnabled({ timeout: 60_000 });
+		// Asked for in the menu, for the next release
+		await page.getByRole('button', { name: 'Settings' }).click();
+		const settings = page.getByRole('dialog', { name: 'Settings' });
+		await settings.getByText('Advanced').click();
+		await settings.getByRole('button', { name: 'Change where your application is found' }).click();
+		await expect(settings.getByText('Your next release will ask where your application is found, before it goes live.')).toBeVisible();
+		await closeSettings(page);
+
+		const id = await facebookTakenAway(page, request);
+		await control(request, '/rules', {
+			rules: releaseRules(id, [GOOGLE_ONLY_TEST], madeAgain(NAMED, id), 'People sign in with Google.',
+				[{ name: 'address', match: 'services outside AWS were given its address before: google', reply: ADDRESS_GUIDE }])
+		});
+		expect(await nextRunEnded(request, await pressReleaseOf(page, request))).toMatchObject({ outcome: 'ready', stage: 'review' });
+		const reviewed = (await releaseState(request)).run;
+		await page.getByRole('button', { name: 'Looks good, release' }).click();
+		await domainAsked(page, request);
+
+		// The one it has may be kept, but they bought one
+		const choice = page.locator('.domain-choice');
+		await expect(choice.getByRole('button', { name: `Keep ${new URL(LIVE_ADDRESS).host}` })).toBeVisible();
+		pipelineControl('buy-domain', { domain: 'petal-shop.com' });
+		await choice.getByRole('button', { name: 'Buy a domain through AWS' }).click();
+		await choice.getByLabel('Domain name').fill('petal-shop.com');
+		await choice.getByRole('button', { name: 'Use it' }).click();
+		await expect(choice.locator('.domain-chosen'))
+			.toHaveText('Your application will be found at https://petal-shop.com. Press Continue release.', { timeout: 120_000 });
+		await page.getByRole('button', { name: 'Continue release', exact: true }).click();
+
+		// Google was given the old address, so the AI guides them through the new
+		await expect.poll(async () => (await releaseState(request)).status, { timeout: 300_000 }).toBe('address_changed');
+		await expect(page.locator('.ai-answer', { hasText: ADDRESS_GUIDE })).toHaveCount(1, { timeout: 60_000 });
+		await expect(page.getByText('Your AI is guiding you through adding the new one in the web window.')).toBeVisible();
+		await page.getByRole('button', { name: 'Continue release', exact: true }).click();
+		expect(await nextRunEnded(request, reviewed)).toMatchObject({ outcome: 'live', stage: 'ready' });
+		expect(git(join(DEV as string, NAMED), 'show', `main:${HOSTING_SETTINGS}`))
+			.toEqual([expect.stringMatching(/^domain\.zone=[A-Z0-9]+$/), 'domain=petal-shop.com']);
+
+		// Asked once, so the next release does not ask again
+		expect(await (await request.get(`${ASSISTANT}/api/release/live`)).json()).toMatchObject({ domainAsked: false });
 	});
 
 	test('keeps the people as signing in is taken away, finding them as they were once it is added again', async ({ page, request }) => {
@@ -106,7 +198,7 @@ stage('providers-live', () => {
 		expect(await nextRunEnded(request, await pressReleaseOf(page, request))).toMatchObject({ outcome: 'ready', stage: 'review' });
 		expect(await looksGood(page, request)).toMatchObject({ outcome: 'live', stage: 'ready' });
 		await expect(page.locator('.ai-answer').last()).toHaveText(LIVE, { timeout: 30_000 });
-		expect(await (await request.get(`${ASSISTANT}/api/release/live`)).json()).toEqual({ address: LIVE_ADDRESS, administratorNeeded: false });
+		expect(await (await request.get(`${ASSISTANT}/api/release/live`)).json()).toMatchObject({ address: LIVE_ADDRESS, administratorNeeded: false });
 		await expect(page.locator('.first-administrator')).toHaveCount(0);
 		const back = signInLive();
 		expect(back.pools).toEqual(before.pools);

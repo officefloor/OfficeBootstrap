@@ -92,7 +92,17 @@ const actions = {
 		const offered = await choose(page, provider, user);
 		// User names are not case sensitive, as in Cognito
 		const signedIn = page.getByText(new RegExp(`^Signed in as ${shown}$`, 'i'));
-		await signedIn.waitFor({ timeout: 30_000 });
+		try {
+			await signedIn.waitFor({ timeout: 30_000 });
+		} catch (error) {
+			// What the window shows in its place, and who the application says is signed in
+			const me = await page.evaluate(async () => {
+				const response = await fetch('/api/auth/me');
+				return `${response.status} ${await response.text()}`;
+			}).catch(String);
+			throw new Error(`Not signed in, at ${page.url()}, showing "${await page.locator('body').innerText()}", `
+				+ `/api/auth/me answering ${me}. ${error.message}`);
+		}
 		return { offered, signedInAs: (await signedIn.textContent()).slice('Signed in as '.length).toLowerCase(),
 			at: new URL(page.url()).origin };
 	},

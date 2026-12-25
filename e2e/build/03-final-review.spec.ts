@@ -2,7 +2,7 @@
 // AWS connected as the person's administrator, the account still on AWS's Free
 // plan. Nothing is attacked yet.
 
-import { expect, test } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { allow, stage } from './stages';
@@ -18,6 +18,7 @@ import {
 	GUIDE,
 	HEADING,
 	HEADING_TESTED,
+	HOSTING_SETTINGS,
 	HOME_TEST,
 	LIVE,
 	LIVE_ADDRESS,
@@ -33,12 +34,14 @@ import {
 	attackRule,
 	awsSignIn,
 	control,
+	domainAsked,
 	git,
 	inContainer,
 	keepAwsAddress,
 	nextRunEnded,
 	noMockFailures,
 	opened,
+	pipelineControl,
 	projects,
 	releaseState,
 	reviewOf,
@@ -213,7 +216,7 @@ stage('final-review', () => {
 		await expect(page.locator('.ai-answer').last()).toHaveText(LIVE, { timeout: 30_000 });
 		const live = (await (await request.get(`${ASSISTANT}/api/release/live`)).json()) as { address: string; administratorNeeded: boolean };
 		expect(live, 'Sign in was added, with no administrator yet, served as deployed, as AWS Emulator has no hosting')
-			.toEqual({ address: LIVE_ADDRESS, administratorNeeded: true });
+			.toMatchObject({ address: LIVE_ADDRESS, administratorNeeded: true });
 
 		// It has sign in, so the person chooses its first administrator, which only they see
 		const administrator = page.locator('.first-administrator');
@@ -227,7 +230,7 @@ stage('final-review', () => {
 		await administrator.getByRole('button', { name: 'Add' }).click();
 		await expect(administrator).toHaveCount(0, { timeout: 600_000 });
 		expect(await (await request.get(`${ASSISTANT}/api/release/live`)).json())
-			.toEqual({ address: live.address, administratorNeeded: false });
+			.toMatchObject({ address: live.address, administratorNeeded: false });
 		{
 			// Never given the AI
 			const said = JSON.stringify((await (await request.get(`${CONTROL}/record`)).json()).turns);
@@ -275,5 +278,94 @@ stage('final-review', () => {
 		expect(JSON.parse(readFileSync(join(named, 'changes', id, 'security.json'), 'utf8')).findings).toHaveLength(1);
 		// Started again for the person as it went live
 		await tried(page, request, GOOD_MORNING);
+	});
+
+	/** The account upgraded, and the release looking good, as far as choosing where it is found. */
+	async function toDomain(page: Page, request: APIRequestContext) {
+		await request.post(`${AWS_CONTROL}/control/upgrade`);
+		await page.goto(ASSISTANT);
+		await expect(page.getByText(READY)).toBeVisible({ timeout: 60_000 });
+		const id = (await projects(request)).change.id;
+		await control(request, '/rules', { rules: [attackRule(id, [], []), ...RULES] });
+		const before = (await releaseState(request)).run;
+		await page.getByRole('button', { name: 'Looks good, release' }).click();
+		await domainAsked(page, request);
+		return before;
+	}
+
+	/** The hosting's settings, as committed on a branch. */
+	function hosting(branch: string) {
+		return git(join(DEV as string, NAMED), 'show', `${branch}:${HOSTING_SETTINGS}`);
+	}
+
+	test('goes live at a domain the person has, once its name servers are set where they bought it', async ({ page, request }) => {
+		allow(1_800_000);
+		const before = await toDomain(page, request);
+		const named = join(DEV as string, NAMED);
+		const choice = page.locator('.domain-choice');
+		await expect(choice.locator('.domain-costs')).toContainText('costs up to 50 US cents a month');
+		await choice.getByRole('button', { name: 'Use a domain I have' }).click();
+
+		// An address is not a domain
+		await choice.getByLabel('Domain name').fill('https://bloom-shop.com/');
+		await choice.getByRole('button', { name: 'Use it' }).click();
+		await expect(choice.getByText('Give a domain name such as bloom-shop.com, without https:// or anything after it.'))
+			.toBeVisible({ timeout: 120_000 });
+
+		// Told the name servers to set, with a bar that keeps moving, nothing yet kept
+		await choice.getByLabel('Domain name').fill('Bloom-Shop.com');
+		await choice.getByRole('button', { name: 'Use it' }).click();
+		await expect(choice.getByText('Where you bought bloom-shop.com, set its name servers to these four.'))
+			.toBeVisible({ timeout: 120_000 });
+		await expect(choice.getByRole('progressbar', { name: 'Waiting for the name servers' })).toBeVisible();
+		const servers = await choice.locator('.name-servers li').allTextContents();
+		expect(servers).toHaveLength(4);
+		expect(git(named, 'status', '--porcelain', '--', 'app')).toEqual([]);
+
+		// Continued before it is chosen, so asked again
+		await page.getByRole('button', { name: 'Continue release', exact: true }).click();
+		await expect.poll(async () => (await releaseState(request)).outcome, { timeout: 30_000, intervals: [200] }).not.toBe('paused');
+		await expect.poll(async () => (await releaseState(request)).status, { timeout: 120_000 }).toBe('domain_needed');
+		await expect.poll(async () => (await releaseState(request)).outcome, { timeout: 120_000 }).toBe('paused');
+
+		// The same name servers, as its zone is made once
+		await choice.getByRole('button', { name: 'Use a domain I have' }).click();
+		await choice.getByLabel('Domain name').fill('bloom-shop.com');
+		await choice.getByRole('button', { name: 'Use it' }).click();
+		await expect(choice.locator('.name-servers li')).toHaveText(servers, { timeout: 120_000 });
+
+		// Set where they bought it, which the page finds by itself
+		pipelineControl('name-servers', { domain: 'bloom-shop.com', servers });
+		await expect(choice.locator('.domain-chosen'))
+			.toHaveText('Your application will be found at https://bloom-shop.com. Press Continue release.', { timeout: 180_000 });
+		expect(git(named, 'log', '-1', '--format=%s', 'release')).toEqual(['Publish at https://bloom-shop.com']);
+
+		// Live, its domain on main, so every computer of the team releases to it
+		await page.getByRole('button', { name: 'Continue release', exact: true }).click();
+		expect(await nextRunEnded(request, before)).toMatchObject({ outcome: 'live', stage: 'ready' });
+		expect(hosting('main')).toEqual([expect.stringMatching(/^domain\.zone=[A-Z0-9]+$/), 'domain=bloom-shop.com']);
+	});
+
+	test('takes a domain bought through AWS, once the person bought it', async ({ page, request }) => {
+		allow(1_800_000);
+		await toDomain(page, request);
+		const named = join(DEV as string, NAMED);
+		const choice = page.locator('.domain-choice');
+		await choice.getByRole('button', { name: 'Buy a domain through AWS' }).click();
+		await choice.getByLabel('Domain name').fill('petal-shop.com');
+		await choice.getByRole('button', { name: 'Use it' }).click();
+		const notBought = choice.getByText('petal-shop.com is not bought yet.');
+		await expect(notBought).toBeVisible({ timeout: 120_000 });
+		expect(git(named, 'status', '--porcelain', '--', 'app')).toEqual([]);
+
+		// Bought in the AWS window, which makes its hosted zone
+		pipelineControl('buy-domain', { domain: 'petal-shop.com' });
+		await choice.getByRole('button', { name: 'Check again' }).click();
+		await expect(choice.locator('.domain-chosen'))
+			.toHaveText('Your application will be found at https://petal-shop.com. Press Continue release.', { timeout: 120_000 });
+		expect(git(named, 'log', '-1', '--format=%s', 'release')).toEqual(['Publish at https://petal-shop.com']);
+		expect(hosting('release')).toEqual([expect.stringMatching(/^domain\.zone=[A-Z0-9]+$/), 'domain=petal-shop.com']);
+		expect(await releaseState(request), 'Carried on only when they press Continue release')
+			.toMatchObject({ outcome: 'paused', status: 'domain_needed' });
 	});
 });
