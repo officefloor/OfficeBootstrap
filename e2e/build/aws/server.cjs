@@ -128,6 +128,14 @@ function costs(operation, input) {
 		case 'DeleteNotification':
 			state.emails = state.emails.filter((each) => !same(input.Notification)(each));
 			return {};
+		case 'CreateSubscriber':
+			state.emails.find(same(input.Notification)).Subscribers.push(input.Subscriber);
+			return {};
+		case 'DeleteSubscriber': {
+			const emailed = state.emails.find(same(input.Notification));
+			emailed.Subscribers = emailed.Subscribers.filter((each) => each.Address !== input.Subscriber.Address);
+			return {};
+		}
 		case 'DescribeBudgetPerformanceHistory':
 			return { BudgetPerformanceHistory: { BudgetedAndActualAmountsList: state.history.map((each) => ({
 				ActualAmount: { Amount: each.spent, Unit: 'USD' }, TimePeriod: { Start: Date.parse(each.month) / 1000 }
@@ -141,6 +149,9 @@ function costs(operation, input) {
 		case 'CreateAnomalySubscription':
 			state.watched.push({ ...input.AnomalySubscription, SubscriptionArn: 'arn:aws:ce::000000000000:anomalysubscription/stand-in' });
 			return { SubscriptionArn: 'arn:aws:ce::000000000000:anomalysubscription/stand-in' };
+		case 'UpdateAnomalySubscription':
+			Object.assign(state.watched.find((each) => each.SubscriptionArn === input.SubscriptionArn), { Subscribers: input.Subscribers });
+			return { SubscriptionArn: input.SubscriptionArn };
 		case 'GetAccountPlanState':
 			return { accountId: '000000000000', accountPlanType: state.accountPlan, accountPlanStatus: 'ACTIVE' };
 		case 'GetFreeTierUsage':
