@@ -284,7 +284,7 @@ Release, `.github/workflows/release.yml`, run by hand on `main`, releases the ve
 5. A draft release is created with every file attached, and tagged.
 6. Only then is it published, so nobody ever gets half a release.
 7. The site is published from the released commit, and every older generation is asked to upgrade.
-8. Development moves to the next patch, such as `0.2.1-SNAPSHOT`.
+8. Development moves to the next patch, such as `0.2.1-SNAPSHOT`, once the native builds pass on it. GitHub having no Mac free fails only this step, so run that job again.
 
 A version with a hyphen, such as `0.2.0-rc1`, set as the revision first, is published as a pre-release, which GitHub's "latest" skips. It publishes only the program, not the site, as people never download it.
 
@@ -357,7 +357,8 @@ A release moves through three steps, each its own deliberate act:
 * **What people get is pinned.** OfficeAssistant's image contains OfficeBuild, whose version is the platform BOM's version, so the configuration's pinned image also pins the components applications start from. See OfficeBuild's design.
 * **The template moves forward on its own,** with Dependabot, released and tagged by its own job. The platform is locked to the template's latest release as the platform is released, once its versions shared with the platform, such as Playwright, agree. So the template reaches people only with the monthly upgrade carrying that platform. See The template in OfficeBuild's design.
 * **Only releases are published to the registry.** To try a change on this computer, build the image locally into the container cache, with each repository's `build-image.sh`.
-* **Each build of `main` keeps its image as an artifact**, for Intel, named with the version in development, such as `officeassistant-0.1.1`, for 90 days. Running a repository's Image workflow by hand on `main` builds it again, quickly when its tests are skipped. The release job builds the next version's artifact itself, as a push by a workflow starts no other workflow.
+* **Each build of `main` keeps its image as an artifact**, for Intel, named with the version in development, such as `officeassistant-0.1.1`, for 90 days. Running a repository's Image workflow by hand on `main` builds it again, quickly when its tests are skipped. The release job starts that build for the next version itself, as a push by a workflow starts no other workflow.
+* **`main` takes only a commit its checks passed on,** a release's own among them. So each release job puts the next version on a branch of its own, starts the checks there, and moves `main` to it once they pass, with `.github/to-main.sh`. Should they fail, the release is still out, and `main` is as it was, so fix `main` and run that job again.
 * **Development pins the next versions.** OfficeBootstrap's configuration names the version each image is developing, such as `officeassistant:0.1.1`, as soon as work needs it. Its end to end tests in CI put each pinned image into the container cache with `e2e/fetch-image.sh`: a released image is pulled from the registry, and one not yet released is loaded from the newest artifact of its repository's builds of `main`. Released comes first, as an artifact built before the release may still be kept. With neither, the tests fail, saying which Image workflow to run. Images not being changed stay at their released versions, so they are pulled.
 * **Reading another repository's artifacts needs a token.** A workflow's own token reads only its own repository's. OfficeBootstrap keeps a fine-grained token with read access to the Actions of the image repositories as the secret `IMAGE_ARTIFACTS_TOKEN`.
 * **A version with a hyphen**, such as `0.2.0-rc1`, is a release candidate. It never becomes `latest`.
