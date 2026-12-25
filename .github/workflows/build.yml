@@ -513,7 +513,8 @@ jobs:
       # asks Apple online when it is first opened. Wrapping it in an .app,
       # which can be stapled, is the next step.
       - name: Notarise for Mac
-        if: github.event_name == 'workflow_dispatch'
+        # Not the next version a release starts this on, before it goes onto main
+        if: github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/heads/release/')
         timeout-minutes: 70
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}

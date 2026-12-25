@@ -13,7 +13,8 @@
 #   4. Publishes the release, then the site from the released commit, with its
 #      configuration signed under the current generation, then asks every older
 #      generation to upgrade, now there is a program to upgrade to
-#   5. Moves development to the next patch, such as 0.2.1-SNAPSHOT
+#   5. Moves development to the next patch, such as 0.2.1-SNAPSHOT, once the
+#      native builds pass on it, as main takes nothing else
 #
 # A release candidate publishes only the program, as it is never the latest
 # that people download. Make the key with New key first.
@@ -195,13 +196,19 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # Starts the checks on the commit, and says on it that they passed, as main
+      # takes only what they passed on
+      actions: write
+      statuses: write
     steps:
       - uses: actions/checkout@v7
         with:
           ref: main
+          fetch-depth: 0
 
-      - name: Next version
+      - name: Next version, once the native builds pass on it
         env:
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           IFS=. read -r MAJOR MINOR PATCH <<< "$VERSION"
@@ -215,4 +222,5 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git commit --quiet --message "Develop $NEXT, after releasing $VERSION" pom.xml
-          git push origin HEAD:main
+          .github/to-main.sh "release/$NEXT" build.yml \
+            'Native linux-x64' 'Native windows-x64' 'Native macos-arm64' 'Native macos-x64'
