@@ -331,6 +331,11 @@ jobs:
 
       - uses: ./.github/actions/maven-central
 
+      # Before the template is packed, as this puts the plugin's checksum in the
+      # template's lock file, and pnpm refuses any other
+      - name: Start the local registry, with the Vite plugin
+        run: .deps/OfficeCloud/frontend/vite-plugin/install-local.sh --skip-tests
+
       - name: Build what is not yet published
         run: |
           REPOSITORY=${{ runner.temp }}/unpublished-m2
@@ -339,9 +344,6 @@ jobs:
           mvn -B -ntp -f .deps/OfficeAuthentication/pom.xml install -DskipTests -Dmaven.repo.local=$REPOSITORY
           mvn -B -ntp -f .deps/OfficeBuild/bom/pom.xml install -DskipTests -Dmaven.repo.local=$REPOSITORY
           mvn -B -ntp -f .deps/OfficeTemplate/release/pom.xml install -Dmaven.repo.local=$REPOSITORY
-
-      - name: Start the local registry, with the Vite plugin
-        run: .deps/OfficeCloud/frontend/vite-plugin/install-local.sh --skip-tests
 
       # The release pipeline's build image, which the stand in for CodePipeline deploys with
       - name: Build the release pipeline's build image
