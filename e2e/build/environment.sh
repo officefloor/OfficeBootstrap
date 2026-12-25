@@ -140,13 +140,19 @@ start() {
 	chmod 0777 "$USER_FOLDER" "$USER_FOLDER/.aws" "$USER_FOLDER/.aws/emulator" "$DEV_FOLDER"
 
 	# Otherwise what is not yet published, from the Maven repository named, as CI
-	# builds it: the template the first project is seeded from, and OfficeBuild and
-	# OfficeCloud, which build and run it
-	if [[ "$LOCAL" != true && -n "${OFFICEASSISTANT_UNPUBLISHED_REPOSITORY:-}" ]]; then
-		mkdir -p "$USER_FOLDER/.m2/repository/net/officefloor"
-		cp -r "$OFFICEASSISTANT_UNPUBLISHED_REPOSITORY/net/officefloor/build" \
-			"$OFFICEASSISTANT_UNPUBLISHED_REPOSITORY/net/officefloor/cloud" \
-			"$USER_FOLDER/.m2/repository/net/officefloor/"
+	# builds it: the template the first project is seeded from, and all that builds
+	# and runs it. Everything of ours is copied, whichever repository it is from, so
+	# a new one is never left out, except the tutorials. Copied once, as a wipe keeps
+	# it, and OfficeAssistant's own user has since written there
+	local ours="$USER_FOLDER/.m2/repository/net/officefloor"
+	if [[ "$LOCAL" != true && -n "${OFFICEASSISTANT_UNPUBLISHED_REPOSITORY:-}" && ! -e "$ours" ]]; then
+		mkdir -p "$ours"
+		local built
+		for built in "$OFFICEASSISTANT_UNPUBLISHED_REPOSITORY"/net/officefloor/*; do
+			if [[ "${built##*/}" != tutorial ]]; then
+				cp -r "$built" "$ours/"
+			fi
+		done
 		chmod -R a+rwX "$USER_FOLDER/.m2"
 	fi
 
