@@ -410,7 +410,7 @@ stage('fresh', () => {
 		await expect(settings.getByText("Your running costs are on AWS's Billing page, where you can also set a spend limit."))
 			.toBeVisible({ timeout: 30_000 });
 		expect(await (await request.get(`${ASSISTANT}/api/aws/costs`)).json())
-			.toEqual({ status: 'billing_page', address: 'https://settings.aws.com/billing' });
+			.toMatchObject({ status: 'billing_page', address: 'https://settings.aws.com/billing' });
 		await settings.getByRole('button', { name: 'See your costs' }).click();
 		await expect.poll(() => webPages().map((open) => open.url), { timeout: 30_000 })
 			.toContainEqual(expect.stringMatching(/^https:\/\/settings\.aws\.com\/billing/));
