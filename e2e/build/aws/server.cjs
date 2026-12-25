@@ -32,7 +32,12 @@
 //   POST /control/state    sets all of that again, as a stage is restored, or
 //                          with {"freePlans":3}, the CloudFront Free plans
 //                          the account already has, or {"sessionSeconds":30},
-//                          how long each session's keys last
+//                          how long each session's keys last, or
+//                          {"spent":{"actual":"3.22"}}, what AWS says was spent
+//
+// It also stands in for the account's costs, under /costs, as OfficeAssistant
+// asks there of its Budget, its watch for unusual spending and its free
+// allowances. The account has no Budget until OfficeAssistant makes one.
 //
 // Usage: node server.cjs
 const http = require('node:http');
@@ -45,7 +50,8 @@ const NEW_SIGN_UP = 'arn:aws:sts::000000000000:assumed-role/AccountFullAccessRol
 
 const state = {
 	signedIn: false, opened: 0, sessions: 0, accountPlan: 'FREE', planAsked: 0,
-	asRoot: false, asNew: false, rootSessions: 0, revoked: 0, cookieSent: [], ended: false, freePlans: 0, sessionSeconds: 3600
+	asRoot: false, asNew: false, rootSessions: 0, revoked: 0, cookieSent: [], ended: false, freePlans: 0, sessionSeconds: 3600,
+	budget: null, emails: [], watched: [], spent: null, history: [], allowances: []
 };
 
 function send(response, status, type, content) {
@@ -95,6 +101,55 @@ function body(request) {
 	});
 }
 
+// The account's costs, as AWS answers each operation. Null when it has no Budget
+function costs(operation, input) {
+	const same = (notification) => (each) => each.Notification.NotificationType === notification.NotificationType
+		&& each.Notification.Threshold === notification.Threshold;
+	switch (operation) {
+		case 'DescribeBudget':
+			return state.budget && { Budget: { ...state.budget, ...(state.spent && { CalculatedSpend: {
+				ActualSpend: { Amount: state.spent.actual, Unit: 'USD' },
+				ForecastedSpend: { Amount: state.spent.forecast, Unit: 'USD' }
+			} }) } };
+		case 'CreateBudget':
+			state.budget = input.Budget;
+			state.emails = input.NotificationsWithSubscribers;
+			return {};
+		case 'UpdateBudget':
+			state.budget = input.NewBudget;
+			return {};
+		case 'DescribeNotificationsForBudget':
+			return { Notifications: state.emails.map((each) => each.Notification) };
+		case 'DescribeSubscribersForNotification':
+			return { Subscribers: state.emails.find(same(input.Notification)).Subscribers };
+		case 'CreateNotification':
+			state.emails.push({ Notification: input.Notification, Subscribers: input.Subscribers });
+			return {};
+		case 'DeleteNotification':
+			state.emails = state.emails.filter((each) => !same(input.Notification)(each));
+			return {};
+		case 'DescribeBudgetPerformanceHistory':
+			return { BudgetPerformanceHistory: { BudgetedAndActualAmountsList: state.history.map((each) => ({
+				ActualAmount: { Amount: each.spent, Unit: 'USD' }, TimePeriod: { Start: Date.parse(each.month) / 1000 }
+			})) } };
+		case 'GetAnomalySubscriptions':
+			return { AnomalySubscriptions: state.watched };
+		case 'GetAnomalyMonitors':
+			return { AnomalyMonitors: [] };
+		case 'CreateAnomalyMonitor':
+			return { MonitorArn: 'arn:aws:ce::000000000000:anomalymonitor/stand-in' };
+		case 'CreateAnomalySubscription':
+			state.watched.push({ ...input.AnomalySubscription, SubscriptionArn: 'arn:aws:ce::000000000000:anomalysubscription/stand-in' });
+			return { SubscriptionArn: 'arn:aws:ce::000000000000:anomalysubscription/stand-in' };
+		case 'GetAccountPlanState':
+			return { accountId: '000000000000', accountPlanType: state.accountPlan, accountPlanStatus: 'ACTIVE' };
+		case 'GetFreeTierUsage':
+			return { freeTierUsages: state.allowances };
+		default:
+			throw new Error(`Not stood in for: ${operation}`);
+	}
+}
+
 http
 	.createServer(async (request, response) => {
 		const url = new URL(request.url, `http://${request.headers.host}`);
@@ -136,6 +191,9 @@ http
 				refreshToken: `refresh-${state.sessions}`,
 				idToken: identity
 			});
+		} else if (request.method === 'POST' && url.pathname.startsWith('/costs')) {
+			const answer = costs(request.headers['x-amz-target'].split('.').pop(), JSON.parse((await body(request)) || '{}'));
+			json(response, answer ? 200 : 400, answer ?? { __type: 'NotFoundException', message: 'No budget' });
 		} else if (request.method === 'POST' && request.headers['x-amz-target'] === 'AWSFreeTierService.GetAccountPlanState') {
 			// The account plan, as AWS's Free Tier API answers
 			await body(request);
@@ -176,6 +234,7 @@ http
 			state.ended = false;
 			state.freePlans = 0;
 			state.sessionSeconds = 3600;
+			Object.assign(state, { budget: null, emails: [], watched: [], spent: null, history: [], allowances: [] });
 			for (const key of Object.keys(state)) {
 				if (key in given) {
 					state[key] = given[key];

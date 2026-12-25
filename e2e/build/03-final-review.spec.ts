@@ -46,7 +46,9 @@ import {
 	releaseState,
 	reviewOf,
 	send,
-	tried
+	tried,
+	BUDGET_EMAIL,
+	setBudget
 } from './support';
 
 stage('final-review', () => {
@@ -200,6 +202,26 @@ stage('final-review', () => {
 		expect(await releaseState(request)).toMatchObject({ stage: 'going_live', outcome: 'paused', status: 'no_free_plan_left' });
 		await request.post(`${AWS_CONTROL}/control/state`, { data: { freePlans: 2 } });
 		await page.getByRole('button', { name: 'Continue release', exact: true }).click();
+		// Then for their running budget, as their account has none, with nothing yet
+		// set up. AWS can not say where to email, so the person gives it.
+		await expect.poll(async () => (await releaseState(request)).status, { timeout: 120_000 }).toBe('budget_needed');
+		expect(await awsSignIn(request)).toMatchObject({ budget: null });
+		const budget = page.locator('.budget-choice');
+		await budget.getByLabel('US dollars a month').fill('ten');
+		await budget.getByLabel('Your email address').fill(BUDGET_EMAIL);
+		await budget.getByRole('button', { name: 'Set budget' }).click();
+		await expect(budget.getByText('Give an amount in dollars, such as 10 or 25.50.')).toBeVisible({ timeout: 30_000 });
+		await budget.getByLabel('US dollars a month').fill('10');
+		await setBudget(page);
+		const emailed = [{ SubscriptionType: 'EMAIL', Address: BUDGET_EMAIL }];
+		expect(await awsSignIn(request)).toMatchObject({
+			budget: { BudgetName: 'OfficeAssistant', BudgetLimit: { Amount: '10', Unit: 'USD' }, TimeUnit: 'MONTHLY' },
+			emails: [
+				{ Notification: { NotificationType: 'ACTUAL', Threshold: 80 }, Subscribers: emailed },
+				{ Notification: { NotificationType: 'FORECASTED', Threshold: 100 }, Subscribers: emailed }
+			],
+			watched: [{ SubscriptionName: 'OfficeAssistant', Frequency: 'DAILY' }]
+		});
 		// Then it pauses for the person to choose where it is found, as it is the first release
 		await keepAwsAddress(page, request);
 		// Going live's steps counted as one, the pipeline's parts set up and the deploy's steps together
@@ -209,9 +231,9 @@ stage('final-review', () => {
 		// for CodePipeline, deploying with the release pipeline's build image
 		expect(await nextRunEnded(request, reviewedRun)).toMatchObject({ outcome: 'live', stage: 'ready' });
 		// Asked as it reached going live, again as continued too soon, then as
-		// continued once upgraded, then with a Free plan left, and once more as
-		// continued once the domain is chosen
-		expect(await awsSignIn(request)).toMatchObject({ accountPlan: 'PAID', planAsked: asked + 5 });
+		// continued once upgraded, then with a Free plan left, then as continued
+		// once the budget is set, and once more once the domain is chosen
+		expect(await awsSignIn(request)).toMatchObject({ accountPlan: 'PAID', planAsked: asked + 6 });
 		await expect(page.getByRole('button', { name: "Open AWS's sign in again" })).toHaveCount(0);
 		await expect(page.locator('.ai-answer').last()).toHaveText(LIVE, { timeout: 30_000 });
 		const live = (await (await request.get(`${ASSISTANT}/api/release/live`)).json()) as { address: string; administratorNeeded: boolean };

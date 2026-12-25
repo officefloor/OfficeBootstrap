@@ -9,6 +9,8 @@ import { wordsOf } from './coverage';
 import { allow, stage } from './stages';
 import {
 	ASSISTANT,
+	AWS_CONTROL,
+	BUDGET_EMAIL,
 	CHANGE_ID,
 	CONTAINER,
 	CONTROL,
@@ -23,6 +25,8 @@ import {
 	addAdministrator,
 	answered,
 	application,
+	awsSignIn,
+	calls,
 	control,
 	git,
 	pipelineControl,
@@ -34,6 +38,58 @@ import {
 } from './support';
 
 stage('released', () => {
+	test('shows what the account costs against its budget, and the AI explains what is growing', async ({ page, request }) => {
+		await control(request, '/rules', { rules: [{
+			name: 'costs', match: 'what their application costs to run',
+			reply: 'You are spending more, as more people use your shop.', mcp: [{ name: 'costs', arguments: {} }]
+		}, ...RULES] });
+		await page.goto(ASSISTANT);
+		await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeEnabled({ timeout: 60_000 });
+
+		// Read again as the budget is set, as AWS is otherwise asked once a day
+		const thisMonth = new Date(new Date().toISOString().slice(0, 7) + '-01T00:00:00Z');
+		const lastMonth = new Date(thisMonth);
+		lastMonth.setUTCMonth(lastMonth.getUTCMonth() - 1);
+		await request.post(`${AWS_CONTROL}/control/state`, { data: {
+			...(await awsSignIn(request)),
+			spent: { actual: '3.22', forecast: '7' },
+			history: [{ month: lastMonth.toISOString(), spent: '2.5' }],
+			allowances: [
+				{ service: 'AWS Lambda', description: 'Requests', actualUsageAmount: 500, forecastedUsageAmount: 860, limit: 1000, unit: 'Requests' },
+				{ service: 'Amazon DynamoDB', description: 'Storage', actualUsageAmount: 1, forecastedUsageAmount: 2, limit: 25, unit: 'GB' }
+			]
+		} });
+		expect(await (await request.post(`${ASSISTANT}/api/aws/costs/budget`, { data: { amount: '10', email: BUDGET_EMAIL } })).json())
+			.toEqual({ status: 'set' });
+		await expect(page.getByText('What your website costs to run is in Settings, with See your costs.')).toBeVisible({ timeout: 30_000 });
+		await page.getByRole('button', { name: 'Settings' }).click();
+		const costs = page.getByRole('dialog', { name: 'Settings' }).locator('.aws-costs');
+		await costs.getByText('See your costs').click();
+		await expect(costs.locator('.cost-spent')).toContainText('$3.22 billed since 1 ', { timeout: 30_000 });
+		await expect(costs.getByText('Within your $10 budget')).toBeVisible();
+		await expect(costs.locator('.cost-months tr')).toHaveCount(1);
+		await expect(costs.locator('.cost-months')).toContainText('$2.50');
+		await expect(costs.locator('.cost-allowances li')).toHaveText([
+			'AWS Lambda: 86% of what is free expected to be used this month Getting close to the free limit',
+			'Amazon DynamoDB: 8% of what is free expected to be used this month'
+		]);
+
+		// The amount changed, still emailing where it did
+		await costs.getByRole('button', { name: 'Change your $10 budget' }).click();
+		await costs.getByLabel('US dollars a month').fill('5');
+		await costs.getByRole('button', { name: 'Set budget' }).click();
+		await expect(costs.getByText('Expected to pass your $5 budget this month')).toBeVisible({ timeout: 60_000 });
+		const aws = await awsSignIn(request) as unknown as { budget: { BudgetLimit: { Amount: string } }; emails: { Subscribers: { Address: string }[] }[] };
+		expect(aws.budget.BudgetLimit.Amount).toBe('5');
+		expect(aws.emails.map((each) => each.Subscribers.map((to) => to.Address))).toEqual([[BUDGET_EMAIL], [BUDGET_EMAIL]]);
+
+		// The AI reads the same figures, never asking AWS, and starts no change
+		await costs.getByRole('button', { name: 'Ask the AI about this' }).click();
+		await expect(costs.locator('.cost-advice')).toHaveText('You are spending more, as more people use your shop.', { timeout: 60_000 });
+		expect(await calls(request, 'costs')).toEqual([['costs', 'read', false]]);
+		expect((await projects(request)).change.stage).toBe('released');
+	});
+
 	test('starts the next change, with the lighter questions, in a new conversation', async ({ page, request }) => {
 		await page.goto(ASSISTANT);
 		await expect(page.getByRole('textbox', { name: 'Your prompt' })).toBeEnabled({ timeout: 60_000 });

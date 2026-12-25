@@ -969,10 +969,30 @@ export function releaseRules(id: string, tests: { path: string; content: string 
 /** Where the application's domain is kept, with its code, in the hosting's settings. */
 export const HOSTING_SETTINGS = 'app/src/main/resources/officecloud/lambda.properties';
 
-/** Going live pauses at the first release, for the person to choose where their application is found. */
+/** Where AWS emails about the running budget, typed by the person. */
+export const BUDGET_EMAIL = 'owner@bloom-shop.com';
+
+/** The person sets the running budget suggested, then carries on. */
+export async function setBudget(page: Page) {
+	const choice = page.locator('.budget-choice');
+	await expect(choice.getByLabel('US dollars a month')).toHaveValue('10', { timeout: 30_000 });
+	await choice.getByLabel('Your email address').fill(BUDGET_EMAIL);
+	await choice.getByRole('button', { name: 'Set budget' }).click();
+	await expect(page.getByText('Your budget is $10 a month. Press Continue release.')).toBeVisible({ timeout: 60_000 });
+	await page.getByRole('button', { name: 'Continue release', exact: true }).click();
+}
+
+/**
+ * Going live pauses at the first release, for the person to choose where their
+ * application is found, having first set their running budget, asked for once.
+ */
 export async function domainAsked(page: Page, request: APIRequestContext) {
 	await expect.poll(async () => (await releaseState(request)).status, { timeout: 1_200_000, intervals: [2_000] })
-		.toBe('domain_needed');
+		.toMatch(/^(budget|domain)_needed$/);
+	if ((await releaseState(request)).status === 'budget_needed') {
+		await setBudget(page);
+	}
+	await expect.poll(async () => (await releaseState(request)).status, { timeout: 120_000 }).toBe('domain_needed');
 	expect(await releaseState(request)).toMatchObject({ stage: 'going_live', outcome: 'paused' });
 	await expect(page.locator('.ai-answer', { hasText: DOMAIN_GUIDE })).toHaveCount(1, { timeout: 60_000 });
 }
