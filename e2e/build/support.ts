@@ -555,21 +555,38 @@ export async function control(request: APIRequestContext, path: string, data?: u
 	expect(response.ok(), `${path} answered ${response.status()}`).toBe(true);
 }
 
-/** Sends a prompt, confirming the page shows it is working until the answer comes. */
+/**
+ * Notes from now on whether the page shows OfficeAssistant is working, and
+ * whether the prompt can not be used, however briefly. The mock can answer
+ * between two looks at the page, so looking for them after could miss them.
+ */
+async function noteWorking(page: Page) {
+	await page.evaluate(() => {
+		const noted = { working: false, disabled: false };
+		const look = () => {
+			noted.working ||= !!document.querySelector('[role="progressbar"][aria-label="OfficeAssistant is working"]')
+				?.checkVisibility();
+			noted.disabled ||= !!document.querySelector('.prompt-input:disabled')?.checkVisibility();
+		};
+		new MutationObserver(look).observe(document.body, { subtree: true, childList: true, attributes: true });
+		(window as unknown as { noted: typeof noted }).noted = noted;
+	});
+}
+
+/** Sends a prompt, confirming the page showed it was working until the answer came. */
 export async function send(page: Page, text: string) {
 	const prompt = page.getByRole('textbox', { name: 'Your prompt' });
 	await prompt.fill(text);
+	await noteWorking(page);
 	await page.getByRole('button', { name: 'Send' }).click();
 
 	// Shown as said, on the person's side, and the box empties, as a message
 	// does. It can not be used while OfficeAssistant works.
 	await expect(page.locator('.person-said').last()).toHaveText(text);
-	// Or already open again to answer a question the mock asked at once
-	await expect(page.locator('.prompt-input:disabled').or(page.locator('.ai-question'))).toBeVisible();
 	await expect(prompt).toHaveValue('');
-	// Working, or already asking, as the mock can ask before the page next looks
-	await expect(page.getByRole('progressbar', { name: 'OfficeAssistant is working' })
-		.or(page.locator('.ai-question'))).toBeVisible();
+	await expect.poll(() => page.evaluate(() => (window as unknown as { noted: unknown }).noted),
+		{ message: 'The page shows it is working, and the prompt can not be used' })
+		.toEqual({ working: true, disabled: true });
 }
 
 /** Fails at once with what the mock AI could not do, such as call OfficeBuild. */

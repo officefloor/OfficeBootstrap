@@ -189,7 +189,11 @@ start() {
 	docker run --detach --name "$AWS" --network "$NETWORK" \
 		--network-alias signin.aws.test --publish 127.0.0.1:17880:8080 \
 		--volume "$PWD/e2e/build/aws:/aws:ro" --entrypoint node \
-		"$E2E_ASSISTANT" /aws/server.cjs > /dev/null
+		"$E2E_ASSISTANT" /aws/server.cjs > /dev/null || {
+		echo "The stand in for AWS's sign in did not start. What uses its port 17880:" >&2
+		ss --all --numeric --tcp --processes 'sport = :17880' >&2 || true
+		exit 1
+	}
 
 	beside
 }

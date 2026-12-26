@@ -351,6 +351,13 @@ jobs:
           OFFICEBUILD_M2: ${{ runner.temp }}/unpublished-m2
         run: .deps/OfficeBuild/build-image/build.sh
 
+      # The ports the test publishes, so no outgoing connection is given one of
+      # them first, which leaves its container unable to start
+      - name: Keep the test's ports free
+        run: |
+          sysctl net.ipv4.ip_local_port_range
+          sudo sysctl -w net.ipv4.ip_local_reserved_ports=14502,17878,17880
+
       - name: Run end to end
         env:
           OFFICEBOOTSTRAP: ${{ github.workspace }}/target/officebootstrap
