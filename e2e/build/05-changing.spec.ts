@@ -447,6 +447,20 @@ stage('changing', () => {
 			}
 			expect(ended).toMatchObject({ outcome: 'went_back', stage: back.stage, status: back.status });
 			await expect(page.locator('.ai-error').last()).toHaveText(await wordsOf(`release.${back.stage}/${back.status}`));
+			// The conversation says why the stage or its tests are done again, each time they are
+			const oneOff = /^Not every test passed\. Running them once more/;
+			const fixing = (failed: string, tries: number) => new RegExp(`^${failed}.+ Try ${tries} of 3\\.$`);
+			// Its one follow up is said in the try, then again as the next try starts
+			const others = back.status === 'not_fixed'
+				? [/so your AI is fixing it\.$/, fixing('The security check found', 2), fixing('The security check found', 3)]
+				: [/ Try 2 of 3\.$/, / Try 3 of 3\.$/];
+			const notices: Record<string, RegExp[]> = {
+				check_failed: [oneOff, fixing('The tests still did not pass', 2), oneOff, fixing('The tests still did not pass', 3), oneOff],
+				quality_failed: [fixing('The tests passed, but the code', 2), fixing('The tests passed, but the code', 3)]
+			};
+			if (notices[back.status] || back.stage === 'security') {
+				await expect(page.locator('.release-notice')).toHaveText(notices[back.status] ?? others);
+			} // else the mock's try is over within the second the page reads it in
 			if (back.stage === 'security') {
 				// Made again cleanly before, so kept, to be tried
 				await expect(page.getByRole('button', { name: 'Release', exact: true })).toBeVisible({ timeout: 600_000 });
