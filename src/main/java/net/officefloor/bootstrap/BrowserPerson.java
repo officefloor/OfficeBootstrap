@@ -75,7 +75,7 @@ public class BrowserPerson implements Person, AutoCloseable {
 	/**
 	 * Current heading.
 	 */
-	private String heading = "Getting OfficeAssistant ready";
+	private String heading = "Getting Office Assistant ready";
 
 	/**
 	 * Lines told.
@@ -221,8 +221,8 @@ public class BrowserPerson implements Person, AutoCloseable {
 			String method = exchange.getRequestMethod();
 			if ("GET".equals(method) && name.isEmpty()) {
 				send(exchange, 200, "text/html; charset=utf-8", resource("page.html"));
-			} else if ("GET".equals(method) && name.equals("officefloor-banner.png")) {
-				send(exchange, 200, "image/png", resource("officefloor-banner.png"));
+			} else if ("GET".equals(method) && name.equals("OfficeFloorLogo.svg")) {
+				send(exchange, 200, "image/svg+xml", resource("OfficeFloorLogo.svg"));
 			} else if ("GET".equals(method) && name.equals("state")) {
 				send(exchange, 200, "application/json", this.state().getBytes(StandardCharsets.UTF_8));
 			} else if ("POST".equals(method) && name.equals("answer")) {
@@ -390,6 +390,7 @@ public class BrowserPerson implements Person, AutoCloseable {
 			one.put("description", option.description());
 			one.put("heading", option.heading());
 			one.put("installed", option.installed());
+			one.put("selected", option.selected());
 			shown.add(one);
 		}
 		asked.put("options", shown);
@@ -416,7 +417,7 @@ public class BrowserPerson implements Person, AutoCloseable {
 
 	@Override
 	public synchronized void ready(String url) {
-		this.heading = "OfficeAssistant is ready";
+		this.heading = "Office Assistant is ready";
 		this.activity = "Everything is ready.";
 		this.partsDone = this.partsTotal;
 		this.canSetUpAgain = true;
@@ -426,13 +427,13 @@ public class BrowserPerson implements Person, AutoCloseable {
 
 	@Override
 	public synchronized void open() {
-		this.activity = "Opening OfficeAssistant.";
+		this.activity = "Opening Office Assistant.";
 		this.openRequested = true;
 	}
 
 	@Override
 	public synchronized void failed(String problem, String message) {
-		this.heading = "OfficeAssistant needs your help";
+		this.heading = "Office Assistant needs your help";
 		this.activity = problem;
 		this.canSetUpAgain = false;
 		this.ready = null;

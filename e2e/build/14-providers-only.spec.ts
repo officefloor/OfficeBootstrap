@@ -113,7 +113,7 @@ stage('providers-only', () => {
 		await administrators.getByRole('button', { name: 'Add me' }).click();
 		await expect(administrators.getByText('You are not signed in to your application in the web window yet. '
 			+ 'Sign in there, then press Add me again.')).toBeVisible({ timeout: 120_000 });
-		expect(windowAccount('choose', WEB_BROWSER, LIVE_ADDRESS, 'Google', 'alice')).toEqual({ offered: ['Continue as alice'], at: LIVE_ADDRESS });
+		expect(windowAccount('choose', WEB_BROWSER, LIVE_ADDRESS, 'Google', 'alice')).toEqual({ offered: ['alice admin'], start: 'alice', at: LIVE_ADDRESS });
 		await administrators.getByRole('button', { name: 'Add me' }).click();
 		await expect(administrators).toHaveCount(0, { timeout: 600_000 });
 		expect(await (await request.get(`${ASSISTANT}/api/release/live`)).json()).toMatchObject({ address: LIVE_ADDRESS, administratorNeeded: false });
@@ -121,9 +121,9 @@ stage('providers-only', () => {
 		// People sign in through each provider on the application that is live,
 		// each made the first time, named by the provider, as in Cognito
 		expect(windowAccount('provider', WEB_BROWSER, LIVE_ADDRESS, 'Google', 'alice', 'Google_alice'))
-			.toEqual({ offered: ['Continue as alice'], signedInAs: 'google_alice', at: LIVE_ADDRESS });
+			.toEqual({ offered: ['alice admin'], start: 'alice', email: 'alice@example.com', name: 'Alice Example', signedInAs: 'google_alice', at: LIVE_ADDRESS });
 		expect(windowAccount('provider', WEB_BROWSER, LIVE_ADDRESS, 'Facebook', 'alice', 'Facebook_alice'))
-			.toEqual({ offered: ['Continue as alice'], signedInAs: 'facebook_alice', at: LIVE_ADDRESS });
+			.toEqual({ offered: ['alice admin'], start: 'alice', email: 'alice@example.com', name: 'Alice Example', signedInAs: 'facebook_alice', at: LIVE_ADDRESS });
 
 	});
 });

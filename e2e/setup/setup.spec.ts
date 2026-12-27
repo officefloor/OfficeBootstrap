@@ -7,7 +7,7 @@
 // and interactive), wait and mergeJson. The person's setup page is driven in a
 // real browser, as a person would.
 
-import { expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
@@ -135,6 +135,13 @@ function lines(file: string): string[][] {
 	return readFileSync(file, 'utf8').split('\n').filter((line) => line.trim()).map((line) => JSON.parse(line));
 }
 
+/** A question is all the person sees under OfficeAssistant's name, so they are not distracted from it. */
+async function onlyTheQuestion(page: Page) {
+	await expect(page.locator('#question')).toBeVisible();
+	await expect(page.locator('.bar-title')).toBeVisible();
+	await expect(page.locator('header button:visible, main > :visible:not(#question)')).toHaveCount(0);
+}
+
 async function ports(): Promise<Ports> {
 	return { assistant: await freePort(), xpra: await freePort(), aiXpra: await freePort() };
 }
@@ -156,15 +163,10 @@ test.describe('starting three times in one home', () => {
 		const opened = Date.now();
 		await page.goto(setup);
 
-		// What is happening, with a progress bar and Set up again from the start
-		await expect(page.locator('#heading')).not.toBeEmpty(STARTING);
-		await expect(page.getByRole('progressbar', { name: 'Setup progress' })).toBeVisible();
-		await expect(page.locator('#activity')).not.toBeEmpty();
-		await expect(page.getByRole('button', { name: 'Set up again' })).toBeVisible();
-
 		// The terms, agreed to before anything else, with a link to the full terms
 		await expect(page.locator('#question-text')).toHaveText('Stand in terms for the setup test.', STARTING);
 		await expect(page.getByRole('link', { name: 'Read the full terms' })).toHaveAttribute('href', 'https://example.com/terms');
+		await onlyTheQuestion(page);
 		await page.getByRole('button', { name: 'I agree' }).click();
 
 		// Which AI, asked before anything starts, once what is installed is checked
@@ -176,11 +178,20 @@ test.describe('starting three times in one home', () => {
 			'Needs payment before you start',
 			'First AI The first stand in AI.',
 		]);
+		await onlyTheQuestion(page);
 		await page.locator('#choices button', { hasText: 'Second AI' }).click();
 
 		// Installing needs the person's approval
 		await expect(page.locator('#question-text')).toContainText('Install Stand in engine now?');
+		await onlyTheQuestion(page);
 		await page.getByRole('button', { name: 'Yes' }).click();
+
+		// What is happening while it works, with a progress bar and Set up again
+		await expect(page.getByRole('progressbar', { name: 'Setup progress' })).toBeVisible();
+		await expect(page.locator('#heading')).toBeVisible();
+		await expect(page.locator('#activity')).not.toBeEmpty();
+		await expect(page.getByRole('button', { name: 'Set up again' })).toBeVisible();
+		await expect(page.locator('#question')).toBeHidden();
 
 		// Handed over to OfficeAssistant, after the page was shown at least 3 seconds
 		await page.waitForURL(`http://localhost:${home.ports.assistant}/**`, { timeout: 120_000 });
@@ -241,7 +252,7 @@ test.describe('starting three times in one home', () => {
 		expect(run.output).not.toContain('Which AI would you like to use?');
 		expect(run.output).not.toContain('(yes or no)');
 		expect(run.output).toContain('Not yet published is not available yet, so carrying on without it.');
-		expect(run.output).toContain(`OfficeAssistant is ready at http://localhost:${home.ports.assistant}`);
+		expect(run.output).toContain(`Office Assistant is ready at http://localhost:${home.ports.assistant}`);
 		expect(home.started()).not.toContain('standin/first-ai:1');
 	});
 
@@ -251,9 +262,13 @@ test.describe('starting three times in one home', () => {
 		await page.getByRole('button', { name: 'Set up again' }).click();
 
 		await expect(page.locator('#question-text')).toHaveText('Which AI would you like to use?', STARTING);
-		await expect(page.locator('#choices button', { hasText: 'Second AI' })).toContainText('Currently selected.');
-		// No AI is favoured, not even the current one
-		await expect(page.locator('#choices button.installed')).toHaveCount(0);
+		await expect(page.locator('#choices button .badge')).toHaveText(['Currently selected']);
+		await expect(page.locator('#choices button', { hasText: 'Second AI' }).locator('.badge')).toBeVisible();
+		await page.screenshot({ path: process.env.LOOK_SELECTED ?? test.info().outputPath('selected.png') });
+		// Only the current one is green, as no AI is favoured
+		await expect(page.locator('#choices button.selected .name')).toHaveText(['Second AI']);
+		await expect(page.locator('#choices button', { hasText: 'Second AI' })).toHaveCSS('background-color', 'rgb(30, 122, 60)');
+		await expect(page.locator('#choices button', { hasText: 'First AI' })).toHaveCSS('background-color', 'rgb(31, 95, 191)');
 		await page.locator('#choices button', { hasText: 'First AI' }).click();
 
 		// What is installed comes first, whatever its order in the configuration
@@ -261,7 +276,9 @@ test.describe('starting three times in one home', () => {
 		await expect(page.locator('#choices button .name')).toHaveText(['Stand in xpra', 'Another stand in xpra']);
 		await expect(page.locator('#choices button').first()).toHaveClass('installed');
 		await expect(page.locator('#choices button').last()).not.toHaveClass('installed');
-		await page.locator('#choices button', { hasText: 'Already on this computer.' }).click();
+		// Said on the button too, not only by its colour
+		await expect(page.locator('#choices button .badge')).toHaveText(['Already installed']);
+		await page.locator('#choices button', { hasText: 'Already installed' }).click();
 
 		await page.waitForURL(`http://localhost:${home.ports.assistant}/**`, { timeout: 120_000 });
 		expect(await run.ended(BROWSER_ENDS)).toBe(0);
@@ -281,7 +298,7 @@ test.describe('setting up in the console', () => {
 		expect(await run.ended()).toBe(2);
 		expect(run.output).toContain('Stand in terms for the setup test.');
 		expect(run.output).toContain('The full terms are at https://example.com/terms');
-		expect(run.output).toContain("You did not agree to OfficeAssistant's terms.");
+		expect(run.output).toContain("You did not agree to Office Assistant's terms.");
 		expect(existsSync(join(home.folder, 'officefloor', 'user'))).toBe(false);
 		expect(home.engineCommands()).toEqual([]);
 	});
@@ -291,7 +308,7 @@ test.describe('setting up in the console', () => {
 		const run = home.run(['--console'], 'yes\n2\nno\n');
 		expect(await run.ended()).toBe(2);
 		expect(run.output).toContain('Install Stand in engine now?');
-		expect(run.output).toContain('OfficeAssistant was not set up');
+		expect(run.output).toContain('Office Assistant was not set up');
 		expect(run.output).toContain('Stand in engine was not installed.');
 		expect(existsSync(join(home.folder, 'bin', 'engine.mjs'))).toBe(false);
 		expect(home.started()).toEqual([]);

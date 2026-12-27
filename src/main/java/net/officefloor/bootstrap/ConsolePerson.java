@@ -77,7 +77,9 @@ public class ConsolePerson implements Person {
 				heading = option.heading();
 				this.out.println(heading);
 			}
-			this.out.println("  " + (i + 1) + ". " + option.name());
+			this.out.println("  " + (i + 1) + ". " + option.name()
+					+ (option.installed() ? " (already installed)" : "")
+					+ (option.selected() ? " (currently selected)" : ""));
 			if (!option.description().isBlank()) {
 				this.out.println("     " + option.description());
 			}

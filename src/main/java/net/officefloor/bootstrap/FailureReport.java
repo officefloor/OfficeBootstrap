@@ -95,12 +95,12 @@ public final class FailureReport {
 	 */
 	public static String create(StepFailure failure, String computer, String home, String... names) {
 		StringBuilder message = new StringBuilder();
-		message.append("I'm setting up OfficeAssistant and a step failed. Please help me fix it.\n");
+		message.append("I'm setting up Office Assistant and a step failed. Please help me fix it.\n");
 		message.append("I'm not technical, so explain each step plainly, and tell me before changing anything.\n\n");
 		message.append("Step:      ").append(failure.getStep()).append('\n');
 		message.append("Problem:   ").append(failure.getMessage()).append('\n');
 		message.append("Computer:  ").append(computer).append('\n');
-		message.append("Program:   OfficeAssistant ").append(Version.get()).append('\n');
+		message.append("Program:   Office Assistant ").append(Version.get()).append('\n');
 		if (!failure.getCommand().isEmpty()) {
 			message.append("Ran:       ").append(failure.getCommand()).append('\n');
 		}
@@ -129,7 +129,7 @@ public final class FailureReport {
 				message.append("  ").append(cause).append('\n');
 			}
 		}
-		message.append("When fixed, I'll run OfficeAssistant again. It carries on from this step.\n");
+		message.append("When fixed, I'll run Office Assistant again. It carries on from this step.\n");
 		return redact(message.toString(), home, names);
 	}
 

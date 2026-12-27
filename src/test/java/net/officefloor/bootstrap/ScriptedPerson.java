@@ -170,7 +170,8 @@ public class ScriptedPerson implements Person {
 				heading = option.heading();
 				this.heard.add("UNDER: " + heading);
 			}
-			this.heard.add((option.installed() ? "INSTALLED: " : "OPTION: ") + option.name() + ". " + option.description());
+			this.heard.add((option.installed() ? "INSTALLED: " : "OPTION: ") + option.name() + ". " + option.description()
+					+ (option.selected() ? " SELECTED" : ""));
 		}
 		return this.choices.isEmpty() ? -1 : this.choices.removeFirst();
 	}

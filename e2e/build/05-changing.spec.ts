@@ -206,8 +206,8 @@ stage('changing', () => {
 			const id = await opened(page, request);
 			await control(request, '/rules', {
 				rules: [
-					{ name: 'fault', match: 'OfficeAssistant itself failed checking the tests stage',
-						reply: 'OfficeAssistant could not make your code as it was before this change, so your tests could not be run against it. This is not your change.' },
+					{ name: 'fault', match: 'Office Assistant itself failed checking the tests stage',
+						reply: 'Office Assistant could not make your code as it was before this change, so your tests could not be run against it. This is not your change.' },
 					{ name: 'tests', match: 'the tests stage', reply: 'I wrote a test.', writeFiles: [UNCHANGED_TEST] },
 					...RULES
 				]
@@ -219,9 +219,9 @@ stage('changing', () => {
 				.toBe('paused');
 			expect(await releaseState(request)).toMatchObject({ stage: 'tests', status: 'officeassistant_fault' });
 			await expect(page.getByText(await wordsOf('paused.officeassistant_fault'))).toBeVisible({ timeout: 60_000 });
-			await expect(page.locator('.ai-answer').filter({ hasText: 'OfficeAssistant could not make your code' }))
+			await expect(page.locator('.ai-answer').filter({ hasText: 'Office Assistant could not make your code' }))
 				.toHaveCount(1, { timeout: 60_000 });
-			await expect(page.getByText('No fix is out yet. Try again later, or start OfficeAssistant again.')).toBeVisible();
+			await expect(page.getByText('No fix is out yet. Try again later, or start Office Assistant again.')).toBeVisible();
 			{
 				const turns: { text: string; rule: string }[] = (await (await request.get(`${CONTROL}/record`)).json()).turns;
 				const tested = turns.filter((turn) => turn.text.includes(`Release the change ${id}`));
@@ -230,7 +230,7 @@ stage('changing', () => {
 
 			// A fix is published, so the page says to start OfficeAssistant again
 			pinAssistant(good);
-			await expect(page.getByText('A newer OfficeAssistant is out, which may mend this. Start OfficeAssistant again, '
+			await expect(page.getByText('A newer Office Assistant is out, which may mend this. Start Office Assistant again, '
 				+ 'as you did the first time, to get it, then press Try again.')).toBeVisible({ timeout: 120_000 });
 			await startedAgainByProgram(request);
 			await page.goto(ASSISTANT);

@@ -32,9 +32,9 @@ stage('providers-added', () => {
 		// Tried in the application's window, through the page standing in for each
 		// provider, offering the seed users, so nothing goes to Google or Facebook
 		expect(windowAccount('provider', APP_BROWSER, APP_WINDOW, 'Google', 'alice', 'alice'))
-			.toEqual({ offered: ['Continue as alice'], signedInAs: 'alice', at: APP_WINDOW });
+			.toEqual({ offered: ['alice admin'], start: 'alice', email: 'alice@example.com', name: 'Alice Example', signedInAs: 'alice', at: APP_WINDOW });
 		expect(windowAccount('provider', APP_BROWSER, APP_WINDOW, 'Facebook', 'alice', 'alice'))
-			.toEqual({ offered: ['Continue as alice'], signedInAs: 'alice', at: APP_WINDOW });
+			.toEqual({ offered: ['alice admin'], start: 'alice', email: 'alice@example.com', name: 'Alice Example', signedInAs: 'alice', at: APP_WINDOW });
 
 		// The person forgot their password, so resets it with the code emailed,
 		// read on the page standing in for email

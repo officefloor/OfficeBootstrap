@@ -3,7 +3,7 @@
 <head>
 	<meta charset="UTF-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>OfficeAssistant</title>
+	<title>Office Assistant</title>
 	<style>
 		:root {
 			--background: #f7f7f5; --surface: #ffffff; --text: #1d1d1b; --muted: #5f5f5a; --border: #e2e2dc;
@@ -17,17 +17,16 @@
 				--background: #161615; --surface: #20201e; --text: #ededea; --muted: #a3a39c; --border: #34342f;
 				--accent: #7fb0ff; --accent-text: #0d1b33; --ok: #6fd28f; --ok-text: #0c2414; --problem: #ff8a80;
 			}
-			.banner { background: #f7f7f5; border-radius: 8px; padding: 6px 10px; }
 		}
 		* { box-sizing: border-box; }
 		body { margin: 0; background: var(--background); color: var(--text); }
 		header.bar { position: sticky; top: 0; z-index: 10; background: var(--background); border-bottom: 1px solid var(--border); }
-		.bar-inner { max-width: 44rem; margin: 0 auto; padding: 0.5rem 1rem; display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
-		.bar-title { font-weight: 600; }
+		.bar-inner { min-height: 3.5rem; max-width: 44rem; margin: 0 auto; padding: 0.5rem 1rem; display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+		.bar-title { font-weight: 600; display: flex; align-items: center; gap: 0.6rem; }
+		.bar-title img { width: 1.75rem; height: 1.75rem; }
 		.bar-actions { display: flex; gap: 0.5rem; margin-left: auto; }
 		.bar button { padding: 0.45rem 0.9rem; font-size: 0.95rem; text-align: center; }
 		main { max-width: 44rem; margin: 0 auto; padding: 1.25rem 1rem 3rem; }
-		.banner { display: block; max-width: 100%; height: auto; margin-bottom: 1.25rem; }
 		h1 { font-size: 1.75rem; margin: 0 0 1rem; }
 		.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1.25rem 1.5rem; margin-bottom: 1rem; }
 		.progress-line { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
@@ -64,10 +63,12 @@
 		button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 		button:disabled, button[aria-disabled="true"] { color: var(--muted); opacity: 0.6; cursor: not-allowed; }
 		.choices button { background: var(--accent); color: var(--accent-text); border-color: transparent; padding: 0.75rem 1rem; }
-		.choices button.installed { background: var(--ok); color: var(--ok-text); }
+		.choices button.installed, .choices button.selected { background: var(--ok); color: var(--ok-text); }
 		.choices button:hover { filter: brightness(1.08); }
 		.choices .name, .choices .description { display: block; }
 		.choices .name { font-size: 1.15rem; font-weight: 700; }
+		.choices .top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+		.choices .badge { font-size: 0.85rem; font-weight: 600; border: 1px solid currentColor; border-radius: 999px; padding: 0.1rem 0.7rem; white-space: nowrap; }
 		.choices .description { font-size: 0.85rem; margin-top: 0.15rem; }
 		.buttons { display: flex; gap: 0.75rem; flex-wrap: wrap; }
 		.failed h2 { color: var(--problem); font-size: 1.15rem; margin: 0 0 0.5rem; }
@@ -75,12 +76,15 @@
 		.ready { color: var(--ok); font-weight: 600; }
 		.muted { color: var(--muted); }
 		[hidden] { display: none !important; }
+		/* A question is the only thing under the name, until it is answered */
+		body.asking .bar-actions, body.asking main > :not(#question) { display: none; }
+		body.asking #question-text:not(.terms) { font-size: 1.4rem; }
 	</style>
 </head>
 <body>
 <header class="bar">
 	<div class="bar-inner">
-		<span class="bar-title">OfficeAssistant</span>
+		<span class="bar-title"><img src="OfficeFloorLogo.svg" alt="">Office Assistant</span>
 		<div class="bar-actions">
 			<button id="set-up-again">Set up again</button>
 			<button id="get-help" aria-disabled="true" title="Feature coming soon">Get help</button>
@@ -88,8 +92,7 @@
 	</div>
 </header>
 <main>
-	<img class="banner" src="officefloor-banner.png" alt="OfficeFloor" width="500" height="90">
-	<h1 id="heading">Getting OfficeAssistant ready</h1>
+	<h1 id="heading">Getting Office Assistant ready</h1>
 
 	<section class="card">
 		<div class="progress-line">
@@ -116,12 +119,12 @@
 		<p>Copy the message below into your AI, and it can help you fix it. If your AI is not working yet, use any AI chat, or get help.</p>
 		<div class="buttons"><button class="primary" id="copy">Copy the message</button></div>
 		<pre id="message"></pre>
-		<p class="muted">When it is fixed, run OfficeAssistant again. It carries on from where it stopped.</p>
+		<p class="muted">When it is fixed, run Office Assistant again. It carries on from where it stopped.</p>
 	</section>
 
 	<section class="card" id="ready" hidden>
 		<p class="ready">Everything is ready.</p>
-		<p>Opening OfficeAssistant in a moment. To change what is installed, press Set up again.</p>
+		<p>Opening Office Assistant in a moment. To change what is installed, press Set up again.</p>
 		<p class="muted">If it does not open, go to <a id="ready-link"></a></p>
 	</section>
 
@@ -132,6 +135,7 @@
 </main>
 <script>
 	let answeredId = null;
+	let shownId = null;
 	let stopped = false;
 	let failed = false;
 	let finished = false;
@@ -146,7 +150,9 @@
 
 	async function answer(id, value) {
 		answeredId = id;
+		waiting = false;
 		show('question', false);
+		document.body.classList.remove('asking');
 		await fetch('answer', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
@@ -175,7 +181,7 @@
 
 	function render(state) {
 		document.getElementById('heading').textContent = state.heading;
-		document.title = state.heading + ' - OfficeAssistant';
+		document.title = state.heading + ' - Office Assistant';
 
 		// Set up again, any time the setup is running
 		document.getElementById('set-up-again').disabled = !state.canSetUpAgain;
@@ -185,7 +191,8 @@
 		// What is happening now, and how far along it is
 		const question = state.question;
 		waiting = !!question && question.id !== answeredId;
-		const activity = waiting ? 'Waiting for your answer.' : (state.activity || '');
+		document.body.classList.toggle('asking', waiting);
+		const activity = waiting ? '' : (state.activity || '');
 		if (activity !== activityText) {
 			activityText = activity;
 			activitySince = Date.now();
@@ -215,7 +222,8 @@
 		show('log', state.lines.length > 0);
 
 		// A question, until answered
-		if (question && question.id !== answeredId) {
+		if (waiting && question.id !== shownId) {
+			shownId = question.id;
 			const isAgree = question.kind === 'agree';
 			const text = document.getElementById('question-text');
 			text.textContent = question.kind === 'choose' ? question.title : question.text;
@@ -243,10 +251,21 @@
 					}
 					const button = document.createElement('button');
 					button.classList.toggle('installed', option.installed);
+					button.classList.toggle('selected', option.selected);
 					const name = document.createElement('span');
 					name.className = 'name';
 					name.textContent = option.name;
-					button.appendChild(name);
+					const top = document.createElement('span');
+					top.className = 'top';
+					top.appendChild(name);
+					const marks = [option.installed && 'Already installed', option.selected && 'Currently selected'];
+					for (const mark of marks.filter(Boolean)) {
+						const badge = document.createElement('span');
+						badge.className = 'badge';
+						badge.textContent = mark;
+						top.append(' ', badge);
+					}
+					button.appendChild(top);
 					if (option.description) {
 						const description = document.createElement('span');
 						description.className = 'description';

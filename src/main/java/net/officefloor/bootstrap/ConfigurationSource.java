@@ -89,7 +89,7 @@ public final class ConfigurationSource {
 			throw new StepFailure(STEP, "Setup instructions are only read over HTTPS: " + location);
 		}
 		if (key == null) {
-			throw new StepFailure(STEP, "This OfficeAssistant was built without the key that checks its setup "
+			throw new StepFailure(STEP, "This Office Assistant was built without the key that checks its setup "
 					+ "instructions, so it can not follow any.");
 		}
 
@@ -108,7 +108,7 @@ public final class ConfigurationSource {
 
 		// Only ever asks for the newest program, so needs no signature
 		if (ConfigurationKey.isUpgrade(json)) {
-			throw new StepFailure(STEP, "This OfficeAssistant has been replaced. Download the newest OfficeAssistant from "
+			throw new StepFailure(STEP, "This Office Assistant has been replaced. Download the newest Office Assistant from "
 					+ ConfigurationKey.DOWNLOAD + ", then run it.");
 		}
 
@@ -124,7 +124,7 @@ public final class ConfigurationSource {
 			return kept(location, home, key, reason);
 		}
 		if (!key.isSigned(json, signature)) {
-			String reason = "they are not signed by OfficeAssistant, so are not followed";
+			String reason = "they are not signed by Office Assistant, so are not followed";
 			if (isFile) {
 				throw new StepFailure(STEP, "Could not follow " + shown + ", as " + reason);
 			}

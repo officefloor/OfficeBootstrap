@@ -145,9 +145,9 @@ public class OfficeBootstrapTest {
 	@Test
 	public void agreesToTheTermsOnce() {
 		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
-		assertHeard("TERMS: OfficeAssistant is free, and given as is");
+		assertHeard("TERMS: Office Assistant is free, and given as is");
 		assertTrue(this.person.heard.indexOf(this.person.heard.stream().filter((line) -> line.startsWith("TERMS: "))
-				.findFirst().orElseThrow()) < this.person.heard.indexOf("HEADING: Starting OfficeAssistant"),
+				.findFirst().orElseThrow()) < this.person.heard.indexOf("HEADING: Starting Office Assistant"),
 				"Agreed before anything starts");
 
 		// Not asked again, even when setting up again
@@ -176,8 +176,8 @@ public class OfficeBootstrapTest {
 	public void nothingIsDoneWithoutAgreeingToTheTerms() {
 		this.person.agreesToTerms = false;
 		assertEquals(OfficeBootstrap.NOT_APPROVED, this.runPublished());
-		assertHeard("HEADING: OfficeAssistant was not set up");
-		assertHeard("You did not agree to OfficeAssistant's terms.");
+		assertHeard("HEADING: Office Assistant was not set up");
+		assertHeard("You did not agree to Office Assistant's terms.");
 		assertTrue(this.computer.commands.isEmpty(), "Nothing run: " + this.computer.describe());
 		assertFalse(Files.exists(this.user), "No folder created");
 
@@ -193,7 +193,7 @@ public class OfficeBootstrapTest {
 		this.person.setUpAgainRequests = 1;
 		this.person.choices.add(0); // Docker, shown again when setting up again
 		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
-		assertHeard("HEADING: Setting up OfficeAssistant again");
+		assertHeard("HEADING: Setting up Office Assistant again");
 		assertFalse(this.person.canSetUpAgain, "Not offered once the setup has ended");
 	}
 
@@ -204,8 +204,8 @@ public class OfficeBootstrapTest {
 		this.person.choices.add(0); // Docker, shown again after setting up again
 
 		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
-		assertHeard("HEADING: Setting up OfficeAssistant again");
-		assertTrue(this.person.opened, "OfficeAssistant is opened once the ready time ends");
+		assertHeard("HEADING: Setting up Office Assistant again");
+		assertTrue(this.person.opened, "Office Assistant is opened once the ready time ends");
 		assertEquals(0, this.person.setUpAgainRequests, "The request while ready is taken");
 	}
 
@@ -218,7 +218,7 @@ public class OfficeBootstrapTest {
 		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
 		long millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
 		assertTrue(millis < 2500, "No wait once the page has been shown for 3 seconds: " + millis + " ms");
-		assertTrue(this.person.opened, "OfficeAssistant is opened");
+		assertTrue(this.person.opened, "Office Assistant is opened");
 	}
 
 	@Test
@@ -231,7 +231,7 @@ public class OfficeBootstrapTest {
 		long millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
 		assertTrue(millis >= 800, "The page is kept for the rest of its 3 seconds: " + millis + " ms");
 		assertTrue(millis < 2800, "Only the rest of the 3 seconds is waited: " + millis + " ms");
-		assertTrue(this.person.opened, "OfficeAssistant is opened");
+		assertTrue(this.person.opened, "Office Assistant is opened");
 	}
 
 	@Test
@@ -267,10 +267,10 @@ public class OfficeBootstrapTest {
 		Command attach = this.computer.find("xpra attach --env=GDK_BACKEND=x11 tcp://127.0.0.1:14500");
 		assertNotNull(attach, this.computer.describe());
 		assertEquals(Mode.DETACHED, attach.mode(), "The xpra client keeps running");
-		assertHeard("OfficeAssistant is opening in a window on your screen.");
+		assertHeard("Office Assistant is opening in a window on your screen.");
 		assertEquals("http://localhost:7878", this.person.ready);
 		assertFalse(this.computer.ran("xdg-open"), "The browser is shown with xpra: " + this.computer.describe());
-		assertHeard("HEADING: Starting OfficeAssistant");
+		assertHeard("HEADING: Starting Office Assistant");
 	}
 
 	@Test
@@ -282,10 +282,10 @@ public class OfficeBootstrapTest {
 				"Nothing is known to count until the setup instructions are read");
 		assertEquals("0/0 Asking you to agree to the terms", reports.get(1), "The terms come before anything is done");
 		assertTrue(reports.get(2).startsWith("0/"), "Counting starts once the instructions are read: " + reports.get(2));
-		assertTrue(reports.get(2).endsWith("Creating the folders OfficeAssistant keeps your files in"), reports.toString());
+		assertTrue(reports.get(2).endsWith("Creating the folders Office Assistant keeps your files in"), reports.toString());
 		assertTrue(reports.stream().anyMatch((report) -> report.endsWith("Checking Docker")), reports.toString());
 		assertTrue(reports.stream().anyMatch((report) -> report.endsWith("Checking xpra")), reports.toString());
-		assertTrue(reports.stream().anyMatch((report) -> report.endsWith("Waiting for OfficeAssistant to answer")),
+		assertTrue(reports.stream().anyMatch((report) -> report.endsWith("Waiting for Office Assistant to answer")),
 				reports.toString());
 
 		// Never claims more done than there is to do, and ends with all done
@@ -295,7 +295,7 @@ public class OfficeBootstrapTest {
 			assertTrue((total == 0) || (done <= total), report);
 		}
 		String last = reports.get(reports.size() - 1);
-		assertTrue(last.endsWith("Opening OfficeAssistant"), last);
+		assertTrue(last.endsWith("Opening Office Assistant"), last);
 		String[] doneAndTotal = last.substring(0, last.indexOf(' ')).split("/");
 		assertTrue(Integer.parseInt(doneAndTotal[1]) > 0, "The parts are counted: " + last);
 		assertEquals(doneAndTotal[1], doneAndTotal[0], "The setup is complete: " + last);
@@ -321,15 +321,15 @@ public class OfficeBootstrapTest {
 		assertHeard("CHOOSE: Which AI would you like to use?");
 		assertTrue(this.person.heard().contains("""
 				UNDER: Free to try
-				OPTION: Gemini. Your AI, from Google. Sign in with a Google AI Studio API key. The free key needs no payment."""),
+				OPTION: Gemini. From Google. Free introductory use in many countries."""),
 				"Free to try comes first, though later in the configuration: " + this.person.heard());
 		assertTrue(this.person.heard().contains("""
 				UNDER: Needs payment before you start
-				OPTION: Claude. Your AI, from Anthropic. Sign in with a Claude account or an Anthropic API key. Needs a paid"""),
+				OPTION: Claude. From Anthropic. Requires a paid subscription."""),
 				this.person.heard());
 		List<String> runs = this.computer.commands.stream().map(Command::describe)
 				.filter((command) -> command.startsWith("docker run ")).toList();
-		assertEquals(3, runs.size(), "OfficeAssistant, the AI chosen and the local registry: " + runs);
+		assertEquals(3, runs.size(), "Office Assistant, the AI chosen and the local registry: " + runs);
 		assertTrue(runs.get(0).contains(" --name officeassistant "), runs.get(0));
 		assertTrue(runs.get(1).contains("ghcr.io/officefloor/officeai-gemini:local"), runs.get(1));
 		assertFalse(runs.get(1).contains("officeai-claude"), runs.get(1));
@@ -350,7 +350,7 @@ public class OfficeBootstrapTest {
 				"Should not ask again without setting up again");
 		List<String> runs = this.computer.commands.stream().map(Command::describe)
 				.filter((command) -> command.startsWith("docker run ")).toList();
-		assertEquals(3, runs.size(), "OfficeAssistant, the AI chosen and the local registry: " + runs);
+		assertEquals(3, runs.size(), "Office Assistant, the AI chosen and the local registry: " + runs);
 		assertTrue(runs.get(1).contains("ghcr.io/officefloor/officeai-gemini:local"), runs.get(1));
 	}
 
@@ -373,7 +373,7 @@ public class OfficeBootstrapTest {
 		this.person.choices.add(0); // Docker, shown again when setting up again
 		assertEquals(OfficeBootstrap.SUCCESS, this.run("--setup", "--config", ConfigurationTest.LOCAL.toString()));
 
-		assertHeard("Google asks for a paid key. Currently selected.");
+		assertHeard("Free introductory use in many countries. SELECTED");
 	}
 
 	@Test
@@ -405,7 +405,7 @@ public class OfficeBootstrapTest {
 		this.person.approvals.add(true);
 
 		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
-		assertHeard("ASKED: Install Docker now? Docker Desktop is free for small businesses. Docker Engine is free.");
+		assertHeard("ASKED: Install Docker now? Docker is free for small businesses.");
 		assertHeard("Docker is installed.");
 		assertTrue(this.computer.ran("pkexec sh -c apt-get update && apt-get install -y docker.io"));
 	}
@@ -454,7 +454,7 @@ public class OfficeBootstrapTest {
 
 		assertEquals(OfficeBootstrap.SUCCESS, this.run("--config", config));
 		assertHeard("Your AI is not available yet, so carrying on without it.");
-		assertEquals(1, this.count("docker run "), "Only OfficeAssistant starts");
+		assertEquals(1, this.count("docker run "), "Only Office Assistant starts");
 	}
 
 	@Test
@@ -489,10 +489,10 @@ public class OfficeBootstrapTest {
 		this.person.choices.add(0); // Docker, already installed
 
 		assertEquals(OfficeBootstrap.SUCCESS, this.run("--setup", "--config", ConfigurationTest.PUBLISHED.toString()));
-		assertHeard("HEADING: Setting up OfficeAssistant again");
-		assertHeard("CHOOSE: A container engine, which runs OfficeAssistant and its AI");
-		assertHeard("INSTALLED: Docker. Runs OfficeAssistant and the AI, each in a container of its own."
-				+ " Docker Desktop is free for small businesses. Docker Engine is free. " + OfficeBootstrap.ALREADY_INSTALLED);
+		assertHeard("HEADING: Setting up Office Assistant again");
+		assertHeard("CHOOSE: A container engine, which runs Office Assistant and its AI");
+		assertHeard("INSTALLED: Docker. Docker is free for small businesses.\n");
+		assertHeard("OPTION: Podman. Always free.\n");
 		assertFalse(this.person.heard().contains("ASKED: Install"), "Nothing installed, as Docker is already there");
 		assertTrue(this.computer.ran("docker run"), this.computer.describe());
 	}
@@ -520,7 +520,7 @@ public class OfficeBootstrapTest {
 		this.computer.answer("xpra attach", () -> Result.NOT_RUN);
 		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
 		assertTrue(this.computer.ran("xdg-open http://localhost:7878"), this.computer.describe());
-		assertHeard("OfficeAssistant is open in your browser, at http://localhost:7878");
+		assertHeard("Office Assistant is open in your browser, at http://localhost:7878");
 	}
 
 	private String fingerprint() {
@@ -536,7 +536,7 @@ public class OfficeBootstrapTest {
 		String fingerprint = this.fingerprint();
 		this.computer.answer("docker container inspect", () -> Result.success("true sha256:new " + fingerprint));
 		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
-		assertHeard("OfficeAssistant is already running.");
+		assertHeard("Office Assistant is already running.");
 		assertFalse(this.computer.ran("docker run"), this.computer.describe());
 	}
 
@@ -561,7 +561,7 @@ public class OfficeBootstrapTest {
 		this.computer.answer("docker pull", () -> new Result(1, "", "network unreachable"));
 		this.computer.answer("docker image inspect", () -> new Result(1, "", "No such image"));
 		assertEquals(OfficeBootstrap.FAILED, this.runPublished());
-		assertHeard("Something went wrong while trying to get OfficeAssistant.");
+		assertHeard("Something went wrong while trying to get Office Assistant.");
 		assertTrue(this.person.heard().contains("network unreachable"), this.person.heard());
 	}
 
@@ -592,7 +592,7 @@ public class OfficeBootstrapTest {
 				.replace("\"timeoutSeconds\": 120", "\"timeoutSeconds\": 1"));
 		this.isAnswering = false;
 		assertEquals(OfficeBootstrap.FAILED, this.run("--config", config.toString()));
-		assertHeard("Something went wrong while trying to start OfficeAssistant.");
+		assertHeard("Something went wrong while trying to start Office Assistant.");
 		assertFalse(this.computer.ran("xpra attach"));
 	}
 
@@ -662,7 +662,7 @@ public class OfficeBootstrapTest {
 		Path config = Files.copy(ConfigurationTest.PUBLISHED, this.home.resolve("other.json"));
 		Files.writeString(Path.of(config + ".sig"), TestKey.signByOther(Files.readString(config)));
 		assertEquals(OfficeBootstrap.FAILED, this.run("--config", config.toString()));
-		assertHeard("not signed by OfficeAssistant");
+		assertHeard("not signed by Office Assistant");
 		assertNull(this.computer.find("docker"), "Nothing run");
 	}
 
@@ -671,7 +671,7 @@ public class OfficeBootstrapTest {
 		this.isSigningFiles = false;
 		Path config = Files.writeString(this.home.resolve("old.json"), "upgrade\n");
 		assertEquals(OfficeBootstrap.FAILED, this.run("--config", config.toString()));
-		assertHeard("Download the newest OfficeAssistant from https://bootstrap.officefloor.net/download/");
+		assertHeard("Download the newest Office Assistant from https://bootstrap.officefloor.net/download/");
 	}
 
 	@Test
@@ -679,7 +679,7 @@ public class OfficeBootstrapTest {
 		String published = Files.readString(ConfigurationTest.PUBLISHED);
 		this.serve(published, TestKey.signByOther(published));
 		assertEquals(OfficeBootstrap.FAILED, this.run());
-		assertHeard("not signed by OfficeAssistant");
+		assertHeard("not signed by Office Assistant");
 		assertNull(this.computer.find("docker"), "Nothing run");
 	}
 
@@ -688,7 +688,7 @@ public class OfficeBootstrapTest {
 		String published = Files.readString(ConfigurationTest.PUBLISHED);
 		this.serve(published.replace(IMAGE, "example.com/other:1"), TestKey.sign(published));
 		assertEquals(OfficeBootstrap.FAILED, this.run());
-		assertHeard("not signed by OfficeAssistant");
+		assertHeard("not signed by Office Assistant");
 		assertNull(this.computer.find("docker"), "Nothing run");
 	}
 
@@ -732,7 +732,7 @@ public class OfficeBootstrapTest {
 		this.keep(published, TestKey.sign(published));
 		this.serve("upgrade\n", "not needed");
 		assertEquals(OfficeBootstrap.FAILED, this.run());
-		assertHeard("Download the newest OfficeAssistant from " + ConfigurationKey.DOWNLOAD);
+		assertHeard("Download the newest Office Assistant from " + ConfigurationKey.DOWNLOAD);
 		assertNull(this.computer.find("docker"), "Nothing run, not even what was kept from last time");
 	}
 
@@ -751,7 +751,7 @@ public class OfficeBootstrapTest {
 		String published = Files.readString(ConfigurationTest.PUBLISHED);
 		this.fetcher = (url) -> url.endsWith(".sig") ? TestKey.signByOther(published) : published;
 		assertEquals(OfficeBootstrap.FAILED, this.run("--config", "https://example.com/configuration.json"));
-		assertHeard("not signed by OfficeAssistant");
+		assertHeard("not signed by Office Assistant");
 	}
 
 	@Test
@@ -774,7 +774,7 @@ public class OfficeBootstrapTest {
 		Files.writeString(config, Files.readString(ConfigurationTest.PUBLISHED)
 				.replace("\"minimumBootstrap\": \"0.2.0\"", "\"minimumBootstrap\": \"99.0.0\""));
 		assertEquals(OfficeBootstrap.FAILED, this.run("--config", config.toString()));
-		assertTrue(this.person.heard().contains("Download the newest OfficeAssistant"), this.person.heard());
+		assertTrue(this.person.heard().contains("Download the newest Office Assistant"), this.person.heard());
 		assertNull(this.computer.find("docker"), "Nothing run");
 	}
 

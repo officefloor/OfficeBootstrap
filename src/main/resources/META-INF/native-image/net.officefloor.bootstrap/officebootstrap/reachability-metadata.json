@@ -10,7 +10,7 @@
 			"glob": "net/officefloor/bootstrap/page.html"
 		},
 		{
-			"glob": "net/officefloor/bootstrap/officefloor-banner.png"
+			"glob": "net/officefloor/bootstrap/OfficeFloorLogo.svg"
 		}
 	]
 }

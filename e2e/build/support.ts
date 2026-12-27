@@ -564,7 +564,7 @@ async function noteWorking(page: Page) {
 	await page.evaluate(() => {
 		const noted = { working: false, disabled: false };
 		const look = () => {
-			noted.working ||= !!document.querySelector('[role="progressbar"][aria-label="OfficeAssistant is working"]')
+			noted.working ||= !!document.querySelector('[role="progressbar"][aria-label="Office Assistant is working"]')
 				?.checkVisibility();
 			noted.disabled ||= !!document.querySelector('.prompt-input:disabled')?.checkVisibility();
 		};
@@ -607,13 +607,13 @@ export async function answered(page: Page, request: APIRequestContext, text: str
 	const end = Date.now() + 600_000;
 	while (!(await prompt.isEnabled())) {
 		await noMockFailures(request);
-		expect(Date.now() < end, 'OfficeAssistant did not answer').toBe(true);
+		expect(Date.now() < end, 'Office Assistant did not answer').toBe(true);
 		await page.waitForTimeout(1_000);
 	}
 	await noMockFailures(request);
 	await expect(page.locator('.ai-answer').last()).toHaveText(text);
 	await expect(prompt).toHaveValue('');
-	await expect(page.getByRole('progressbar', { name: 'OfficeAssistant is working' })).toBeHidden();
+	await expect(page.getByRole('progressbar', { name: 'Office Assistant is working' })).toBeHidden();
 }
 
 /** The live database, standing in for the application's DSQL cluster in AWS, as run.sh starts it. */
@@ -925,7 +925,7 @@ export async function giveExamples(page: Page, request: APIRequestContext, id: s
 	}, { name: ORDER_FORM, data: orderForm.toString('base64') });
 	const workspace = page.locator('section.workspace');
 	await workspace.dispatchEvent('dragover', { dataTransfer: dropped });
-	await expect(page.getByText('Drop your files to give them to OfficeAssistant.')).toBeVisible();
+	await expect(page.getByText('Drop your files to give them to Office Assistant.')).toBeVisible();
 	await workspace.dispatchEvent('drop', { dataTransfer: dropped });
 	await expect(page.locator('.person-said').last()).toHaveText(`I gave you the file ${ORDER_FORM}.`, { timeout: 30_000 });
 	await answered(page, request, FORM_MATCHED);
@@ -1278,8 +1278,8 @@ export function web(name: string, args: Record<string, unknown> = {}) {
 	return { name: `web.${name}`, arguments: args, server: 'officeassistant' };
 }
 
-/** Says the person sent Done, as the page does once they have done their part in the web window. */
-export const WEB_DONE = 'I have done my part in the web window.';
+/** What the mock asks as the person signs in to their own site, with a button to say they have. */
+export const WEB_ASKED = 'Signing in is yours to do. Please press Browse the web and sign in. Have you finished?';
 
 export const WEB_RULES = [
 	{
@@ -1299,33 +1299,31 @@ export const WEB_RULES = [
 		]
 	},
 	{
-		// Goes to the sign in, but only looks, so the person signs in
+		// Goes to the sign in, but only looks, so asks the person to sign in, only
+		// sees the window while it is theirs, and carries on once they answer
 		name: 'account',
 		match: 'sign in to our shop',
-		reply: 'Signing in is yours to do. Please press Browse the web, sign in, then press Done.',
 		mcp: [
 			web('browser_navigate', { url: SITE_ACCOUNT }),
 			web('browser_press_key', { key: 'Enter' }),
 			web('browser_click', { element: 'Sign in', target: 'role=button[name="Sign in"]' })
-		]
-	},
-	{
-		// The person has the window, so it is only seen
-		name: 'see',
-		match: 'what do you see',
-		reply: 'I see your shop\'s sign in.',
-		mcp: [
+		],
+		question: { text: WEB_ASKED, options: ['Done'], timeoutSeconds: 300 },
+		answeredMcp: [
 			web('browser_snapshot'),
 			web('browser_take_screenshot'),
-			web('browser_click', { element: 'Read our reviews', target: 'role=link[name="Home"]' })
-		]
+			web('browser_click', { element: 'Home', target: 'role=link[name="Home"]' }),
+			web('take_back'),
+			web('browser_wait_for', { text: `Signed in as ${SITE_USER}` })
+		],
+		reply: 'Thank you. You are signed in, so I can carry on.'
 	},
 	{
-		name: 'carry on',
-		match: WEB_DONE,
-		mode: 'exact',
-		reply: 'Thank you. You are signed in, so I can carry on.',
-		mcp: [web('browser_wait_for', { text: `Signed in as ${SITE_USER}` }), web('browser_snapshot')]
+		// Before the person says anything, or once they closed it
+		name: 'whose',
+		match: 'is the window yours',
+		reply: 'I looked.',
+		mcp: [web('browser_navigate', { url: `${SITE}/` })]
 	},
 	{
 		name: 'still',
@@ -1334,6 +1332,11 @@ export const WEB_RULES = [
 		mcp: [web('browser_navigate', { url: SITE_ACCOUNT }), web('browser_wait_for', { text: `Signed in as ${SITE_USER}` })]
 	}
 ];
+
+/** Closes the web window, as the person does with its own close button. */
+export function closeWebWindow(): void {
+	inContainer('env', 'DISPLAY=:100', 'wmctrl', '-x', '-c', 'OfficeAssistantWeb');
+}
 
 /** The pages open in the web window, as the person sees them. */
 export function webPages(): { url: string; title: string }[] {

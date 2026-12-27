@@ -137,22 +137,13 @@ elif [[ "$LOCAL" == true ]]; then
 	exit 1
 fi
 
-SETTINGS="$HOME/.officeassistant"
-
 # The run's folder is on disk, never in /tmp, which may be held in memory, as
 # each stage saved holds a copy of the projects. Only one run goes at a time,
 # as the containers' names are fixed, so a folder left by a run that was
-# stopped is removed, with the person's settings it kept put back first.
+# stopped is removed.
 RUNS="${E2E_RUNS:-${XDG_CACHE_HOME:-$HOME/.cache}/officeassistant-e2e}"
 mkdir -p "$RUNS"
-RESTORED=false
 for left in $(ls -1dtr "$RUNS"/run.* 2> /dev/null); do
-	if [[ "$RESTORED" == false && -d "$left/officeassistant-settings" ]]; then
-		rm -rf "$SETTINGS"
-		cp -a "$left/officeassistant-settings" "$SETTINGS"
-		RESTORED=true
-		echo "Put back the settings kept by a run that was stopped" >&2
-	fi
 	# The containers' own user wrote into the folders, so a container removes them
 	docker run --rm --user 0 --entrypoint rm --volume "$left:/e2e" "$ASSISTANT_IMAGE" \
 		-rf /e2e/user /e2e/dev /e2e/saves > /dev/null 2>&1 || true
@@ -173,10 +164,6 @@ mkdir -p "$SAVED"
 
 TMP="$(mktemp -d "$RUNS/run.XXXXXXXX")"
 CONFIG="$TMP/configuration.json"
-BACKUP="$TMP/officeassistant-settings"
-if [[ -d "$SETTINGS" ]]; then
-	cp -a "$SETTINGS" "$BACKUP"
-fi
 
 # What build/environment.sh needs, here and in the tests, which wipe it
 export E2E_TMP="$TMP"
@@ -218,10 +205,6 @@ cleanup() {
 		docker logs --tail 80 officeassistant-pipeline-e2e 2>&1 || true
 	fi
 	e2e/build/environment.sh stop || true
-	rm -rf "$SETTINGS"
-	if [[ -d "$BACKUP" ]]; then
-		cp -a "$BACKUP" "$SETTINGS"
-	fi
 	# The containers' own user wrote into the folders, so a container removes them
 	docker run --rm --user 0 --entrypoint rm --volume "$TMP:/e2e" "$ASSISTANT_IMAGE" \
 		-rf /e2e/user /e2e/dev /e2e/saves > /dev/null 2>&1 || true

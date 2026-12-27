@@ -21,13 +21,14 @@ import {
 	RULES,
 	SITE,
 	SITE_ACCOUNT,
-	WEB_DONE,
+	WEB_ASKED,
 	WEB_RULES,
 	WELCOME,
 	answered,
 	application,
 	applicationFiles,
 	calls,
+	closeWebWindow,
 	control,
 	git,
 	inContainer,
@@ -196,7 +197,7 @@ stage('fresh', () => {
 			not_understood: 'Your AI could not take that request. Try saying it another way.',
 			unanswered: 'Your AI stopped, as its question was not answered. Send your message again when you are ready.',
 			tools_unavailable:
-				'Your AI could not reach the tools that build your application. Close OfficeAssistant, then start it again.',
+				'Your AI could not reach the tools that build your application. Close Office Assistant, then start it again.',
 			failed: 'Your AI could not finish. Try again.'
 		};
 		await control(request, '/rules', {
@@ -223,6 +224,40 @@ stage('fresh', () => {
 		await page.locator('section.workspace').dispatchEvent('drop', { dataTransfer: dropped });
 		await expect(page.getByText('Your files: Files are given while your change is being tried, before you release it.'))
 			.toBeVisible();
+	});
+
+	test('says it is not answering only while it is not, and misses nothing said meanwhile', async ({ page, request }) => {
+		await control(request, '/rules', { rules: [{ name: 'colour', match: 'like blue', reply: 'Blue it is.' }, ...RULES] });
+		await opened(page);
+		const telling = page.getByText('Office Assistant is not answering. Trying again.');
+
+		// One check missed says nothing, as the next is answered
+		let missing = 1;
+		let missed = 0;
+		let answers = 0;
+		await page.route('**/api/ai/events?*', async (route) => {
+			if (missing > 0) {
+				missing--;
+				missed++;
+				await route.abort();
+			} else {
+				answers++;
+				await route.continue();
+			}
+		});
+		await expect.poll(() => answers, { timeout: 15_000 }).toBeGreaterThan(1);
+		expect(missed).toBe(1);
+		await expect(telling).toBeHidden();
+
+		// Not answering for a while is said, then taken away once it answers
+		missing = Number.POSITIVE_INFINITY;
+		await expect(telling).toBeVisible({ timeout: 15_000 });
+		await send(page, 'I would like blue');
+		await expect(telling).toBeVisible();
+		missing = 0;
+		await expect(telling).toBeHidden({ timeout: 15_000 });
+		await answered(page, request, 'Blue it is.');
+		await page.unroute('**/api/ai/events?*');
 	});
 
 	test('ends its AI session as the page goes, so the AI keeps nothing running for it', async ({ page, request }) => {
@@ -274,35 +309,42 @@ stage('fresh', () => {
 		// The AI goes to the sign in, but only looks, never typing nor pressing a
 		// button, as it is not offered typing, so asks the person
 		await send(page, 'Please sign in to our shop\'s account');
-		await answered(page, request, 'Signing in is yours to do. Please press Browse the web, sign in, then press Done.');
+		const question = page.locator('.ai-question');
+		await expect(question).toContainText(WEB_ASKED, { timeout: 60_000 });
+		expect(await (await request.get(`${ASSISTANT}/api/web`)).json()).toEqual({ open: true, takeOver: false });
+
+		// The person presses Browse the web, so has the window, and signs in, the
+		// boxes left empty for them
+		const window = async () => (await request.get(`${ASSISTANT}/api/web`)).json();
+		await page.getByRole('button', { name: 'Browse the web' }).click();
+		await expect.poll(window).toEqual({ open: true, takeOver: true });
+		expect(signInToSite()).toEqual({ username: '', password: '', signedIn: true });
+
+		// The AI's own question has the only button to say so
+		await expect(page.getByRole('button', { name: 'Done', exact: true })).toHaveCount(1);
+		await question.getByRole('button', { name: 'Done', exact: true }).click();
+		await answered(page, request, 'Thank you. You are signed in, so I can carry on.');
+		// It only saw the window, until it took it back
 		expect(await calls(request, 'account')).toEqual([
 			['web.browser_navigate', null, false],
 			['web.browser_press_key', 'only_looking', true],
-			['web.browser_click', 'only_looking', true]
-		]);
-		expect(await (await request.get(`${ASSISTANT}/api/web`)).json()).toEqual({ open: true, takeOver: false });
-
-		// The person presses Browse the web, so has the window, and the AI only sees it
-		await page.getByRole('button', { name: 'Browse the web' }).click();
-		await expect(page.getByText(/^The web window is yours/)).toBeVisible({ timeout: 10_000 });
-		expect(await (await request.get(`${ASSISTANT}/api/web`)).json()).toEqual({ open: true, takeOver: true });
-		await send(page, 'What do you see?');
-		await answered(page, request, 'I see your shop\'s sign in.');
-		expect(await calls(request, 'see')).toEqual([
+			['web.browser_click', 'only_looking', true],
 			['web.browser_snapshot', null, false],
 			['web.browser_take_screenshot', null, false],
-			['web.browser_click', 'take_over', true]
+			['web.browser_click', 'take_over', true],
+			['web.take_back', 'taken_back', false],
+			['web.browser_wait_for', null, false]
 		]);
+		expect(await window()).toEqual({ open: true, takeOver: false });
 
-		// The person signs in, the boxes left empty for them, and presses Done, so the AI carries on
-		expect(signInToSite()).toEqual({ username: '', password: '', signedIn: true });
-		await page.getByRole('button', { name: 'Done', exact: true }).click();
-		await expect(page.locator('.person-said').last()).toHaveText(WEB_DONE);
-		await expect(page.locator('.ai-answer').last()).toHaveText('Thank you. You are signed in, so I can carry on.', { timeout: 60_000 });
-		await noMockFailures(request);
-		expect(await calls(request, 'carry on')).toEqual([['web.browser_wait_for', null, false], ['web.browser_snapshot', null, false]]);
-		await expect(page.getByText(/^The web window is yours/)).toBeHidden();
-		expect(await (await request.get(`${ASSISTANT}/api/web`)).json()).toEqual({ open: true, takeOver: false });
+		// The person looks around by themselves, and closing the window is enough
+		await page.getByRole('button', { name: 'Browse the web' }).click();
+		await expect.poll(window).toEqual({ open: true, takeOver: true });
+		closeWebWindow();
+		await expect.poll(window, { timeout: 15_000 }).toEqual({ open: false, takeOver: false });
+		await send(page, 'Is the window yours?');
+		await answered(page, request, 'I looked.');
+		expect(await calls(request, 'whose')).toEqual([['web.browser_navigate', null, false]]);
 
 		// Still signed in once OfficeAssistant starts again, as the person signs in once
 		await startedAgain(request);
@@ -533,7 +575,7 @@ stage('fresh', () => {
 			state: 'ready', reason: null, active: NAMED, projects: [NAMED], named: true,
 			change: { stage: 'prototyping', id: first.change.id, building: true, joining: false }
 		});
-		await expect(page.getByRole('progressbar', { name: 'OfficeAssistant is working' })).toBeVisible();
+		await expect(page.getByRole('progressbar', { name: 'Office Assistant is working' })).toBeVisible();
 		// The release button is there, greyed while the AI builds
 		await expect(page.getByRole('button', { name: 'Release' })).toBeDisabled();
 

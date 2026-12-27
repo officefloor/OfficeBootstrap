@@ -161,7 +161,7 @@ jobs:
           gh release create "v$VERSION" dist/* \
             --repo "$GITHUB_REPOSITORY" \
             --target "$REF" \
-            --title "OfficeAssistant $VERSION" \
+            --title "Office Assistant $VERSION" \
             --generate-notes \
             --draft $PRERELEASE
           gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false

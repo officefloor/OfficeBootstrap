@@ -11,13 +11,12 @@
 	"tools": [
 		{
 			"id": "engine",
-			"title": "A container engine, which runs OfficeAssistant and its AI",
+			"title": "A container engine, which runs Office Assistant and its AI",
 			"options": [
 				{
 					"id": "docker",
 					"name": "Docker",
-					"description": "Runs OfficeAssistant and the AI, each in a container of its own.",
-					"cost": "Docker Desktop is free for small businesses. Docker Engine is free.",
+					"cost": "Docker is free for small businesses.",
 					"free": true,
 					"programs": [
 						"docker",
@@ -174,7 +173,7 @@
 				{
 					"id": "podman",
 					"name": "Podman",
-					"description": "Runs containers, as Docker does.",
+					"cost": "Always free.",
 					"programs": [
 						"podman"
 					],
@@ -192,12 +191,12 @@
 		},
 		{
 			"id": "display",
-			"title": "xpra, which shows OfficeAssistant's browser on your screen",
+			"title": "xpra, which shows Office Assistant's browser on your screen",
 			"options": [
 				{
 					"id": "xpra",
 					"name": "xpra",
-					"description": "Shows the browser running inside OfficeAssistant's container.",
+					"description": "Shows the browser running inside Office Assistant's container.",
 					"cost": "Free.",
 					"free": true,
 					"programs": [
@@ -316,7 +315,7 @@
 	"containers": [
 		{
 			"id": "officeassistant",
-			"title": "OfficeAssistant",
+			"title": "Office Assistant",
 			"name": "officeassistant",
 			"image": "ghcr.io/officefloor/officeassistant:local",
 			"pull": false,
@@ -370,9 +369,9 @@
 		{
 			"id": "claude",
 			"title": "Claude",
-			"description": "Your AI, from Anthropic. Sign in with a Claude account or an Anthropic API key.",
+			"description": "From Anthropic.",
 			"free": false,
-			"cost": "Needs a paid Claude plan, or at least US$5 of credit for the API key.",
+			"cost": "Requires a paid subscription.",
 			"choice": "ai",
 			"name": "officeassistant-ai",
 			"image": "ghcr.io/officefloor/officeai-claude:local",
@@ -404,9 +403,9 @@
 		{
 			"id": "gemini",
 			"title": "Gemini",
-			"description": "Your AI, from Google. Sign in with a Google AI Studio API key.",
+			"description": "From Google.",
 			"free": true,
-			"cost": "The free key needs no payment. Google limits how much it does each day, and may use what you type to improve its products. In the European Economic Area, Switzerland and the United Kingdom, Google asks for a paid key.",
+			"cost": "Free introductory use in many countries.",
 			"choice": "ai",
 			"name": "officeassistant-ai",
 			"image": "ghcr.io/officefloor/officeai-gemini:local",
@@ -517,7 +516,7 @@
 		"open": "http://localhost:7878"
 	},
 	"terms": {
-		"text": "OfficeAssistant is free, and given as is, with no warranty, under the Apache License 2.0. You use it at your own risk. The AI can make mistakes, so try each change yourself before it goes live. You are responsible for your AWS account and what it costs, and for the applications you put live and the data they keep.",
+		"text": "Office Assistant is free, and given as is, with no warranty, under the Apache License 2.0. You use it at your own risk. The AI can make mistakes, so try each change yourself before it goes live. You are responsible for your AWS account and what it costs, and for the applications you put live and the data they keep.",
 		"link": "https://github.com/officefloor/OfficeAssistant/blob/main/LICENSE.txt"
 	}
 }

@@ -94,7 +94,7 @@ stage('prototyped', () => {
 		// A question waits for the person
 		await sendLeavingRunning(page, request, 'Ask me what colour the page should be');
 		await expect(page.locator('.ai-question')).toContainText('Which colour would you like for the page?');
-		await expect(page.getByText('OfficeAssistant is waiting for your answer.')).toBeVisible();
+		await expect(page.getByText('Office Assistant is waiting for your answer.')).toBeVisible();
 		await page.locator('.ai-question').getByRole('button', { name: 'Blue' }).click();
 		await answered(page, request, 'I will make the page Blue.');
 		// The question stays in the conversation, with the person's answer to it
@@ -326,7 +326,7 @@ stage('prototyped', () => {
 
 		// A name of only dots, which OfficeAssistant can not keep
 		await input.setInputFiles({ name: '...', mimeType: 'text/plain', buffer: text(10) });
-		await expect(page.getByText('...: That file has no name OfficeAssistant can keep. Rename it, then give it '
+		await expect(page.getByText('...: That file has no name Office Assistant can keep. Rename it, then give it '
 			+ 'again.')).toBeVisible();
 
 		// Its second part sent for an upload OfficeAssistant no longer has, as
@@ -391,7 +391,7 @@ stage('prototyped', () => {
 		const state = page.locator('.application-state');
 		await send(page, 'Please add the opening hours');
 		await expect(state).toHaveText('Your application could not be built, so it can not be tried yet. '
-			+ 'Ask OfficeAssistant to fix it.', { timeout: 600_000 });
+			+ 'Ask Office Assistant to fix it.', { timeout: 600_000 });
 		await send(page, 'Please fix the build');
 		await expect(state).toHaveCount(0, { timeout: 600_000 });
 		await expect.poll(async () => (await application(request)).state, { timeout: 600_000 }).toBe('running');
@@ -399,7 +399,7 @@ stage('prototyped', () => {
 		// Its sample data written so it can not be read
 		await send(page, 'Please add a note to the shop');
 		await expect(state).toHaveText("Your application's sample data could not be loaded, so it can not be tried yet. "
-			+ 'Ask OfficeAssistant to fix it.', { timeout: 600_000 });
+			+ 'Ask Office Assistant to fix it.', { timeout: 600_000 });
 		await send(page, 'Please fix the data');
 		await expect(state).toHaveCount(0, { timeout: 600_000 });
 		await expect.poll(async () => (await application(request)).state, { timeout: 600_000 }).toBe('running');
@@ -426,13 +426,13 @@ stage('prototyped', () => {
 		inContainer('sh', '-c', "pkill -f '[a]ws-emulator -p 9497' || true");
 		await send(page, 'Please change the note');
 		await expect(state).toHaveText('The place your application runs could not be started. '
-			+ 'Close OfficeAssistant, then start it again.', { timeout: 600_000 });
+			+ 'Close Office Assistant, then start it again.', { timeout: 600_000 });
 		asRoot('chmod', 'a+x', '/opt/aws-emulator/bin/aws-emulator');
 
 		// OfficeBuild's tools stopped, so the application can not be run
 		inContainer('sh', '-c', "pkill -f 'net.officefloor.build.mcp.OfficeBuild[M]cp' || true");
 		await send(page, 'Please change the note again');
 		await expect(state).toHaveText('The tools that run your application are not answering. '
-			+ 'Close OfficeAssistant, then start it again.', { timeout: 600_000 });
+			+ 'Close Office Assistant, then start it again.', { timeout: 600_000 });
 	});
 });

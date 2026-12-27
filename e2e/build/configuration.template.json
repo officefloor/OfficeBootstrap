@@ -34,7 +34,7 @@
 	"containers": [
 		{
 			"id": "officeassistant",
-			"title": "OfficeAssistant",
+			"title": "Office Assistant",
 			"name": "officeassistant-e2e",
 			"image": "__ASSISTANT_IMAGE__",
 			"pull": false,

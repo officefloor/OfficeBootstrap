@@ -42,7 +42,7 @@ public class QuestionsTest {
 	@SuppressWarnings("unchecked")
 	public void published() throws Exception {
 		Map<String, Object> questions = (Map<String, Object>) Json.read(Files.readString(PUBLISHED));
-		assertEquals(1L, ((Number) questions.get("version")).longValue(), "Format OfficeAssistant reads");
+		assertEquals(1L, ((Number) questions.get("version")).longValue(), "Format Office Assistant reads");
 
 		Map<String, Object> sets = (Map<String, Object>) questions.get("sets");
 		assertEquals(Set.of("project", "change"), sets.keySet(), "A new project's set, and a change's");

@@ -87,7 +87,7 @@ stage('providers-live', () => {
 		await expect(settings.getByRole('button', { name: 'Add me' })).toBeVisible({ timeout: 60_000 });
 		await closeSettings(page);
 		expect(windowAccount('provider', WEB_BROWSER, LIVE_ADDRESS, 'Google', 'alice', 'Google_alice'))
-			.toEqual({ offered: ['Continue as alice'], signedInAs: 'google_alice', at: LIVE_ADDRESS });
+			.toEqual({ offered: ['alice admin'], start: 'alice', email: 'alice@example.com', name: 'Alice Example', signedInAs: 'google_alice', at: LIVE_ADDRESS });
 	});
 
 	test('changes where the application is found, guiding the person through giving Google the new address', async ({ page, request }) => {

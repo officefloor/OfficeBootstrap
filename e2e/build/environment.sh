@@ -44,6 +44,9 @@ USE_REGISTRY="${E2E_REGISTRY:-false}"
 TMP="$E2E_TMP"
 USER_FOLDER="$TMP/user"
 DEV_FOLDER="$TMP/dev"
+# The program's own home, so the person's choices are left alone, and they can
+# use OfficeAssistant while the tests run
+mkdir -p "$TMP/home"
 CONFIG="$TMP/configuration.json"
 
 REGISTRY="officeassistant-registry"
@@ -158,7 +161,7 @@ start() {
 
 	# Start OfficeAssistant and the mock through the native program
 	rm -f "$TMP/opened"
-	PATH="$TMP/bin:$PATH" "$E2E_PROGRAM" --config "$CONFIG" --console
+	PATH="$TMP/bin:$PATH" "$E2E_PROGRAM" "-Duser.home=$TMP/home" --config "$CONFIG" --console
 	if ! grep --quiet --line-regexp "http://localhost:17878" "$TMP/opened" 2> /dev/null; then
 		echo "OfficeAssistant was not opened in the browser" >&2
 		exit 1
@@ -241,7 +244,7 @@ restore() {
 # final review starts again this way.
 again() {
 	rm -f "$TMP/opened"
-	PATH="$TMP/bin:$PATH" "$E2E_PROGRAM" --config "$CONFIG" --console
+	PATH="$TMP/bin:$PATH" "$E2E_PROGRAM" "-Duser.home=$TMP/home" --config "$CONFIG" --console
 	docker rm --force "$PIPELINE" "$DATABASE" > /dev/null 2>&1 || true
 	beside
 }

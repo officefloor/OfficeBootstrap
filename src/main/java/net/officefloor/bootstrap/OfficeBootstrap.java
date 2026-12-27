@@ -144,7 +144,7 @@ public class OfficeBootstrap {
 				if (Files.isRegularFile(running)) {
 					String url = Files.readString(running, StandardCharsets.UTF_8).trim();
 					if (readiness.isAnswering(url + "state") && Browser.open(commands, osName, url)) {
-						System.out.println("OfficeAssistant's setup is already running, at " + url);
+						System.out.println("Office Assistant's setup is already running, at " + url);
 						System.exit(SUCCESS);
 					}
 				}
@@ -159,7 +159,7 @@ public class OfficeBootstrap {
 					person = browser;
 					Files.createDirectories(running.getParent());
 					Files.writeString(running, browser.getUrl(), StandardCharsets.UTF_8);
-					System.out.println("OfficeAssistant's setup is open in your browser, at " + browser.getUrl());
+					System.out.println("Office Assistant's setup is open in your browser, at " + browser.getUrl());
 					browser.awaitOpened();
 				} else {
 					browser.close();
@@ -171,7 +171,7 @@ public class OfficeBootstrap {
 					browser.close();
 					browser = null;
 				}
-				System.out.println("Could not show OfficeAssistant's setup in your browser, so carrying on in this window.");
+				System.out.println("Could not show Office Assistant's setup in your browser, so carrying on in this window.");
 			}
 		}
 		if (person == null) {
@@ -330,7 +330,7 @@ public class OfficeBootstrap {
 		}
 
 		// Say who we are, by the name the person knows
-		this.person.tell("OfficeAssistant " + Version.get());
+		this.person.tell("Office Assistant " + Version.get());
 		try {
 			while (true) {
 				try {
@@ -343,9 +343,9 @@ public class OfficeBootstrap {
 						this.isSetUpAgain = true;
 						continue;
 					}
-					this.person.heading("OfficeAssistant was not set up");
+					this.person.heading("Office Assistant was not set up");
 					this.person.tell(ex.getMessage());
-					this.person.tell("Nothing more was changed. Run OfficeAssistant again whenever you are ready.");
+					this.person.tell("Nothing more was changed. Run Office Assistant again whenever you are ready.");
 					this.progress("The setup has stopped.");
 					return NOT_APPROVED;
 				} catch (StepFailure failure) {
@@ -418,9 +418,8 @@ public class OfficeBootstrap {
 				for (Configuration.Container option : options) {
 					offered.add(new Person.Option(this.expand(placeholders, option.title()),
 							sentences(this.expand(placeholders, option.description()),
-									this.expand(placeholders, option.cost()),
-									option.id().equals(previous) ? CURRENTLY_SELECTED : ""),
-							option.free() ? FREE_TO_TRY : PAYMENT_NEEDED, false));
+									this.expand(placeholders, option.cost())),
+							option.free() ? FREE_TO_TRY : PAYMENT_NEEDED, false, option.id().equals(previous)));
 				}
 				int index = this.person.choose(choiceTitle(group.getKey()), offered);
 				if (index < 0) {
@@ -554,8 +553,8 @@ public class OfficeBootstrap {
 					"The setup instructions from " + loaded.location() + " have a mistake: " + ex.getMessage());
 		}
 		if (!configuration.isFollowableBy(Version.get())) {
-			throw new StepFailure("Read the setup instructions", "This OfficeAssistant is too old to follow the "
-					+ "current setup. Download the newest OfficeAssistant, then run it.");
+			throw new StepFailure("Read the setup instructions", "This Office Assistant is too old to follow the "
+					+ "current setup. Download the newest Office Assistant, then run it.");
 		}
 		UserSettings settings = UserSettings.load(this.environment.home());
 
@@ -565,7 +564,7 @@ public class OfficeBootstrap {
 			this.progress("Asking you to agree to the terms");
 			if (!this.person.agree(terms.text(), terms.link())) {
 				this.checkSetUpAgain();
-				throw new NotApproved("You did not agree to OfficeAssistant's terms.");
+				throw new NotApproved("You did not agree to Office Assistant's terms.");
 			}
 			settings.agree(terms);
 		}
@@ -605,7 +604,7 @@ public class OfficeBootstrap {
 		this.partsDone = 0;
 
 		// The folders the person's settings and applications are kept in
-		this.progress("Creating the folders OfficeAssistant keeps your files in");
+		this.progress("Creating the folders Office Assistant keeps your files in");
 		this.createFolder(placeholders.expand("{user}"));
 		this.createFolder(placeholders.expand("{dev}"));
 		for (String folder : configuration.folders()) {
@@ -616,13 +615,13 @@ public class OfficeBootstrap {
 
 		// Setting up again, so every choice is shown
 		if (this.isSetUpAgain) {
-			this.person.heading("Setting up OfficeAssistant again");
+			this.person.heading("Setting up Office Assistant again");
 		}
 
 		// The tools, such as Docker and xpra
 		for (ToolGroup group : configuration.tools()) {
 			this.checkSetUpAgain();
-			this.progress("Checking what OfficeAssistant needs");
+			this.progress("Checking what Office Assistant needs");
 			Installed tool = this.provideTool(group, settings, placeholders);
 			if (tool != null) {
 				this.provide(tool, placeholders);
@@ -632,7 +631,7 @@ public class OfficeBootstrap {
 		this.checkSetUpAgain();
 
 		// A network of its own, so the containers reach each other by name
-		this.progress("Setting up the network OfficeAssistant uses");
+		this.progress("Setting up the network Office Assistant uses");
 		String network = this.expand(placeholders, configuration.network());
 		if (!network.isBlank()) {
 			this.createNetwork(network, placeholders);
@@ -641,7 +640,7 @@ public class OfficeBootstrap {
 		this.checkSetUpAgain();
 
 		// Start the containers, OfficeAssistant first
-		this.person.heading("Starting OfficeAssistant");
+		this.person.heading("Starting Office Assistant");
 		Set<String> started = new HashSet<>();
 		for (Configuration.Container container : containers) {
 			this.checkSetUpAgain();
@@ -655,13 +654,13 @@ public class OfficeBootstrap {
 		this.checkSetUpAgain();
 
 		// Show the windows, then hand over
-		this.progress("Showing OfficeAssistant on your screen");
-		boolean isDisplayShown = this.showDisplay(configuration.display(), started, placeholders, "OfficeAssistant");
+		this.progress("Showing Office Assistant on your screen");
+		boolean isDisplayShown = this.showDisplay(configuration.display(), started, placeholders, "Office Assistant");
 		Configuration.Container ai = containers.stream().filter((container) -> !container.choice().isBlank())
 				.findFirst().orElse(null);
 		this.showDisplay(configuration.aiDisplay(), started, placeholders, (ai != null) ? ai.title() : "your AI");
 		this.partDone();
-		this.progress("Opening OfficeAssistant");
+		this.progress("Opening Office Assistant");
 		this.handOver(configuration, isDisplayShown, placeholders);
 		this.partDone();
 		this.waitBeforeOpening();
@@ -745,10 +744,10 @@ public class OfficeBootstrap {
 				this.environment.arch());
 		if (installSteps == null) {
 			throw new StepFailure(what, component.name() + " can not yet be installed for you on this computer. "
-					+ "Install it yourself, then run OfficeAssistant again.");
+					+ "Install it yourself, then run Office Assistant again.");
 		}
 		String cost = component.cost().isEmpty() ? "" : " " + component.cost();
-		this.person.heading("Installing what OfficeAssistant needs");
+		this.person.heading("Installing what Office Assistant needs");
 		if (!this.person.approve("Install " + component.name() + " now?" + cost)) {
 			throw new NotApproved(component.name() + " was not installed.");
 		}
@@ -819,16 +818,6 @@ public class OfficeBootstrap {
 	}
 
 	/**
-	 * Words marking an option already on this computer.
-	 */
-	public static final String ALREADY_INSTALLED = "Already on this computer.";
-
-	/**
-	 * Words marking the AI in use.
-	 */
-	public static final String CURRENTLY_SELECTED = "Currently selected.";
-
-	/**
 	 * An option chosen by the person.
 	 *
 	 * @param component What was chosen.
@@ -861,7 +850,7 @@ public class OfficeBootstrap {
 			offered.add(option(choice.component(), choice.program() != null));
 		}
 		if (isOptional) {
-			offered.add(new Person.Option(NOT_NOW, "It is optional.", "", false));
+			offered.add(new Person.Option(NOT_NOW, "It is optional.", "", false, false));
 		}
 		int choice = this.person.choose(title, offered);
 		return ((choice < 0) || (choice >= choices.size())) ? null : choices.get(choice);
@@ -883,8 +872,8 @@ public class OfficeBootstrap {
 	public static final String NOT_NOW = "Not now";
 
 	private static Person.Option option(Component component, boolean isInstalled) {
-		return new Person.Option(component.name(),
-				sentences(component.description(), component.cost(), isInstalled ? ALREADY_INSTALLED : ""), "", isInstalled);
+		return new Person.Option(component.name(), sentences(component.description(), component.cost()), "",
+				isInstalled, false);
 	}
 
 	private static String sentences(String... sentences) {
@@ -953,9 +942,9 @@ public class OfficeBootstrap {
 				(option) -> option.installSteps(this.environment.system(), this.environment.arch()) != null).toList();
 		if (installable.isEmpty()) {
 			List<String> names = group.options().stream().map(Component::name).toList();
-			throw new StepFailure("Provide " + group.title(), "OfficeAssistant needs " + String.join(" or ", names)
+			throw new StepFailure("Provide " + group.title(), "Office Assistant needs " + String.join(" or ", names)
 					+ ", which can not yet be installed for you on this computer. Install one yourself, then run "
-					+ "OfficeAssistant again.");
+					+ "Office Assistant again.");
 		}
 		Component option = installable.get(0);
 		if (installable.size() > 1) {
@@ -1104,19 +1093,19 @@ public class OfficeBootstrap {
 			Instant giveUp = Instant.now().plusSeconds(display.timeoutSeconds());
 			while (!this.isDisplayReady(ready, readyCommand)) {
 				if (Instant.now().isAfter(giveUp)) {
-					if ("OfficeAssistant".equals(title)) {
+					if ("Office Assistant".equals(title)) {
 						this.person.tell(
-								"The OfficeAssistant window is not ready yet. Open http://localhost:7878 in your browser.");
+								"The Office Assistant window is not ready yet. Open http://localhost:7878 in your browser.");
 					} else {
-						this.person.tell("The " + title + " window is not ready yet. Start OfficeAssistant again to show it.");
+						this.person.tell("The " + title + " window is not ready yet. Start Office Assistant again to show it.");
 					}
 					return false;
 				}
 				pause();
 			}
 		}
-		boolean isOfficeAssistant = "OfficeAssistant".equals(title);
-		this.progress(isOfficeAssistant ? "Showing OfficeAssistant on your screen"
+		boolean isOfficeAssistant = "Office Assistant".equals(title);
+		this.progress(isOfficeAssistant ? "Showing Office Assistant on your screen"
 				: "Preparing " + title + "'s sign in window");
 		List<String> command = display.attach(this.environment.system(), this.environment.arch());
 		if (command == null) {
@@ -1127,7 +1116,7 @@ public class OfficeBootstrap {
 		CommandRunner.Result result = this.environment.commands()
 				.run(new Command(attach, null, Duration.ofSeconds(30), Mode.DETACHED));
 		if (result.isSuccess()) {
-			this.person.tell(isOfficeAssistant ? "OfficeAssistant is opening in a window on your screen."
+			this.person.tell(isOfficeAssistant ? "Office Assistant is opening in a window on your screen."
 					: title + " is ready to show its sign in window.");
 			return true;
 		}
@@ -1166,12 +1155,12 @@ public class OfficeBootstrap {
 		}
 		if (!isDisplayShown) {
 			if (Browser.open(this.environment.commands(), this.environment.osName(), open)) {
-				this.person.tell("OfficeAssistant is open in your browser, at " + open);
+				this.person.tell("Office Assistant is open in your browser, at " + open);
 			} else {
-				this.person.tell("OfficeAssistant is ready. Open " + open + " in your browser.");
+				this.person.tell("Office Assistant is ready. Open " + open + " in your browser.");
 			}
 		} else {
-			this.person.tell("OfficeAssistant is ready at " + open);
+			this.person.tell("Office Assistant is ready at " + open);
 		}
 		this.person.ready(open);
 	}

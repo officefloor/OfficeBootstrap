@@ -97,28 +97,29 @@ public class BrowserPersonTest {
 		HttpResponse<byte[]> page = this.get(this.person.getUrl());
 		assertEquals(200, page.statusCode());
 		String html = new String(page.body());
-		assertTrue(html.contains("<title>OfficeAssistant</title>"));
+		assertTrue(html.contains("<title>Office Assistant</title>"));
 		assertTrue(html.contains("id=\"set-up-again\""), "Set up again is on the page from the start");
 		assertTrue(html.contains("id=\"get-help\""), "Get help is beside it");
 		assertTrue(html.contains("Feature coming soon"), "Get help says it is coming");
-		assertTrue(html.contains("Opening OfficeAssistant in a moment"), "The ready message is shown before opening");
+		assertTrue(html.contains("Opening Office Assistant in a moment"), "The ready message is shown before opening");
 		assertEquals("no-store", page.headers().firstValue("Cache-Control").orElse(""));
 
-		HttpResponse<byte[]> banner = this.get(this.person.getUrl() + "officefloor-banner.png");
-		assertEquals(200, banner.statusCode());
-		try (InputStream expected = BrowserPerson.class.getResourceAsStream("officefloor-banner.png")) {
-			assertArrayEquals(expected.readAllBytes(), banner.body(), "Image served as it is");
+		HttpResponse<byte[]> logo = this.get(this.person.getUrl() + "OfficeFloorLogo.svg");
+		assertEquals(200, logo.statusCode());
+		assertEquals("image/svg+xml", logo.headers().firstValue("Content-Type").orElse(""), "Else it is not drawn");
+		try (InputStream expected = BrowserPerson.class.getResourceAsStream("OfficeFloorLogo.svg")) {
+			assertArrayEquals(expected.readAllBytes(), logo.body(), "Image served as it is");
 		}
 	}
 
 	@Test
 	public void progress() throws Exception {
 		this.person.progress("Checking Docker", 2, 4);
-		this.person.heading("Installing what OfficeAssistant needs");
+		this.person.heading("Installing what Office Assistant needs");
 		this.person.tell("Installing Podman.");
 		this.person.tell("");
 		Map<String, Object> state = this.state();
-		assertEquals("Installing what OfficeAssistant needs", state.get("heading"));
+		assertEquals("Installing what Office Assistant needs", state.get("heading"));
 		assertEquals("Checking Docker", state.get("activity"));
 		assertEquals(2L, state.get("done"));
 		assertEquals(4L, state.get("total"));
@@ -155,12 +156,12 @@ public class BrowserPersonTest {
 	public void choose() throws Exception {
 		CompletableFuture<Integer> chosen = CompletableFuture
 				.supplyAsync(() -> this.person.choose("Choose your AI", 
-						List.of(new Person.Option("Free one", "Costs nothing.", "Free", true),
-								new Person.Option("Paid one", "", "Paid", false))));
+						List.of(new Person.Option("Free one", "Costs nothing.", "Free", true, false),
+								new Person.Option("Paid one", "", "Paid", false, true))));
 		Map<?, ?> question = this.waitForQuestion();
 		assertEquals("choose", question.get("kind"));
-		assertEquals(List.of(Map.of("name", "Free one", "description", "Costs nothing.", "heading", "Free", "installed", true),
-				Map.of("name", "Paid one", "description", "", "heading", "Paid", "installed", false)), question.get("options"));
+		assertEquals(List.of(Map.of("name", "Free one", "description", "Costs nothing.", "heading", "Free", "installed", true, "selected", false),
+				Map.of("name", "Paid one", "description", "", "heading", "Paid", "installed", false, "selected", true)), question.get("options"));
 		assertEquals(204, this.answer("{\"id\": " + question.get("id") + ", \"answer\": 1}", null));
 		assertEquals(1, chosen.get(5, TimeUnit.SECONDS));
 	}
@@ -179,7 +180,7 @@ public class BrowserPersonTest {
 
 	@Test
 	public void readyAndFailed() throws Exception {
-		this.person.progress("Starting OfficeAssistant", 3, 7);
+		this.person.progress("Starting Office Assistant", 3, 7);
 		this.person.ready("http://localhost:7878");
 		Map<String, Object> ready = this.state();
 		assertEquals("http://localhost:7878", ready.get("ready"));

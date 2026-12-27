@@ -10,13 +10,12 @@
 	"tools": [
 		{
 			"id": "engine",
-			"title": "A container engine, which runs OfficeAssistant and its AI",
+			"title": "A container engine, which runs Office Assistant and its AI",
 			"options": [
 				{
 					"id": "docker",
 					"name": "Docker",
-					"description": "Runs OfficeAssistant and the AI, each in a container of its own.",
-					"cost": "Docker Desktop is free for small businesses. Docker Engine is free.",
+					"cost": "Docker is free for small businesses.",
 					"free": true,
 					"programs": [
 						"docker",
@@ -173,7 +172,7 @@
 				{
 					"id": "podman",
 					"name": "Podman",
-					"description": "Runs containers, as Docker does.",
+					"cost": "Always free.",
 					"programs": [
 						"podman"
 					],
@@ -191,12 +190,12 @@
 		},
 		{
 			"id": "display",
-			"title": "xpra, which shows OfficeAssistant's browser on your screen",
+			"title": "xpra, which shows Office Assistant's browser on your screen",
 			"options": [
 				{
 					"id": "xpra",
 					"name": "xpra",
-					"description": "Shows the browser running inside OfficeAssistant's container.",
+					"description": "Shows the browser running inside Office Assistant's container.",
 					"cost": "Free.",
 					"free": true,
 					"programs": [
@@ -315,7 +314,7 @@
 	"containers": [
 		{
 			"id": "officeassistant",
-			"title": "OfficeAssistant",
+			"title": "Office Assistant",
 			"name": "officeassistant",
 			"image": "ghcr.io/officefloor/officeassistant:0.1.0",
 			"pull": true,
@@ -391,7 +390,7 @@
 		"open": "http://localhost:7878"
 	},
 	"terms": {
-		"text": "OfficeAssistant is free, and given as is, with no warranty, under the Apache License 2.0. You use it at your own risk. The AI can make mistakes, so try each change yourself before it goes live. You are responsible for your AWS account and what it costs, and for the applications you put live and the data they keep.",
+		"text": "Office Assistant is free, and given as is, with no warranty, under the Apache License 2.0. You use it at your own risk. The AI can make mistakes, so try each change yourself before it goes live. You are responsible for your AWS account and what it costs, and for the applications you put live and the data they keep.",
 		"link": "https://github.com/officefloor/OfficeAssistant/blob/main/LICENSE.txt"
 	}
 }

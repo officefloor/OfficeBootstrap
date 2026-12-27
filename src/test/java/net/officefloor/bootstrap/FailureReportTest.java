@@ -49,7 +49,7 @@ public class FailureReportTest {
 				"sudo apt-get install -y podman", new CommandRunner.Result(100, output, "E: Unable to locate package"),
 				List.of("Only Debian and Ubuntu so far."));
 		String message = FailureReport.create(failure, "Linux 6.8, amd64", "/home/jsmith", "jsmith");
-		assertTrue(message.startsWith("I'm setting up OfficeAssistant and a step failed."), message);
+		assertTrue(message.startsWith("I'm setting up Office Assistant and a step failed."), message);
 		assertTrue(message.contains("tell me before changing anything"), message);
 		assertTrue(message.contains("Step:      Install Podman"), message);
 		assertTrue(message.contains("Ran:       sudo apt-get install -y podman"), message);

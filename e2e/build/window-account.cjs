@@ -37,12 +37,21 @@ async function opened(port, address) {
 	throw new Error(`No window shows ${address}`);
 }
 
-/** Chooses the user on the page standing in for the provider, naming who it offers. */
+/**
+ * Chooses the user on the page standing in for the provider, by typing the name
+ * in its drop down, naming who it offers, each with its roles, and who it has
+ * chosen to start with.
+ */
 async function choose(page, provider, user) {
 	await page.getByRole('heading', { name: `Sign in with ${provider}` }).waitFor({ timeout: 30_000 });
-	const offered = await page.getByRole('button', { name: /^Continue as / }).allTextContents();
-	await page.getByRole('button', { name: `Continue as ${user}` }).click();
-	return offered;
+	const box = page.getByRole('combobox', { name: 'Test user to sign in as' });
+	const start = await box.inputValue();
+	await box.click();
+	const offered = (await page.getByRole('option').allInnerTexts()).map((text) => text.trim().split(/\s+/).join(' '));
+	await box.fill(user);
+	await box.press('Enter');
+	await page.getByRole('button', { name: `Continue as ${user}`, exact: true }).click();
+	return { offered, start };
 }
 
 const actions = {
@@ -89,7 +98,7 @@ const actions = {
 		await page.context().clearCookies();
 		await page.goto(address);
 		await page.getByRole('link', { name: `Sign in with ${provider}` }).click();
-		const offered = await choose(page, provider, user);
+		const chosen = await choose(page, provider, user);
 		// User names are not case sensitive, as in Cognito
 		const signedIn = page.getByText(new RegExp(`^Signed in as ${shown}$`, 'i'));
 		try {
@@ -103,15 +112,17 @@ const actions = {
 			throw new Error(`Not signed in, at ${page.url()}, showing "${await page.locator('body').innerText()}", `
 				+ `/api/auth/me answering ${me}. ${error.message}`);
 		}
-		return { offered, signedInAs: (await signedIn.textContent()).slice('Signed in as '.length).toLowerCase(),
+		// What the provider gave of the person, as the application's page reads it
+		const { email, name } = await page.evaluate(async () => (await fetch('/api/auth/me')).json());
+		return { ...chosen, email, name, signedInAs: (await signedIn.textContent()).slice('Signed in as '.length).toLowerCase(),
 			at: new URL(page.url()).origin };
 	},
 
 	async choose(port, address, provider, user) {
 		const page = await opened(Number(port), address);
-		const offered = await choose(page, provider, user);
+		const chosen = await choose(page, provider, user);
 		await page.waitForURL((url) => !url.pathname.startsWith('/.local/signin/'), { timeout: 30_000 });
-		return { offered, at: new URL(page.url()).origin };
+		return { ...chosen, at: new URL(page.url()).origin };
 	}
 };
 

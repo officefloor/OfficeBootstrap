@@ -225,7 +225,7 @@
 	"containers": [
 		{
 			"id": "officeassistant",
-			"title": "OfficeAssistant",
+			"title": "Office Assistant",
 			"name": "standin-officeassistant",
 			"image": "standin/officeassistant:1",
 			"pull": false,

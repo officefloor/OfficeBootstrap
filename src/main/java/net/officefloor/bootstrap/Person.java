@@ -18,8 +18,9 @@ public interface Person {
 	 * @param heading     Heading it is under, or empty for none.
 	 * @param installed   Whether it is already on this computer, so choosing it
 	 *                    installs nothing.
+	 * @param selected    Whether it is what the person chose before, and uses now.
 	 */
-	record Option(String name, String description, String heading, boolean installed) {
+	record Option(String name, String description, String heading, boolean installed, boolean selected) {
 	}
 
 	/**

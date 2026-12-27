@@ -48,11 +48,11 @@ public class ConfigurationTest {
 		Configuration.Container officeAssistant = configuration.containers().get(0);
 		assertTrue(officeAssistant.enabled());
 		assertTrue(officeAssistant.required());
-		assertTrue(officeAssistant.choice().isBlank(), "OfficeAssistant is always started");
+		assertTrue(officeAssistant.choice().isBlank(), "Office Assistant is always started");
 		assertEquals("ghcr.io/officefloor/officeassistant:0.1.0", officeAssistant.image());
 		assertTrue(officeAssistant.pull(), "People get the image the configuration names");
 		assertTrue(officeAssistant.runArguments().contains("127.0.0.1:7878:7878"),
-				"Only this computer may reach OfficeAssistant");
+				"Only this computer may reach Office Assistant");
 		assertTrue(officeAssistant.runArguments().contains("127.0.0.1:14500:14500"),
 				"Only this computer may reach the browser's display");
 		assertEquals(List.of("{home}/.officefloor/m2"), configuration.folders());
@@ -195,7 +195,8 @@ public class ConfigurationTest {
 		assertEquals("ai", claude.choice());
 		assertEquals("Claude", claude.title());
 		assertFalse(claude.free(), "Needs a paid plan or credit first");
-		assertFalse(claude.cost().isBlank(), "Says what it costs");
+		assertEquals("From Anthropic. Requires a paid subscription.", claude.description() + " " + claude.cost(),
+				"Short, so the choice is easy to see");
 		assertEquals("officeassistant-ai", claude.name());
 		assertEquals("ghcr.io/officefloor/officeai-claude:local", claude.image());
 		assertFalse(claude.pull());
@@ -206,14 +207,15 @@ public class ConfigurationTest {
 		assertTrue(claude.runArguments().contains("{dev}:/work"));
 		assertTrue(claude.runArguments().contains("OFFICEBUILD_MCP_URL=http://officeassistant:7879/mcp"));
 		assertTrue(claude.runArguments().contains("OFFICEASSISTANT_MCP_URL=http://officeassistant:7880/mcp"),
-				"OfficeAssistant's own MCP server, with the web window");
+				"Office Assistant's own MCP server, with the web window");
 
 		Configuration.Container gemini = local.containers().get(2);
 		assertEquals("gemini", gemini.id());
 		assertEquals("ai", gemini.choice());
 		assertEquals("Gemini", gemini.title());
 		assertTrue(gemini.free(), "Listed first, as it can be tried without paying");
-		assertTrue(gemini.cost().contains("United Kingdom"), "Says where Google asks for a paid key");
+		assertEquals("From Google. Free introductory use in many countries.", gemini.description() + " " + gemini.cost(),
+				"Short, so the choice is easy to see");
 		assertEquals("officeassistant-ai", gemini.name());
 		assertEquals("ghcr.io/officefloor/officeai-gemini:local", gemini.image());
 		assertFalse(gemini.pull());
@@ -224,7 +226,7 @@ public class ConfigurationTest {
 		assertTrue(gemini.runArguments().contains("{dev}:/work"));
 		assertTrue(gemini.runArguments().contains("OFFICEBUILD_MCP_URL=http://officeassistant:7879/mcp"));
 		assertTrue(gemini.runArguments().contains("OFFICEASSISTANT_MCP_URL=http://officeassistant:7880/mcp"),
-				"OfficeAssistant's own MCP server, with the web window");
+				"Office Assistant's own MCP server, with the web window");
 		assertFalse(gemini.runArguments().stream().anyMatch((argument) -> argument.startsWith("OFFICEAI_SIGN_IN=")));
 
 		// The registry of packages built on this computer, such as OfficeCloud's
@@ -295,7 +297,7 @@ public class ConfigurationTest {
 		assertEquals(List.of("linux"), display.attach("linux", "arm64"));
 		assertEquals(List.of("mac-arm64"), display.attach("mac", "arm64"), "The architecture's own first");
 		assertEquals(List.of("mac"), display.attach("mac", "x64"));
-		assertNull(display.attach("windows", "x64"), "None, so OfficeAssistant opens in the browser");
+		assertNull(display.attach("windows", "x64"), "None, so Office Assistant opens in the browser");
 	}
 
 	@Test
