@@ -208,9 +208,14 @@ stage('prototyped', () => {
 		// page says why, with AWS's sign in below it, and nothing started
 		await page.getByRole('button', { name: 'Release', exact: true }).click();
 		await expect(page.getByText('Releasing first reads what is live in your AWS account, so nothing already there is changed. '
-			+ 'A window has opened for you to sign in to AWS, or to create an account. Once you are signed in, press Release again.'))
+			+ 'A window has opened for you to sign in to AWS, or to create an account. Once you are signed in, press Sign in complete, continue.'))
 			.toBeVisible({ timeout: 30_000 });
 		await expect(page.getByRole('button', { name: "Open AWS's sign in again" })).toBeVisible();
+		// Release was pressed already, so it stays greyed, and the release continues
+		// from beside AWS's sign in, once signed in
+		const signedIn = page.getByRole('button', { name: 'Sign in complete, continue' });
+		await expect(page.getByRole('button', { name: 'Release', exact: true })).toBeDisabled();
+		await expect(signedIn).toBeDisabled();
 		await expect.poll(async () => (await awsSignIn(request)).opened, { timeout: 60_000 }).toBe(1);
 		expect((await releaseState(request)).outcome, 'Nothing started').not.toBe('running');
 
@@ -239,8 +244,9 @@ stage('prototyped', () => {
 		await expect.poll(async () => (await (await request.get(`${ASSISTANT}/api/aws`)).json()).state,
 			{ timeout: 120_000, intervals: [1_000] }).toBe('connected');
 
-		// Signed in, so pressed again. A large change, with sign in added, is warned of first
-		await page.getByRole('button', { name: 'Release', exact: true }).click();
+		// Signed in, so continued. A large change, with sign in added, is warned of first
+		await expect(page.getByRole('button', { name: 'Release', exact: true })).toBeDisabled();
+		await signedIn.click();
 		await expect(page.getByText(/^This is a large change, of [\d,]+ lines, where 50 or more is large\./)).toBeVisible();
 		await page.getByRole('button', { name: 'Release anyway' }).click();
 		// Its progress is above the box: the stage of four, the time taken, and a bar a quarter of which is each stage
