@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -44,7 +45,8 @@ public class ConfigurationTest {
 		assertEquals("{home}/.officefloor/dev", configuration.dev());
 
 		// One image, pinned, so everyone gets the same version
-		assertEquals(1, configuration.containers().size());
+		assertEquals(List.of("officeassistant", "claude", "gemini"),
+				configuration.containers().stream().map(Configuration.Container::id).toList());
 		Configuration.Container officeAssistant = configuration.containers().get(0);
 		assertTrue(officeAssistant.enabled());
 		assertTrue(officeAssistant.required());
@@ -55,7 +57,8 @@ public class ConfigurationTest {
 				"Only this computer may reach Office Assistant");
 		assertTrue(officeAssistant.runArguments().contains("127.0.0.1:14500:14500"),
 				"Only this computer may reach the browser's display");
-		assertEquals(List.of("{home}/.officefloor/m2"), configuration.folders());
+		assertEquals(List.of("{home}/.officefloor/m2", "{home}/.officefloor/ai/claude/home",
+				"{home}/.officefloor/ai/gemini/home"), configuration.folders());
 		assertTrue(officeAssistant.runArguments().contains("{home}/.officefloor/m2:/home/assistant/.m2"),
 				"Components are downloaded once, into a folder of their own");
 
@@ -147,6 +150,24 @@ public class ConfigurationTest {
 	}
 
 	@Test
+	public void publishedAisArePinned() throws Exception {
+		Configuration configuration = read(PUBLISHED);
+		for (Configuration.Container ai : configuration.containers().subList(1, 3)) {
+			assertEquals("ai", ai.choice());
+			assertEquals("officeassistant-ai", ai.name());
+			assertEquals("ghcr.io/officefloor/officeai-" + ai.id() + ":0.1.0", ai.image());
+			assertTrue(ai.pull(), "People get the image the configuration names");
+			assertTrue(ai.required(), "Nothing can be built without the AI chosen, so say when it can not start");
+
+			// Anthropic allows no other product to offer signing in with a Claude
+			// account without its approval, so people sign in with an API key
+			assertFalse(ai.runArguments().stream().anyMatch((argument) -> argument.startsWith("OFFICEAI_SIGN_IN=")),
+					ai.id() + " signs in as its image does for people");
+		}
+		assertEquals("Pay Anthropic for what you use.", configuration.containers().get(1).cost());
+	}
+
+	@Test
 	public void localDiffersOnlyForTheLocalImages() throws Exception {
 		Configuration published = read(PUBLISHED);
 		Configuration local = read(LOCAL);
@@ -160,12 +181,11 @@ public class ConfigurationTest {
 		assertEquals(published.handover(), local.handover());
 		assertEquals(published.terms(), local.terms());
 
-		// The AIs join locally, before their images are published
+		// The registry joins locally, and this computer's own Maven repository is used
 		assertEquals(List.of("{home}/.officefloor/ai/claude/home", "{home}/.officefloor/ai/gemini/home"),
 				local.folders());
-		assertEquals(published.containers().size() + 3, local.containers().size());
-		assertNull(published.aiDisplay());
-		assertNotNull(local.aiDisplay());
+		assertEquals(published.containers().size() + 1, local.containers().size());
+		assertEquals(published.aiDisplay(), local.aiDisplay());
 		assertEquals("officeassistant-ai", local.aiDisplay().container());
 		assertTrue(local.aiDisplay().attach("linux", "x64").contains("tcp://127.0.0.1:14501"));
 		assertTrue(local.aiDisplay().attach("linux", "x64").contains("--env=GDK_BACKEND=x11"));
@@ -188,8 +208,16 @@ public class ConfigurationTest {
 		assertFalse(String.join(" ", publishedContainer.runArguments()).contains("pnpm_config_"),
 				"People get packages from npm");
 
-		// The AIs are optional until their images are published, keep their own
-		// home, and the person chooses between them
+		// The AIs built on this computer, as published but for the image, and
+		// Claude's sign in. Optional, as either may not be built here
+		for (int i = 1; i <= 2; i++) {
+			List<String> arguments = new ArrayList<>(local.containers().get(i).runArguments());
+			int signIn = arguments.indexOf("OFFICEAI_SIGN_IN=account");
+			if (signIn >= 0) {
+				arguments.subList(signIn - 1, signIn + 1).clear();
+			}
+			assertEquals(published.containers().get(i).runArguments(), arguments);
+		}
 		Configuration.Container claude = local.containers().get(1);
 		assertEquals("claude", claude.id());
 		assertEquals("ai", claude.choice());

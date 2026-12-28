@@ -22,7 +22,7 @@ import { join } from 'node:path';
 import { runningTest, watchStatuses } from './coverage';
 import { isSaved, restore, save } from './saves';
 import {
-	keepAwsAddress, ACCOUNTS, LIVE_ADDRESS, PROVIDERS, PROVIDERS_TEST, PROVIDER_SECRETS, WEB_BROWSER, sendWhileTrying, windowAccount,
+	keepAwsAddress, ACCOUNTS, LIVE_ADDRESS, PROVIDERS, PROVIDERS_TEST, PROVIDER_SECRETS, RECAPTCHA_KEYS, WEB_BROWSER, typeSecrets, sendWhileTrying, windowAccount,
 	ADMINISTRATOR, ASSISTANT, AWS_CONTROL, CONTROL, DATABASE, DATABASE_FILES, DEV, FIRST_QUESTION, GIFT_CARD_ID,
 	GOOD_MORNING, GOOD_MORNING_DATA, GOOD_MORNING_GREETING, GREETING, GREETING_DATA, KINDER, LOOKED_INTO, NAMED,
 	PRICES_TEST, PRODUCT_PRICED, RULES, SEED_FIRST, SEED_NO_NOTE, SEED_PRICED, SIGN_IN_PAGE, STORE, STORE_ADDED,
@@ -146,6 +146,7 @@ async function firstLive({ page, request }: Context) {
 	const before = (await releaseState(request)).run;
 	await page.getByRole('button', { name: 'Looks good, release' }).click();
 	await keepAwsAddress(page, request);
+	await typeSecrets(page, request, RECAPTCHA_KEYS);
 	expect(await nextRunEnded(request, before)).toMatchObject({ outcome: 'live', stage: 'ready' });
 	const administrator = page.locator('.first-administrator');
 	await administrator.getByLabel('User name').fill(ADMINISTRATOR.username);
@@ -357,17 +358,7 @@ async function providersLive({ page, request }: Context) {
 	expect(await nextRunEnded(request, await pressReleaseOf(page, request))).toMatchObject({ outcome: 'ready', stage: 'review' });
 	const reviewedRun = (await releaseState(request)).run;
 	await page.getByRole('button', { name: 'Looks good, release' }).click();
-	await expect.poll(async () => (await releaseState(request)).status, { timeout: 1_200_000, intervals: [2_000] })
-		.toBe('secrets_needed');
-	const fields = page.locator('.secret-field');
-	await expect(fields).toHaveCount(PROVIDER_SECRETS.length, { timeout: 30_000 });
-	for (const [said, secret] of PROVIDER_SECRETS) {
-		const field = fields.filter({ hasText: said });
-		await field.locator('input').fill(secret);
-		await field.getByRole('button', { name: 'Save' }).click();
-		await expect(field).toHaveCount(0, { timeout: 120_000 });
-	}
-	await page.getByRole('button', { name: 'Continue release', exact: true }).click();
+	await typeSecrets(page, request, PROVIDER_SECRETS);
 	expect(await nextRunEnded(request, reviewedRun)).toMatchObject({ outcome: 'live', stage: 'ready' });
 	const administrators = page.locator('.administrators');
 	await administrators.getByRole('button', { name: 'Sign in with Google' }).click({ timeout: 60_000 });

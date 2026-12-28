@@ -437,7 +437,11 @@ stage('changing', () => {
 		test(`goes back as ${back.stage}'s try is ${back.status}, three times`, async ({ page, request }) => {
 			allow(1_800_000);
 			const id = await opened(page, request);
-			await control(request, '/rules', { rules: [...back.rules(id), ...RULES] });
+			// Each attack takes a few seconds, as the page reads the release once a
+			// second, so sees each try, as it does an AI's
+			const rules = back.rules(id).map((rule) => (rule as { match?: string }).match === 'the security stage'
+				? { delaySeconds: 4, ...rule } : rule);
+			await control(request, '/rules', { rules: [...rules, ...RULES] });
 			const prototype = await pressRelease(page);
 			let ended = await releaseEnded(request);
 			if (back.stage === 'security') {
@@ -459,8 +463,13 @@ stage('changing', () => {
 				quality_failed: [fixing('The tests passed, but the code', 2), fixing('The tests passed, but the code', 3)]
 			};
 			if (notices[back.status] || back.stage === 'security') {
-				await expect(page.locator('.release-notice')).toHaveText(notices[back.status] ?? others);
+				await expect(page.locator('.release-notice:not(.own-check)')).toHaveText(notices[back.status] ?? others);
 			} // else the mock's try is over within the second the page reads it in
+			if (back.status === 'check_failed') {
+				// Office Assistant's own run of the tests is said to be its own
+				await expect(page.locator('.own-check').first())
+					.toHaveText('Your AI has finished this part. Office Assistant is now running the tests itself, to be sure they pass.');
+			}
 			if (back.stage === 'security') {
 				// Made again cleanly before, so kept, to be tried
 				await expect(page.getByRole('button', { name: 'Release', exact: true })).toBeVisible({ timeout: 600_000 });

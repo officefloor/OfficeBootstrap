@@ -544,8 +544,8 @@ export async function sendWhileTrying(page: Page, request: APIRequestContext, te
  * Sends a prompt changing nothing, so the application keeps running, and its
  * window stays open, through the AI's turn and after it.
  */
-export async function sendLeavingRunning(page: Page, request: APIRequestContext, text: string) {
-	await send(page, text);
+export async function sendLeavingRunning(page: Page, request: APIRequestContext, text: string, said = text) {
+	await send(page, text, said);
 	expect(await application(request)).toEqual({ state: 'running', reason: null });
 	expect(windowShown()).toBe(true);
 }
@@ -574,7 +574,7 @@ async function noteWorking(page: Page) {
 }
 
 /** Sends a prompt, confirming the page showed it was working until the answer came. */
-export async function send(page: Page, text: string) {
+export async function send(page: Page, text: string, said = text) {
 	const prompt = page.getByRole('textbox', { name: 'Your prompt' });
 	await prompt.fill(text);
 	await noteWorking(page);
@@ -582,7 +582,7 @@ export async function send(page: Page, text: string) {
 
 	// Shown as said, on the person's side, and the box empties, as a message
 	// does. It can not be used while OfficeAssistant works.
-	await expect(page.locator('.person-said').last()).toHaveText(text);
+	await expect(page.locator('.person-said').last()).toHaveText(said);
 	await expect(prompt).toHaveValue('');
 	await expect.poll(() => page.evaluate(() => (window as unknown as { noted: unknown }).noted),
 		{ message: 'The page shows it is working, and the prompt can not be used' })
@@ -1029,6 +1029,31 @@ export async function keepAwsAddress(page: Page, request: APIRequestContext) {
 	await page.getByRole('button', { name: 'Keep the address AWS gives' }).click();
 	await expect(page.getByText('Your application will be found at the address AWS gives. Press Continue release.'))
 		.toBeVisible({ timeout: 120_000 });
+	await page.getByRole('button', { name: 'Continue release', exact: true }).click();
+}
+
+/**
+ * reCAPTCHA's two keys, by what the page says of each, which signing in with a
+ * password needs once live. Made up, as nothing here asks Google.
+ */
+export const RECAPTCHA_KEYS: [string, string][] = [
+	["The reCAPTCHA key's ID", 'recaptcha-site-key-typed-by-the-person'],
+	['The legacy secret key of the same reCAPTCHA key', 'recaptcha-secret-key-typed-by-the-person']
+];
+
+/** Going live pauses for each secret, which the person types on the page, then carries on. */
+export async function typeSecrets(page: Page, request: APIRequestContext, secrets: [string, string][]) {
+	await expect.poll(async () => (await releaseState(request)).status, { timeout: 1_200_000, intervals: [2_000] })
+		.toBe('secrets_needed');
+	const fields = page.locator('.secret-field');
+	await expect(fields).toHaveCount(secrets.length, { timeout: 30_000 });
+	for (const [said, secret] of secrets) {
+		const field = fields.filter({ hasText: said });
+		await field.locator('input').fill(secret);
+		await field.getByRole('button', { name: 'Save' }).click();
+		await expect(field).toHaveCount(0, { timeout: 120_000 });
+	}
+	await expect(page.getByText('Everything is set up. Press Continue release.')).toBeVisible();
 	await page.getByRole('button', { name: 'Continue release', exact: true }).click();
 }
 

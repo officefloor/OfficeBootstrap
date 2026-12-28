@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
 import { useState, type FormEvent } from 'react';
 
+import { Recaptcha } from '../Recaptcha';
 import { forgotPassword, greetingQuery, personQuery, resetPassword, signIn } from '../api';
 
 export const Route = createFileRoute('/')({
@@ -72,6 +73,7 @@ function Forgotten() {
   const [isOpen, setOpen] = useState(false);
   const [username, setUsername] = useState('');
   const [isSent, setSent] = useState(false);
+  const [captcha, setCaptcha] = useState<string | null>(null);
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
   const [said, setSaid] = useState<string | null>(null);
@@ -84,7 +86,7 @@ function Forgotten() {
   }
   const send = async (event: FormEvent) => {
     event.preventDefault();
-    await forgotPassword(username);
+    await forgotPassword(username, captcha);
     setSent(true);
     setSaid('A code is sent to your email.');
   };
@@ -102,6 +104,7 @@ function Forgotten() {
       <label>
         Your user name <input value={username} onChange={(event) => setUsername(event.target.value)} />
       </label>
+      {!isSent && <Recaptcha onToken={setCaptcha} onFailed={() => setSaid('The check did not load.')} />}
       {isSent && (
         <>
           <label>
@@ -113,7 +116,7 @@ function Forgotten() {
           </label>
         </>
       )}
-      <button type="submit">{isSent ? 'Reset my password' : 'Send me a code'}</button>
+      <button type="submit" disabled={!isSent && !captcha}>{isSent ? 'Reset my password' : 'Send me a code'}</button>
       {said && <p role="status">{said}</p>}
     </form>
   );

@@ -19,7 +19,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-	ADMINISTRATOR, AWS_CONTROL, CONTROL, DEV, PROVIDER_SECRETS, SECOND_ADMINISTRATOR, here, inContainer, pipelineControl,
+	ADMINISTRATOR, AWS_CONTROL, CONTROL, DEV, PROVIDER_SECRETS, RECAPTCHA_KEYS, SECOND_ADMINISTRATOR, here, inContainer, pipelineControl,
 	projects
 } from './support';
 
@@ -57,7 +57,9 @@ const SECRETS: Record<string, string> = {
 	'cognito.provider.google.client_id': PROVIDER_SECRETS[0][1],
 	'cognito.provider.google.client_secret': PROVIDER_SECRETS[1][1],
 	'cognito.provider.facebook.client_id': PROVIDER_SECRETS[2][1],
-	'cognito.provider.facebook.client_secret': PROVIDER_SECRETS[3][1]
+	'cognito.provider.facebook.client_secret': PROVIDER_SECRETS[3][1],
+	'recaptcha.site_key': RECAPTCHA_KEYS[0][1],
+	'recaptcha.secret_key': RECAPTCHA_KEYS[1][1]
 };
 
 /** Each user's password, as the person set it, given again as it is never saved. */

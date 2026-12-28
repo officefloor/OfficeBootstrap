@@ -15,7 +15,7 @@ async function get<T>(path: string): Promise<T> {
  * nothing for 204. CloudFront signs each request to the back end, which needs
  * the SHA 256 of its body, so a POST or PUT without it is refused.
  */
-export async function send<T>(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, data: unknown): Promise<T> {
+export async function send<T>(method: 'POST' | 'PUT' | 'PATCH', path: string, data: unknown): Promise<T> {
   const body = JSON.stringify(data);
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body));
   const sha256 = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -57,21 +57,9 @@ export function signIn(username: string, password: string): Promise<Person> {
   return send<Person>('POST', '/api/auth/login', { username, password });
 }
 
-/** Sends the code to reset a forgotten password, to the email of the person named. */
-export async function forgotPassword(username: string): Promise<void> {
-  // Always accepted, with nothing to read, so no one learns who has an account
-  const body = JSON.stringify({ username });
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body));
-  const sha256 = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
-  const response = await fetch('/api/auth/password/forgot', {
-    method: 'POST',
-    headers: { Accept: 'application/json', 'content-type': 'application/json', 'x-amz-content-sha256': sha256 },
-    body,
-    credentials: 'same-origin'
-  });
-  if (!response.ok) {
-    throw new Error(`/api/auth/password/forgot answered ${response.status}`);
-  }
+/** Sends the code to reset a forgotten password, to the email of the person named, once reCAPTCHA is passed. */
+export function forgotPassword(username: string, captcha: string | null): Promise<unknown> {
+  return send('POST', '/api/auth/password/forgot', { username, captcha });
 }
 
 /** Resets a forgotten password, with the code emailed. */

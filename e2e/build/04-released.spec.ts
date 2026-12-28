@@ -114,7 +114,15 @@ stage('released', () => {
 		});
 		// Nothing is built, so it keeps running through the turn, then starts again
 		// as the change's questions are written into the project
-		await sendLeavingRunning(page, request, 'Please show our opening hours');
+		// A file given first is kept, and said with the request, as the change
+		// it is for starts only then
+		await page.locator('input[type="file"]').setInputFiles({ name: 'hours.csv', mimeType: 'text/csv',
+			buffer: Buffer.from('day,open\nMonday,8\n') });
+		await expect(page.locator('.example-file', { hasText: 'hours.csv' })).toBeVisible({ timeout: 30_000 });
+		await expect(page.locator('.given-next')).toContainText('Your file is ready. Now ask for your next change');
+		expect((await projects(request)).change.stage, 'Starts nothing').toBe('released');
+		await sendLeavingRunning(page, request, 'Please show our opening hours',
+			'Please show our opening hours. I gave you the file hours.csv.');
 		await answered(page, request, 'Which days should the opening hours show?');
 		await expect(liveShown, 'Gone, as the next change started').toHaveCount(0);
 		// Shown once, though carried into the new conversation
@@ -133,7 +141,11 @@ stage('released', () => {
 		expect(git(named, 'branch', '--show-current')).toEqual([`change/${next.id}`]);
 		expect(JSON.parse(readFileSync(join(named, 'changes', next.id, 'questions.json'), 'utf8')).set).toBe('change');
 		const turns = (await (await request.get(`${CONTROL}/record`)).json()).turns;
-		expect(turns[turns.length - 1].text).toBe('Please show our opening hours');
+		expect(turns[turns.length - 1].text).toBe('Please show our opening hours. I gave you the file hours.csv.');
+		// Greyed, with why, until its questions are answered and it is built
+		await expect(page.getByRole('button', { name: 'Release', exact: true })).toBeDisabled();
+		await expect(page.locator('.release-next')).toHaveText('Release your change once its questions are answered and it is built.');
+		await expect(page.getByRole('button', { name: 'Give a file' })).toBeDisabled();
 		expect(turns[turns.length - 1].session, 'In the new change\'s conversation').not.toBe(turns[turns.length - 2].session);
 	});
 

@@ -4,7 +4,9 @@
 	"user": "{home}/.officefloor/user",
 	"dev": "{home}/.officefloor/dev",
 	"folders": [
-		"{home}/.officefloor/m2"
+		"{home}/.officefloor/m2",
+		"{home}/.officefloor/ai/claude/home",
+		"{home}/.officefloor/ai/gemini/home"
 	],
 	"network": "officeassistant",
 	"tools": [
@@ -354,6 +356,70 @@
 			],
 			"ready": "http://localhost:7878/api/status",
 			"timeoutSeconds": 120
+		},
+		{
+			"id": "claude",
+			"title": "Claude",
+			"description": "From Anthropic.",
+			"free": false,
+			"cost": "Pay Anthropic for what you use.",
+			"choice": "ai",
+			"name": "officeassistant-ai",
+			"image": "ghcr.io/officefloor/officeai-claude:0.1.0",
+			"pull": true,
+			"required": true,
+			"runArguments": [
+				"--restart",
+				"unless-stopped",
+				"--publish",
+				"127.0.0.1:14501:14500",
+				"--env",
+				"OFFICEBUILD_MCP_URL=http://officeassistant:7879/mcp",
+				"--env",
+				"OFFICEASSISTANT_MCP_URL=http://officeassistant:7880/mcp",
+				"--env",
+				"OFFICEASSISTANT_WORK=/work",
+				"--env",
+				"OFFICEASSISTANT_AI_NAME=Claude",
+				"--volume",
+				"{home}/.officefloor/ai/claude/home:/home/assistant",
+				"--volume",
+				"{dev}:/work",
+				"{engineRunArguments...}"
+			],
+			"timeoutSeconds": 60
+		},
+		{
+			"id": "gemini",
+			"title": "Gemini",
+			"description": "From Google.",
+			"free": true,
+			"cost": "Free introductory use in many countries.",
+			"choice": "ai",
+			"name": "officeassistant-ai",
+			"image": "ghcr.io/officefloor/officeai-gemini:0.1.0",
+			"pull": true,
+			"required": true,
+			"runArguments": [
+				"--restart",
+				"unless-stopped",
+				"--publish",
+				"127.0.0.1:14501:14500",
+				"--env",
+				"OFFICEBUILD_MCP_URL=http://officeassistant:7879/mcp",
+				"--env",
+				"OFFICEASSISTANT_MCP_URL=http://officeassistant:7880/mcp",
+				"--env",
+				"OFFICEASSISTANT_WORK=/work",
+				"--env",
+				"OFFICEASSISTANT_AI_NAME=Gemini",
+				"--volume",
+				"{home}/.officefloor/ai/gemini/home:/home/assistant",
+				"--volume",
+				"{dev}:/work",
+				"{engineRunArguments...}"
+			],
+			"timeoutSeconds": 60
 		}
 	],
 	"display": {
@@ -380,6 +446,37 @@
 			"{engine}",
 			"exec",
 			"officeassistant",
+			"python3",
+			"-c",
+			"import socket; socket.create_connection(('127.0.0.1', 14500), 1).close()"
+		],
+		"timeoutSeconds": 60
+	},
+	"aiDisplay": {
+		"container": "officeassistant-ai",
+		"attach": {
+			"linux": [
+				"{xpra}",
+				"attach",
+				"--env=GDK_BACKEND=x11",
+				"tcp://127.0.0.1:14501"
+			],
+			"mac": [
+				"{xpra}",
+				"attach",
+				"tcp://127.0.0.1:14501"
+			],
+			"windows": [
+				"{xpra}",
+				"attach",
+				"tcp://127.0.0.1:14501"
+			]
+		},
+		"ready": "tcp://127.0.0.1:14501",
+		"readyCommand": [
+			"{engine}",
+			"exec",
+			"officeassistant-ai",
 			"python3",
 			"-c",
 			"import socket; socket.create_connection(('127.0.0.1', 14500), 1).close()"

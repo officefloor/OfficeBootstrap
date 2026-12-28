@@ -48,7 +48,10 @@ import {
 	send,
 	tried,
 	BUDGET_EMAIL,
-	setBudget
+	RECAPTCHA_KEYS,
+	setBudget,
+	signInLive,
+	typeSecrets
 } from './support';
 
 stage('final-review', () => {
@@ -224,6 +227,9 @@ stage('final-review', () => {
 		});
 		// Then it pauses for the person to choose where it is found, as it is the first release
 		await keepAwsAddress(page, request);
+		// And for reCAPTCHA's keys, as signing in with a password sends emails to
+		// people not signed in, typed by the person, never seen by the AI
+		await typeSecrets(page, request, RECAPTCHA_KEYS);
 		// Going live's steps counted as one, the pipeline's parts set up and the deploy's steps together
 		await expect(progress.locator('.parts-made')).toHaveText(/^\d+ of \d+ steps done$/, { timeout: 120_000 });
 
@@ -232,13 +238,17 @@ stage('final-review', () => {
 		expect(await nextRunEnded(request, reviewedRun)).toMatchObject({ outcome: 'live', stage: 'ready' });
 		// Asked as it reached going live, again as continued too soon, then as
 		// continued once upgraded, then with a Free plan left, then as continued
-		// once the budget is set, and once more once the domain is chosen
-		expect(await awsSignIn(request)).toMatchObject({ accountPlan: 'PAID', planAsked: asked + 6 });
+		// once the budget is set, once the domain is chosen, and once more with
+		// reCAPTCHA's keys typed
+		expect(await awsSignIn(request)).toMatchObject({ accountPlan: 'PAID', planAsked: asked + 7 });
 		await expect(page.getByRole('button', { name: "Open AWS's sign in again" })).toHaveCount(0);
 		await expect(page.locator('.ai-answer').last()).toHaveText(LIVE, { timeout: 30_000 });
 		const live = (await (await request.get(`${ASSISTANT}/api/release/live`)).json()) as { address: string; administratorNeeded: boolean };
 		expect(live, 'Sign in was added, with no administrator yet, served as deployed, as AWS Emulator has no hosting')
 			.toMatchObject({ address: LIVE_ADDRESS, administratorNeeded: true });
+
+		// Deployed with reCAPTCHA's keys as the person typed them, in their AWS account
+		expect(signInLive().secrets).toEqual(expect.arrayContaining(['recaptcha.secret_key', 'recaptcha.site_key']));
 
 		// It has sign in, so the person chooses its first administrator, which only they see
 		const administrator = page.locator('.first-administrator');
@@ -257,10 +267,17 @@ stage('final-review', () => {
 			// Never given the AI
 			const said = JSON.stringify((await (await request.get(`${CONTROL}/record`)).json()).turns);
 			expect(said).not.toContain(ADMINISTRATOR.password);
+			for (const [, key] of RECAPTCHA_KEYS) {
+				expect(said).not.toContain(key);
+			}
 		}
 		await expect.poll(async () => (await projects(request)).change, { timeout: 30_000 })
 			.toEqual({ stage: 'released', id: null, building: false, joining: false });
-		await expect(page.getByRole('button', { name: 'Release' })).toHaveCount(0);
+		// Both buttons stay, so the person sees they come back: Release greyed,
+		// saying to ask for the next change, and files may be given for it
+		await expect(page.getByRole('button', { name: 'Release', exact: true })).toBeDisabled();
+		await expect(page.locator('.release-next')).toHaveText('Your change is live. Ask for your next change to release again.');
+		await expect(page.getByRole('button', { name: 'Give a file' })).toBeEnabled();
 		await expect(page.getByRole('button', { name: 'Looks good, release' })).toHaveCount(0);
 		// Its progress gives way to saying it is live, with all four stages done.
 		// AWS Emulator has no hosting, so the address the stand in serves it at is
@@ -364,6 +381,7 @@ stage('final-review', () => {
 
 		// Live, its domain on main, so every computer of the team releases to it
 		await page.getByRole('button', { name: 'Continue release', exact: true }).click();
+		await typeSecrets(page, request, RECAPTCHA_KEYS);
 		expect(await nextRunEnded(request, before)).toMatchObject({ outcome: 'live', stage: 'ready' });
 		expect(hosting('main')).toEqual([expect.stringMatching(/^domain\.zone=[A-Z0-9]+$/), 'domain=bloom-shop.com']);
 	});

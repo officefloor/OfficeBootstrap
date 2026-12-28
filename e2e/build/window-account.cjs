@@ -5,8 +5,9 @@
 //
 // Usage:
 //   node window-account.cjs reset <address> <user> <new password>
-//     Resets a forgotten password in the application's window: asks for a
-//     code, reads it on the page standing in for email, resets, then signs in.
+//     Resets a forgotten password in the application's window: ticks
+//     reCAPTCHA's stand in, asks for a code, reads it on the page standing in for
+//     email, resets, then signs in.
 //   node window-account.cjs provider <port> <address> <provider> <user> <shown>
 //     Signs in with a provider, such as Google, signed out first, choosing the
 //     user on the page standing in for it, in the window whose browser debugs
@@ -63,6 +64,7 @@ const actions = {
 		await page.getByRole('button', { name: 'Forgot your password?' }).click();
 		const form = page.getByRole('form', { name: 'Reset your password' });
 		await form.getByRole('textbox', { name: 'Your user name' }).fill(user);
+		await form.getByRole('checkbox', { name: "I'm not a robot" }).check();
 		await form.getByRole('button', { name: 'Send me a code' }).click();
 		await form.getByText('A code is sent to your email.').waitFor({ timeout: 30_000 });
 

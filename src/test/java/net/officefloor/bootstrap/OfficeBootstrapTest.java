@@ -154,6 +154,7 @@ public class OfficeBootstrapTest {
 		this.person.heard.clear();
 		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
 		assertFalse(this.person.heard().contains("TERMS: "), this.person.heard());
+		this.person.choices.add(0); // Gemini, asked before the tools
 		this.person.choices.add(0); // Docker, shown again when setting up again
 		assertEquals(OfficeBootstrap.SUCCESS, this.run("--setup", "--config", ConfigurationTest.PUBLISHED.toString()));
 		assertFalse(this.person.heard().contains("TERMS: "), this.person.heard());
@@ -191,6 +192,7 @@ public class OfficeBootstrapTest {
 	@Test
 	public void setsUpAgainWhenAsked() {
 		this.person.setUpAgainRequests = 1;
+		this.person.choices.add(0); // Gemini, asked before the tools
 		this.person.choices.add(0); // Docker, shown again when setting up again
 		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
 		assertHeard("HEADING: Setting up Office Assistant again");
@@ -201,6 +203,8 @@ public class OfficeBootstrapTest {
 	public void setsUpAgainWhileShowingItIsReady() {
 		this.person.inBrowser = true;
 		this.person.setUpAgainWhenReady = 1;
+		this.person.choices.add(0); // Gemini, the first time
+		this.person.choices.add(0); // Gemini, asked again before the tools
 		this.person.choices.add(0); // Docker, shown again after setting up again
 
 		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
@@ -355,6 +359,24 @@ public class OfficeBootstrapTest {
 	}
 
 	@Test
+	public void startsThePublishedAiChosen() {
+		this.person.choices.add(1); // Claude
+		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
+
+		assertHeard("CHOOSE: Which AI would you like to use?");
+		assertHeard("OPTION: Claude. From Anthropic. Pay Anthropic for what you use.");
+		assertTrue(this.computer.ran("docker pull ghcr.io/officefloor/officeai-claude:0.1.0"), this.computer.describe());
+		assertFalse(this.computer.ran("docker pull ghcr.io/officefloor/officeai-gemini:0.1.0"),
+				"Only the AI chosen is downloaded");
+		List<String> runs = this.computer.commands.stream().map(Command::describe)
+				.filter((command) -> command.startsWith("docker run ")).toList();
+		assertEquals(2, runs.size(), "Office Assistant and the AI chosen: " + runs);
+		assertTrue(runs.get(1).contains("ghcr.io/officefloor/officeai-claude:0.1.0"), runs.get(1));
+		assertTrue(this.computer.ran("xpra attach --env=GDK_BACKEND=x11 tcp://127.0.0.1:14501"),
+				"The AI's own browser, where the person signs in");
+	}
+
+	@Test
 	public void theChosenAiMustBeAvailable() {
 		this.person.choices.add(0); // Gemini, whose image is not built
 		this.computer.answer("docker image inspect --format {{.Id}} ghcr.io/officefloor/officeai-gemini:local",
@@ -370,6 +392,7 @@ public class OfficeBootstrapTest {
 		assertEquals(OfficeBootstrap.SUCCESS, this.run("--config", ConfigurationTest.LOCAL.toString()));
 
 		this.person.choices.add(0); // Gemini again
+		this.person.choices.add(0); // Gemini, asked before the tools
 		this.person.choices.add(0); // Docker, shown again when setting up again
 		assertEquals(OfficeBootstrap.SUCCESS, this.run("--setup", "--config", ConfigurationTest.LOCAL.toString()));
 
@@ -435,6 +458,7 @@ public class OfficeBootstrapTest {
 		this.computer.answer("podman image inspect", () -> Result.success("abc"));
 		this.computer.succeed("podman container rm");
 		this.computer.succeed("podman run");
+		this.computer.succeed("podman exec");
 
 		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
 		assertTrue(this.computer.ran("podman run"), this.computer.describe());
@@ -446,30 +470,31 @@ public class OfficeBootstrapTest {
 	@Test
 	public void optionalContainerNotAvailableIsSkipped() throws IOException {
 		String config = this.configure("""
-				{ "id": "ai", "title": "Your AI", "name": "officeassistant-ai",
-				  "image": "ghcr.io/officefloor/officeai-claude:0.1.0", "pull": false, "required": false,
+				{ "id": "extra", "title": "An extra", "name": "officeassistant-extra",
+				  "image": "ghcr.io/officefloor/extra:0.1.0", "pull": false, "required": false,
 				  "runArguments": ["--restart", "unless-stopped"], "timeoutSeconds": 30 }""");
-		this.computer.answer("docker image inspect --format {{.Id}} ghcr.io/officefloor/officeai-claude:0.1.0",
+		this.computer.answer("docker image inspect --format {{.Id}} ghcr.io/officefloor/extra:0.1.0",
 				() -> new Result(1, "", "No such image"));
 
 		assertEquals(OfficeBootstrap.SUCCESS, this.run("--config", config));
-		assertHeard("Your AI is not available yet, so carrying on without it.");
-		assertEquals(1, this.count("docker run "), "Only Office Assistant starts");
+		assertHeard("An extra is not available yet, so carrying on without it.");
+		assertEquals(2, this.count("docker run "), "Only Office Assistant and the AI start");
 	}
 
 	@Test
 	public void startsEveryContainer() throws IOException {
 		String config = this.configure("""
-				{ "id": "ai", "title": "Your AI", "name": "officeassistant-ai",
-				  "image": "ghcr.io/officefloor/officeai-claude:0.1.0", "pull": false, "required": true,
+				{ "id": "extra", "title": "An extra", "name": "officeassistant-extra",
+				  "image": "ghcr.io/officefloor/extra:0.1.0", "pull": false, "required": true,
 				  "runArguments": ["--restart", "unless-stopped"], "timeoutSeconds": 30 }""");
 
 		assertEquals(OfficeBootstrap.SUCCESS, this.run("--config", config));
-		assertEquals(2, this.count("docker run "), this.computer.describe());
+		assertEquals(3, this.count("docker run "), this.computer.describe());
 		List<String> runs = this.computer.commands.stream().map(Command::describe)
 				.filter((command) -> command.startsWith("docker run ")).toList();
 		assertTrue(runs.get(0).contains(" --name officeassistant "), runs.get(0));
 		assertTrue(runs.get(1).contains(" --name officeassistant-ai "), runs.get(1));
+		assertTrue(runs.get(2).contains(" --name officeassistant-extra "), runs.get(2));
 	}
 
 	@Test
@@ -486,6 +511,7 @@ public class OfficeBootstrapTest {
 	@Test
 	public void setUpAgainShowsWhatIsInstalled() {
 		UserSettings.load(this.home).setTool("engine", "docker");
+		this.person.choices.add(0); // Gemini, asked before the tools
 		this.person.choices.add(0); // Docker, already installed
 
 		assertEquals(OfficeBootstrap.SUCCESS, this.run("--setup", "--config", ConfigurationTest.PUBLISHED.toString()));
@@ -506,6 +532,8 @@ public class OfficeBootstrapTest {
 		this.computer.answer("podman image inspect", () -> Result.success("abc"));
 		this.computer.succeed("podman container rm");
 		this.computer.succeed("podman run");
+		this.computer.succeed("podman exec");
+		this.person.choices.add(0); // Gemini, asked before the tools
 		this.person.choices.add(0); // Podman, the only one installed
 
 		assertEquals(OfficeBootstrap.SUCCESS, this.run("--setup", "--config", ConfigurationTest.PUBLISHED.toString()));
@@ -537,7 +565,7 @@ public class OfficeBootstrapTest {
 		this.computer.answer("docker container inspect", () -> Result.success("true sha256:new " + fingerprint));
 		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
 		assertHeard("Office Assistant is already running.");
-		assertFalse(this.computer.ran("docker run"), this.computer.describe());
+		assertFalse(this.computer.ran("docker run --detach --name officeassistant --label"), this.computer.describe());
 	}
 
 	@Test

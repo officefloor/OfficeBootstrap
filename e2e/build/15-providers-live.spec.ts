@@ -43,7 +43,9 @@ import {
 	releaseState,
 	signInLive,
 	startChange,
-	windowAccount
+	windowAccount,
+	RECAPTCHA_KEYS,
+	typeSecrets
 } from './support';
 
 /** The next change, taking away signing in with Facebook, being tried. */
@@ -196,13 +198,18 @@ stage('providers-live', () => {
 			rules: releaseRules(adding, [PASSWORD_AGAIN_TEST], madeAgain(NAMED, adding), 'People sign in with a password.')
 		});
 		expect(await nextRunEnded(request, await pressReleaseOf(page, request))).toMatchObject({ outcome: 'ready', stage: 'review' });
-		expect(await looksGood(page, request)).toMatchObject({ outcome: 'live', stage: 'ready' });
+		// reCAPTCHA's keys went with the password, so are asked for again
+		const passwordRun = (await releaseState(request)).run;
+		await page.getByRole('button', { name: 'Looks good, release' }).click();
+		await typeSecrets(page, request, RECAPTCHA_KEYS);
+		expect(await nextRunEnded(request, passwordRun)).toMatchObject({ outcome: 'live', stage: 'ready' });
 		await expect(page.locator('.ai-answer').last()).toHaveText(LIVE, { timeout: 30_000 });
 		expect(await (await request.get(`${ASSISTANT}/api/release/live`)).json()).toMatchObject({ address: LIVE_ADDRESS, administratorNeeded: false });
 		await expect(page.locator('.first-administrator')).toHaveCount(0);
 		const back = signInLive();
 		expect(back.pools).toEqual(before.pools);
 		expect(back.users).toEqual(before.users);
+		expect(back.secrets).toEqual(expect.arrayContaining(['recaptcha.secret_key', 'recaptcha.site_key']));
 
 		// A second administrator, from Add an administrator under Advanced, by password
 		{
