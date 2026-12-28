@@ -72,10 +72,19 @@ async function tookInLive() {
 }
 
 /** Presses Release, answering what the change holds as it is pressed. */
-async function pressRelease(page: Page): Promise<string> {
+async function pressRelease(page: Page, request: APIRequestContext): Promise<string> {
 	const prototype = git(named(), 'rev-parse', 'HEAD')[0];
-	await page.getByRole('button', { name: 'Release', exact: true }).click();
+	const before = (await releaseState(request)).run;
+	await clickRelease(page);
+	// Until it starts, the release read is still the one before, already ended
+	await expect.poll(async () => (await releaseState(request)).run, { timeout: 120_000, intervals: [500] })
+		.toBeGreaterThan(before);
 	return prototype;
+}
+
+/** Presses Release, when it is refused, so nothing starts. */
+async function clickRelease(page: Page) {
+	await page.getByRole('button', { name: 'Release', exact: true }).click();
 }
 
 /**
@@ -172,7 +181,7 @@ stage('changing', () => {
 		const other = '2026-12-01T08-00-00Z';
 		pipelineControl('hold-release', { change: other });
 		const held = keptBranches().release;
-		const prototype = await pressRelease(page);
+		const prototype = await pressRelease(page, request);
 		await expect(page.getByText(/^Another change is being released, from this computer or another/))
 			.toBeVisible({ timeout: 60_000 });
 		// Who started it, when, and how far it got, so the person can ask them first
@@ -226,7 +235,7 @@ stage('changing', () => {
 					...RULES
 				]
 			});
-			const prototype = await pressRelease(page);
+			const prototype = await pressRelease(page, request);
 
 			// Paused at once, as trying again can not mend it, the AI saying what it found
 			await expect.poll(async () => (await releaseState(request)).outcome, { timeout: 600_000, intervals: [2_000] })
@@ -273,7 +282,7 @@ stage('changing', () => {
 		const held = keptBranches().release;
 		pipelineControl('hold-release', { change: '2026-12-01T09-00-00Z', deploying: true });
 		try {
-			await pressRelease(page);
+			await clickRelease(page);
 			await expect(page.getByText('Another change is going live right now. Press Release again once it is live.'))
 				.toBeVisible({ timeout: 120_000 });
 			expect((await releaseState(request)).outcome, 'Nothing started').not.toBe('running');
@@ -296,7 +305,7 @@ stage('changing', () => {
 		try {
 			await expect.poll(async () => (await projects(request)).change.joining, { timeout: 60_000 }).toBe(true);
 			await expect(page.getByRole('button', { name: 'Release', exact: true })).toBeVisible({ timeout: 300_000 });
-			await pressRelease(page);
+			await clickRelease(page);
 			await expect(page.getByText('Your AI is still joining your change with what went live. '
 				+ 'Try it once it is done, then press Release again.')).toBeVisible({ timeout: 60_000 });
 			expect((await releaseState(request)).outcome, 'Nothing started').not.toBe('running');
@@ -314,7 +323,7 @@ stage('changing', () => {
 
 		// The AI's account can not pay
 		await atTests({ error: 'billing' });
-		const prototype = await pressRelease(page);
+		const prototype = await pressRelease(page, request);
 		await expect(page.getByText("Your AI's account could not pay for this. Check your account with the AI's provider, "
 			+ 'then press Carry on.')).toBeVisible({ timeout: 120_000 });
 		expect(await releaseState(request)).toMatchObject({ outcome: 'paused', stage: 'tests', status: 'billing' });
@@ -348,7 +357,7 @@ stage('changing', () => {
 		allow(900_000);
 		const id = await opened(page, request);
 		await control(request, '/rules', { rules: [{ name: 'signed out', match: 'the tests stage', error: 'signed_out' }, ...RULES] });
-		const prototype = await pressRelease(page);
+		const prototype = await pressRelease(page, request);
 		await expect(page.getByText(/^Your release is paused, with everything done so far kept\./)).toBeVisible({ timeout: 120_000 });
 		await page.getByRole('button', { name: 'Cancel release' }).click();
 		await expect(page.getByText('Cancel the release? Everything done so far is lost. Releasing again starts from the beginning, using your AI again for every step.'))
@@ -384,7 +393,7 @@ stage('changing', () => {
 				...RULES
 			]
 		});
-		const prototype = await pressRelease(page);
+		const prototype = await pressRelease(page, request);
 		expect(await releaseEnded(request)).toMatchObject({ outcome: 'went_back', stage: 'clean_code', status: 'store_shape_changed' });
 		await expect(page.locator('.ai-error').last()).toHaveText('Your change would stop your application reading what it already keeps.'
 			+ ' Your change is back as it was, so you can keep trying it, then press Release again.');
@@ -402,7 +411,7 @@ stage('changing', () => {
 		allow(1_200_000);
 		const id = await opened(page, request);
 		await control(request, '/rules', { rules: [{ ...looksOnly(id), delaySeconds: 90 }, ...RULES] });
-		const prototype = await pressRelease(page);
+		const prototype = await pressRelease(page, request);
 		await expect.poll(async () => (await releaseState(request)).stage, { timeout: 120_000 }).toBe('tests');
 		// Taken by this release in AWS first, then by the other computer
 		await expect.poll(() => {
@@ -428,7 +437,7 @@ stage('changing', () => {
 			+ ` && commit=$(git -c user.name=Person -c user.email=person@example.com commit-tree $(git write-tree) -p main -m 'One way')`
 			+ ' && git update-ref refs/heads/main $commit && rm -f "$GIT_INDEX_FILE"', page0 + '// One way\n');
 		pipelineControl('push-main', { file: SIGN_IN_PAGE, content: page0 + '// Another way\n' });
-		const prototype = await pressRelease(page);
+		const prototype = await pressRelease(page, request);
 		expect(await releaseEnded(request)).toMatchObject({ outcome: 'went_back', stage: 'tests', status: 'main_conflict' });
 		await expect(page.locator('.ai-error').last()).toHaveText(await wordsOf('release.tests/main_conflict'));
 		await asItWas(page, request, id, prototype);
@@ -442,7 +451,7 @@ stage('changing', () => {
 		const changed = readFileSync(join(named(), SIGN_IN_PAGE), 'utf8');
 		expect(changed, 'The change changed the page').not.toBe(page0);
 		pipelineControl('push-main', { file: SIGN_IN_PAGE, content: changed.replace(KINDER, 'The shop is closed just now.') });
-		await pressRelease(page);
+		await pressRelease(page, request);
 		expect(await releaseEnded(request)).toMatchObject({ outcome: 'went_back', stage: 'tests', status: 'joining_main' });
 		await expect(page.locator('.ai-error').last()).toHaveText(await wordsOf('release.tests/joining_main'));
 		await expect.poll(async () => (await projects(request)).change, { timeout: 60_000 })
@@ -458,7 +467,7 @@ stage('changing', () => {
 			const rules = back.rules(id).map((rule) => (rule as { match?: string }).match === 'the security stage'
 				? { delaySeconds: 4, ...rule } : rule);
 			await control(request, '/rules', { rules: [...rules, ...RULES] });
-			const prototype = await pressRelease(page);
+			const prototype = await pressRelease(page, request);
 			let ended = await releaseEnded(request);
 			if (back.stage === 'security') {
 				// Attacked only once the person says it looks good in final review
