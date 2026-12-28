@@ -1170,6 +1170,9 @@ export const ACCOUNTS = filesOf(join(here, 'google'));
 export const PROVIDERS = filesOf(join(here, 'providers'));
 export const GOOGLE_ONLY = filesOf(join(here, 'google-only'));
 
+/** The application emailing a welcome, to anyone, once asked. */
+export const WELCOME_EMAIL = filesOf(join(here, 'welcome-email'));
+
 /** The seed user's new password, once reset, which the AI never sees. */
 export const NEW_PASSWORD = 'a-new-password-for-alice';
 

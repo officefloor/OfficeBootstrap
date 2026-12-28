@@ -1,0 +1,2 @@
+send:
+  class: app.WelcomeApi

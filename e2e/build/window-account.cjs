@@ -4,10 +4,13 @@
 // windows' browsers are, with the Playwright its image holds for its MCP server.
 //
 // Usage:
-//   node window-account.cjs reset <address> <user> <new password>
-//     Resets a forgotten password in the application's window: ticks
-//     reCAPTCHA's stand in, asks for a code, reads it on the page standing in for
-//     email, resets, then signs in.
+//   node window-account.cjs forgot <address> <user>
+//     Forgets a password in the application's window: ticks reCAPTCHA's stand
+//     in, and asks for a code.
+//   node window-account.cjs reset <address> <user> <code> <new password>
+//     Then resets it with the code the person read, and signs in.
+//   node window-account.cjs welcome <address>
+//     Has the application send its welcome email.
 //   node window-account.cjs provider <port> <address> <provider> <user> <shown>
 //     Signs in with a provider, such as Google, signed out first, choosing the
 //     user on the page standing in for it, in the window whose browser debugs
@@ -57,7 +60,7 @@ async function choose(page, provider, user) {
 
 const actions = {
 
-	async reset(address, user, newPassword) {
+	async forgot(address, user) {
 		const page = await opened(9222, address);
 		await page.context().clearCookies();
 		await page.goto(address);
@@ -67,21 +70,12 @@ const actions = {
 		await form.getByRole('checkbox', { name: "I'm not a robot" }).check();
 		await form.getByRole('button', { name: 'Send me a code' }).click();
 		await form.getByText('A code is sent to your email.').waitFor({ timeout: 30_000 });
+		return { sent: true };
+	},
 
-		// Read in the email, as the person would
-		const mail = await page.context().newPage();
-		let shown = '';
-		for (let tries = 0; !shown.includes('To reset a forgotten password.') && (tries < 50); tries++) {
-			await mail.goto(`${address}/.local/mail/`);
-			shown = await mail.content();
-			if (!shown.includes('To reset a forgotten password.')) {
-				await mail.waitForTimeout(200);
-			}
-		}
-		const code = (await mail.locator('article', { hasText: `To ${user}` }).first().locator('code').textContent()).trim();
-		const mailbox = await mail.getByRole('heading', { level: 1 }).textContent();
-		await mail.close();
-
+	async reset(address, user, code, newPassword) {
+		const page = await opened(9222, address);
+		const form = page.getByRole('form', { name: 'Reset your password' });
 		await form.getByRole('textbox', { name: 'Code' }).fill(code);
 		await form.getByLabel('New password').fill(newPassword);
 		await form.getByRole('button', { name: 'Reset my password' }).click();
@@ -92,7 +86,21 @@ const actions = {
 		await page.getByRole('textbox', { name: 'Password', exact: true }).fill(newPassword);
 		await page.getByRole('button', { name: 'Sign in' }).click();
 		await page.getByText(`Signed in as ${user}`).waitFor({ timeout: 30_000 });
-		return { mailbox, codeRead: code.length > 0, signedIn: true };
+		return { signedIn: true };
+	},
+
+	async welcome(address) {
+		const page = await opened(9222, address);
+		return page.evaluate(async () => {
+			// With its body's SHA 256, as the application's api.ts sends, else refused
+			const body = '{}';
+			const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body));
+			const sha256 = [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+			const response = await fetch('/api/welcome', {
+				method: 'POST', body, headers: { 'content-type': 'application/json', 'x-amz-content-sha256': sha256 }
+			});
+			return `${response.status} ${await response.text()}`.trim();
+		});
 	},
 
 	async provider(port, address, provider, user, shown) {
