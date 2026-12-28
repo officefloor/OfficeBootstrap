@@ -82,7 +82,7 @@ async function pressRelease(page: Page, request: APIRequestContext): Promise<str
 	return prototype;
 }
 
-/** Presses Release, when it is refused, so nothing starts. */
+/** Presses Release, when it is refused or asks the person first, so nothing starts. */
 async function clickRelease(page: Page) {
 	await page.getByRole('button', { name: 'Release', exact: true }).click();
 }
@@ -181,7 +181,8 @@ stage('changing', () => {
 		const other = '2026-12-01T08-00-00Z';
 		pipelineControl('hold-release', { change: other });
 		const held = keptBranches().release;
-		const prototype = await pressRelease(page, request);
+		const prototype = git(named(), 'rev-parse', 'HEAD')[0];
+		await clickRelease(page);
 		await expect(page.getByText(/^Another change is being released, from this computer or another/))
 			.toBeVisible({ timeout: 60_000 });
 		// Who started it, when, and how far it got, so the person can ask them first
