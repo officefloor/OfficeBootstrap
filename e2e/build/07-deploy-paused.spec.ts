@@ -13,6 +13,7 @@ import {
 	DEV,
 	LIVE,
 	NAMED,
+	RECAPTCHA_KEYS,
 	STORE,
 	STORE_ADDED,
 	awsSessionEnded,
@@ -23,7 +24,8 @@ import {
 	pipelineControl,
 	projects,
 	releaseState,
-	startedAgain
+	startedAgain,
+	typeSecrets
 } from './support';
 
 stage('deploy-paused', () => {
@@ -48,9 +50,12 @@ stage('deploy-paused', () => {
 		// Changed in AWS, so tried again, still the first try
 		const pausedRun = (await releaseState(request)).run;
 		await page.getByRole('button', { name: 'Try again', exact: true }).click();
+		// reCAPTCHA's keys are asked for again only as AWS Emulator started again
+		// empty. AWS keeps them.
+		await typeSecrets(page, request, RECAPTCHA_KEYS);
 		expect(await nextRunEnded(request, pausedRun)).toMatchObject({ outcome: 'live', stage: 'ready' });
 		// Still signed in to AWS, and live before, so it went live with nothing
-		// asked, the account not checked again. The session may have been
+		// else asked, the account not checked again. The session may have been
 		// refreshed by itself, which asks nothing of the person.
 		const { sessions: _before, ...asked } = signIns;
 		const { sessions: _after, ...askedNow } = await awsSignIn(request);
