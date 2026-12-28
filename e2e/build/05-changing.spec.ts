@@ -4,12 +4,14 @@
 // leaving the change as it was.
 
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { wordsOf } from './coverage';
 import { allow, stage } from './stages';
 import {
 	ASSISTANT,
+	CONTAINER,
 	CONTROL,
 	DEV,
 	ENDPOINTS,
@@ -55,6 +57,18 @@ async function opened(page: Page, request: APIRequestContext): Promise<string> {
 	expect((await projects(request)).change).toEqual({ stage: 'prototyping', id, building: false, joining: false });
 	expect(git(named(), 'show', `main:${STORE}`).join('\n') + '\n', 'Live with sign in').toBe(STORE_LIVE);
 	return id;
+}
+
+/**
+ * Waits until OfficeAssistant took in what is live, which it does once by itself
+ * after it starts, so what another computer pushes next is found by the release.
+ */
+async function tookInLive() {
+	const started = Date.parse(execFileSync('docker', ['inspect', '--format', '{{.State.StartedAt}}', CONTAINER],
+		{ encoding: 'utf8' }).trim());
+	const fetched = join(named(), '.git', 'FETCH_HEAD');
+	await expect.poll(() => existsSync(fetched) && statSync(fetched).size > 0 && statSync(fetched).mtimeMs > started,
+		{ message: 'OfficeAssistant took in what is live', timeout: 120_000 }).toBe(true);
 }
 
 /** Presses Release, answering what the change holds as it is pressed. */
@@ -404,6 +418,7 @@ stage('changing', () => {
 	test('goes back as main kept in AWS changed where main here did, so they can not be joined', async ({ page, request }) => {
 		allow(1_200_000);
 		const id = await opened(page, request);
+		await tookInLive();
 		// main here has a change not yet kept in AWS, and another computer kept
 		// another, to the same lines
 		const page0 = git(named(), 'show', `main:${SIGN_IN_PAGE}`).join('\n') + '\n';
@@ -422,6 +437,7 @@ stage('changing', () => {
 	test('goes back to join what went live on another computer, as it changed what the change did', async ({ page, request }) => {
 		allow(1_200_000);
 		const id = await opened(page, request);
+		await tookInLive();
 		const page0 = git(named(), 'show', `main:${SIGN_IN_PAGE}`).join('\n') + '\n';
 		const changed = readFileSync(join(named(), SIGN_IN_PAGE), 'utf8');
 		expect(changed, 'The change changed the page').not.toBe(page0);

@@ -92,6 +92,8 @@ stage('deploy-paused', () => {
 		await request.post(`${AWS_CONTROL}/control/state`, { data: { sessionSeconds: 30 } });
 		pipelineControl('hold-next');
 		await request.post(`${AWS_CONTROL}/control/sign-in`);
+		// Asked for again only as AWS Emulator started again empty. AWS keeps them.
+		await typeSecrets(page, request, RECAPTCHA_KEYS);
 		await expect.poll(() => JSON.parse(pipelineControl('held')).held, { timeout: 600_000 }).toBe(true);
 		await request.post(`${AWS_CONTROL}/control/end-session`);
 		await expect(page.getByText('Your AWS sign in ended. A window has opened for you to sign in to AWS again. '
@@ -119,6 +121,8 @@ stage('deploy-paused', () => {
 		await request.post(`${AWS_CONTROL}/control/state`, { data: { sessionSeconds: 30 } });
 		pipelineControl('hold-next');
 		await request.post(`${AWS_CONTROL}/control/sign-in`);
+		// Asked for again only as AWS Emulator started again empty. AWS keeps them.
+		await typeSecrets(page, request, RECAPTCHA_KEYS);
 		await expect.poll(() => JSON.parse(pipelineControl('held')).held, { timeout: 600_000 }).toBe(true);
 
 		// Ended on the first two tries, so paused each time for the person to sign in again.
