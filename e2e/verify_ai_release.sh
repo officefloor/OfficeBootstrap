@@ -52,11 +52,13 @@ while IFS=$'\t' read -r IMAGE _; do
 done <<< "$AIS"
 echo
 
-# The repository building an image, by name: officeai-claude is OfficeAI_Claude
+# The repository building an image, by name: officeai-claude is OfficeAI_Claude,
+# and officeai-openai is OfficeAI_OpenAI
 repository() {
 	local name="${1##*/}"
 	name="${name%%:*}"
 	name="${name#officeai-}"
+	[[ "$name" == openai ]] && name=OpenAI
 	echo "officefloor/OfficeAI_${name^}"
 }
 

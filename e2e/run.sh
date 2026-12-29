@@ -117,7 +117,7 @@ ASSISTANT_IMAGE="${OFFICEASSISTANT_IMAGE:-ghcr.io/officefloor/officeassistant:lo
 MOCK_IMAGE="${OFFICEAI_MOCK_IMAGE:-ghcr.io/officefloor/officeai-mock:local}"
 ASSISTANT_REPO="${OFFICEASSISTANT_REPO:-$HOME/OfficeAssistant}"
 MOCK_REPO="${OFFICEAI_MOCK_REPO:-$HOME/OfficeAI_Mock}"
-BUILD_IMAGE="${OFFICEBUILD_IMAGE:-public.ecr.aws/officefloor/officebuild:1.0.0-SNAPSHOT}"
+BUILD_IMAGE="${OFFICEBUILD_IMAGE:-public.ecr.aws/u7x5u0t4/officebuild:1.0.0-SNAPSHOT}"
 OFFICEBOOTSTRAP="${OFFICEBOOTSTRAP:-./target/officebootstrap}"
 
 if [[ ! -x "$OFFICEBOOTSTRAP" ]]; then

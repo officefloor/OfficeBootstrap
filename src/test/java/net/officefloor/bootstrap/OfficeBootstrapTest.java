@@ -329,6 +329,7 @@ public class OfficeBootstrapTest {
 				"Free to try comes first, though later in the configuration: " + this.person.heard());
 		assertTrue(this.person.heard().contains("""
 				UNDER: Needs payment before you start
+				OPTION: ChatGPT. From OpenAI. Uses your ChatGPT Plus or Pro plan.
 				OPTION: Claude. From Anthropic. Requires a paid subscription."""),
 				this.person.heard());
 		List<String> runs = this.computer.commands.stream().map(Command::describe)
@@ -360,7 +361,7 @@ public class OfficeBootstrapTest {
 
 	@Test
 	public void startsThePublishedAiChosen() {
-		this.person.choices.add(1); // Claude
+		this.person.choices.add(2); // Claude
 		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
 
 		assertHeard("CHOOSE: Which AI would you like to use?");

@@ -63,7 +63,7 @@ Add `--console` to use the terminal instead.
 Add `--setup` to set up again: every choice is shown, marking what is already installed, and whatever you choose that is missing is installed.
 For example, `./try.sh --local --setup`.
 To follow a configuration from a file, give `--config <file>`.
-`./try.sh --local` follows `local/configuration.json`, which starts the OfficeAssistant image you built with `~/OfficeAssistant/build-image.sh` without pulling, mounts your `~/.m2/repository`, and offers Claude and Gemini from the images built by `~/OfficeAI_Claude/build-image.sh` and `~/OfficeAI_Gemini/build-image.sh`.
+`./try.sh --local` follows `local/configuration.json`, which starts the OfficeAssistant image you built with `~/OfficeAssistant/build-image.sh` without pulling, mounts your `~/.m2/repository`, and offers ChatGPT, Claude and Gemini from the images built by `build-image.sh` in `~/OfficeAI_OpenAI`, `~/OfficeAI_Claude` and `~/OfficeAI_Gemini`.
 So nothing needs publishing: `./try.sh --local`, or `./try.sh --jvm --local`.
 
 The end to end tests are driven by Playwright, in two parts:

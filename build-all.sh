@@ -39,6 +39,7 @@ PARTS=(
 	OfficeAssistant
 	OfficeAI_Claude
 	OfficeAI_Gemini
+	OfficeAI_OpenAI
 	OfficeAI_Mock
 	OfficeBootstrap
 )

@@ -29,7 +29,7 @@ OfficeBootstrap is never an MCP server itself. All tools grow in OfficeBuild, wh
 | --- | --- | --- |
 | OfficeBootstrap | This program, and its configuration | GitHub Releases and `bootstrap.officefloor.net` |
 | [OfficeAssistant](https://github.com/officefloor/OfficeAssistant) | The image with the web interface and browser, containing OfficeBuild's MCP server and command line tools | `ghcr.io` |
-| `OfficeAI_Claude`, `OfficeAI_Gemini`, `OfficeAI_Antigravity`, `OfficeAI_Copilot` | One image for each AI provider, implementing the agent interface | `ghcr.io` |
+| `OfficeAI_Claude`, `OfficeAI_Gemini`, `OfficeAI_OpenAI`, `OfficeAI_Antigravity`, `OfficeAI_Copilot` | One image for each AI provider, implementing the agent interface | `ghcr.io` |
 
 OfficeBootstrap knows the image names and versions, because its configuration gives them.
 OfficeAssistant knows nothing of OfficeBootstrap.
@@ -202,7 +202,7 @@ The AI container is on the Docker network only, apart from its xpra port. It imp
 The containers mount OfficeAssistant's user folder, the AI's own home folder and the applications folder.
 Nothing else of the person's computer is mounted.
 
-The local configuration starts `OfficeAI_Claude` and `OfficeAI_Gemini`, each with its own home folder, sharing the xpra display, and asks which to use.
+The local configuration offers `OfficeAI_Claude`, `OfficeAI_Gemini` and `OfficeAI_OpenAI`, each with its own home folder, sharing the xpra display, and asks which to use.
 The published configuration offers the same two from their pinned images. There Claude signs in with an API key, as Anthropic allows no other product to offer signing in with a Claude account without its approval, so its cost says the person pays for what they use. Signing in with the account is for development only. The AI chosen is required, so one that can not be downloaded stops the setup with a plain message.
 A container with `required` false is skipped, with a plain message, when its image is not available yet.
 
@@ -248,11 +248,11 @@ OfficeAssistant's browser profile is in its user folder.
 Everything builds and runs locally with nothing published.
 
 * `--config <file>` follows a configuration from a file instead of the published one.
-* `local/configuration.json` is the published one, except that it starts the local OfficeAssistant image without pulling, mounts this computer's `~/.m2/repository` in place of `~/.officefloor/m2`, so components built with `mvn install` are used without publishing them, offers the local Claude and Gemini images, signing in to Claude with the person's account, and starts the local registry. A test checks the two differ only there.
+* `local/configuration.json` is the published one, except that it starts the local OfficeAssistant image without pulling, mounts this computer's `~/.m2/repository` in place of `~/.officefloor/m2`, so components built with `mvn install` are used without publishing them, offers the local ChatGPT, Claude and Gemini images, signing in to Claude with the person's account, and starts the local registry. A test checks the two differ only there.
 * The local registry is Verdaccio, in the container `officeassistant-registry`, on `127.0.0.1:4873` and to the other containers by name. It holds npm packages built on this computer, such as `@officefloor/officecloud-vite`, as `~/.m2/repository` holds Maven's, so they are used without publishing them. Its packages are kept in the volume `officeassistant-registry`. OfficeCloud's `frontend/vite-plugin/install-local.sh` publishes to it, starting it on the `officeassistant` network when not running. OfficeAssistant's `run-image.sh` uses it the same way for the local image. OfficeAssistant's container reaches it by name through two variables, `pnpm_config_registry` and `pnpm_config_minimum_release_age_exclude`, as its home is a volume, and pnpm 12 reads `pnpm_config_` variables though not `npm_config_` ones. With the local image, `./e2e/run.sh` does the same.
 * `./try.sh --local` builds the program and follows `local/configuration.json`.
 
-The local images are built by `~/OfficeAssistant/build-image.sh`, `~/OfficeAI_Claude/build-image.sh` and `~/OfficeAI_Gemini/build-image.sh`.
+The local images are built by `~/OfficeAssistant/build-image.sh`, and `build-image.sh` in `~/OfficeAI_Claude`, `~/OfficeAI_Gemini` and `~/OfficeAI_OpenAI`.
 On this computer's own Linux, the xpra client shows the application's window, and `http://localhost:7878` reaches the page in the host browser.
 
 ## End to end tests
@@ -379,7 +379,7 @@ The page links to the files above.
 
 | Next | Why it waits |
 | --- | --- |
-| Publishing the configuration to `bootstrap.officefloor.net` | Needs OfficeAssistant's, Claude's and Gemini's images released, then New key and the first Release, which publishes it. The domain, its HTTPS and GitHub Pages already serve a placeholder page from the `gh-pages` branch, which Release publishes over |
+| Publishing the configuration to `bootstrap.officefloor.net` | Needs OfficeAssistant's, ChatGPT's, Claude's and Gemini's images released, then New key and the first Release, which publishes it. The domain, its HTTPS and GitHub Pages already serve a placeholder page from the `gh-pages` branch, which Release publishes over |
 | Updating itself, and the signed `latest.json` | Nothing to update until a second release |
 | The `.app` and `.dmg` for Mac, then Windows signing | Windows needs its certificate registered |
 | Windows and Mac steps in the configuration, proven on real computers | As decided: Linux first |

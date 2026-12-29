@@ -5,7 +5,8 @@
 	"dev": "{home}/.officefloor/dev",
 	"folders": [
 		"{home}/.officefloor/ai/claude/home",
-		"{home}/.officefloor/ai/gemini/home"
+		"{home}/.officefloor/ai/gemini/home",
+		"{home}/.officefloor/ai/openai/home"
 	],
 	"network": "officeassistant",
 	"tools": [
@@ -426,6 +427,38 @@
 				"OFFICEASSISTANT_AI_NAME=Gemini",
 				"--volume",
 				"{home}/.officefloor/ai/gemini/home:/home/assistant",
+				"--volume",
+				"{dev}:/work",
+				"{engineRunArguments...}"
+			],
+			"timeoutSeconds": 60
+		},
+		{
+			"id": "openai",
+			"title": "ChatGPT",
+			"description": "From OpenAI.",
+			"free": false,
+			"cost": "Uses your ChatGPT Plus or Pro plan.",
+			"choice": "ai",
+			"name": "officeassistant-ai",
+			"image": "ghcr.io/officefloor/officeai-openai:local",
+			"pull": false,
+			"required": false,
+			"runArguments": [
+				"--restart",
+				"unless-stopped",
+				"--publish",
+				"127.0.0.1:14501:14500",
+				"--env",
+				"OFFICEBUILD_MCP_URL=http://officeassistant:7879/mcp",
+				"--env",
+				"OFFICEASSISTANT_MCP_URL=http://officeassistant:7880/mcp",
+				"--env",
+				"OFFICEASSISTANT_WORK=/work",
+				"--env",
+				"OFFICEASSISTANT_AI_NAME=ChatGPT",
+				"--volume",
+				"{home}/.officefloor/ai/openai/home:/home/assistant",
 				"--volume",
 				"{dev}:/work",
 				"{engineRunArguments...}"

@@ -45,7 +45,7 @@ public class ConfigurationTest {
 		assertEquals("{home}/.officefloor/dev", configuration.dev());
 
 		// One image, pinned, so everyone gets the same version
-		assertEquals(List.of("officeassistant", "claude", "gemini"),
+		assertEquals(List.of("officeassistant", "claude", "gemini", "openai"),
 				configuration.containers().stream().map(Configuration.Container::id).toList());
 		Configuration.Container officeAssistant = configuration.containers().get(0);
 		assertTrue(officeAssistant.enabled());
@@ -58,7 +58,7 @@ public class ConfigurationTest {
 		assertTrue(officeAssistant.runArguments().contains("127.0.0.1:14500:14500"),
 				"Only this computer may reach the browser's display");
 		assertEquals(List.of("{home}/.officefloor/m2", "{home}/.officefloor/ai/claude/home",
-				"{home}/.officefloor/ai/gemini/home"), configuration.folders());
+				"{home}/.officefloor/ai/gemini/home", "{home}/.officefloor/ai/openai/home"), configuration.folders());
 		assertTrue(officeAssistant.runArguments().contains("{home}/.officefloor/m2:/home/assistant/.m2"),
 				"Components are downloaded once, into a folder of their own");
 
@@ -182,8 +182,8 @@ public class ConfigurationTest {
 		assertEquals(published.terms(), local.terms());
 
 		// The registry joins locally, and this computer's own Maven repository is used
-		assertEquals(List.of("{home}/.officefloor/ai/claude/home", "{home}/.officefloor/ai/gemini/home"),
-				local.folders());
+		assertEquals(List.of("{home}/.officefloor/ai/claude/home", "{home}/.officefloor/ai/gemini/home",
+				"{home}/.officefloor/ai/openai/home"), local.folders());
 		assertEquals(published.containers().size() + 1, local.containers().size());
 		assertEquals(published.aiDisplay(), local.aiDisplay());
 		assertEquals("officeassistant-ai", local.aiDisplay().container());
@@ -257,10 +257,30 @@ public class ConfigurationTest {
 				"Office Assistant's own MCP server, with the web window");
 		assertFalse(gemini.runArguments().stream().anyMatch((argument) -> argument.startsWith("OFFICEAI_SIGN_IN=")));
 
+		Configuration.Container openai = local.containers().get(3);
+		assertEquals("openai", openai.id());
+		assertEquals("ai", openai.choice());
+		assertEquals("ChatGPT", openai.title());
+		assertFalse(openai.free(), "Needs a paid plan before starting");
+		assertEquals("From OpenAI. Uses your ChatGPT Plus or Pro plan.", openai.description() + " " + openai.cost(),
+				"Short, so the choice is easy to see");
+		assertEquals("officeassistant-ai", openai.name());
+		assertEquals("ghcr.io/officefloor/officeai-openai:local", openai.image());
+		assertFalse(openai.pull());
+		assertFalse(openai.required());
+		assertTrue(openai.runArguments().contains("127.0.0.1:14501:14500"));
+		assertTrue(openai.runArguments().contains("OFFICEASSISTANT_AI_NAME=ChatGPT"));
+		assertTrue(openai.runArguments().contains("{home}/.officefloor/ai/openai/home:/home/assistant"));
+		assertTrue(openai.runArguments().contains("{dev}:/work"));
+		assertTrue(openai.runArguments().contains("OFFICEBUILD_MCP_URL=http://officeassistant:7879/mcp"));
+		assertTrue(openai.runArguments().contains("OFFICEASSISTANT_MCP_URL=http://officeassistant:7880/mcp"),
+				"Office Assistant's own MCP server, with the web window");
+		assertFalse(openai.runArguments().stream().anyMatch((argument) -> argument.startsWith("OFFICEAI_SIGN_IN=")));
+
 		// The registry of packages built on this computer, such as OfficeCloud's
 		// Vite plugin, until they are published. Its install-local.sh starts the
 		// same container when publishing to it.
-		Configuration.Container registry = local.containers().get(3);
+		Configuration.Container registry = local.containers().get(4);
 		assertEquals("registry", registry.id());
 		assertEquals("officeassistant-registry", registry.name());
 		assertTrue(registry.image().startsWith("verdaccio/verdaccio:"), registry.image());
