@@ -8,9 +8,9 @@
 # Reads the jobs as GitHub lists them, {"jobs": [{"name", "conclusion"}]}, with
 # those of the build named "Build / ...". Prints mac=true or mac=false.
 #
-# Everything must have passed. With WITHOUT_MAC=true only the Mac jobs may not
-# have, as GitHub at times has no Mac free. The Mac download is then left out,
-# so a Mac program that failed its tests is never published either.
+# Everything must have passed, except the Mac jobs, as GitHub at times has no
+# Mac free. The Mac download is then left out, so a Mac program that failed its
+# tests is never published either. With MAC_ONLY=true only the Mac's matter.
 
 set -euo pipefail
 JOBS="$1"
@@ -18,6 +18,15 @@ JOBS="$1"
 conclusion() {
 	jq -r --arg name "Build / $1" '[.jobs[] | select(.name == $name)] | last | .conclusion // "missing"' "$JOBS"
 }
+
+if [[ "${MAC_ONLY:-false}" == true ]]; then
+	if [[ "$(conclusion 'Native macos-universal')" != success ]]; then
+		echo "The Mac program is not built. Press Re-run failed jobs, or run this again at a quieter time" >&2
+		exit 1
+	fi
+	echo "mac=true"
+	exit 0
+fi
 
 # Always needed, so named, in case a job is missing altogether
 for JOB in 'Native linux-x64' 'Native windows-x64' 'End to end'; do
@@ -35,10 +44,7 @@ fi
 
 if [[ "$(conclusion 'Native macos-universal')" == success ]]; then
 	echo "mac=true"
-elif [[ "${WITHOUT_MAC:-false}" == true ]]; then
-	echo "Releasing without the Mac download, as asked" >&2
-	echo "mac=false"
 else
-	echo "The Mac program is not built. Press Re-run failed jobs, or release again with the box ticked to carry on without it" >&2
-	exit 1
+	echo "The Mac program is not built, so this release goes out without it. Run Release with Mac only ticked to add it" >&2
+	echo "mac=false"
 fi

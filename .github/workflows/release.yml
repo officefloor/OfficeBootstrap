@@ -16,9 +16,10 @@
 #   5. Moves development to the next patch, such as 0.2.1-SNAPSHOT, once the
 #      native builds pass on it, as main takes nothing else
 #
-# GitHub at times has no Mac free to build on, so the build tries four times.
-# Tick the box to carry on without the Mac download, should every try fail. It is still in the release when it is
-# built. Everything else must pass, as always.
+# GitHub at times has no Mac free to build on. The release then goes out without
+# the Mac download. Run this again later with Mac only ticked, which builds the
+# Mac program from the same code and adds it to the newest release, changing
+# nothing else. Everything but the Mac must always pass.
 #
 # A release candidate publishes only the program, as it is never the latest
 # that people download. Make the key with New key first.
@@ -29,8 +30,8 @@ name: Release
 on:
   workflow_dispatch:
     inputs:
-      without_mac:
-        description: 'Carry on without the Mac download, should GitHub fail to build it'
+      mac_only:
+        description: 'Mac only: add the Mac download to the newest release, which went out without it'
         type: boolean
         default: false
 
@@ -61,7 +62,25 @@ jobs:
 
       - name: Version
         id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAC_ONLY: ${{ inputs.mac_only }}
+          GENERATION: ${{ vars.CONFIGURATION_GENERATION }}
         run: |
+          if [[ "$MAC_ONLY" == true ]]; then
+            TAG="$(gh release view --json tagName --jq .tagName)"
+            if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx OfficeAssistant-macos.zip; then
+              echo "$TAG already has its Mac download"
+              exit 1
+            fi
+            # A program reads only its own generation's configuration, so the
+            # generation must be the one this release published
+            curl --fail --silent --show-error --head --output /dev/null "https://bootstrap.officefloor.net/$GENERATION/configuration.json"
+            echo "Adding the Mac download to $TAG"
+            echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+            echo "ref=$(git rev-parse "$TAG^{commit}")" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           LAST=$(git tag --list 'v*' | sed -n 's/^v\([0-9]*\.[0-9]*\.[0-9]*\)$/\1/p' | sort -V | tail -n 1)
           REVISION="$(sed -n 's|.*<revision>\(.*\)</revision>.*|\1|p' pom.xml | head -n 1)"
           VERSION="${REVISION%-SNAPSHOT}"
@@ -105,6 +124,7 @@ jobs:
           echo "Releasing with the key of generation $GENERATION"
 
       - name: Every image is released
+        if: ${{ !inputs.mac_only }}
         run: .github/scripts/images-released.sh site/configuration.json
 
   build:
@@ -115,6 +135,8 @@ jobs:
       version: ${{ needs.version.outputs.version }}
       generation: ${{ needs.version.outputs.generation }}
       public-key: ${{ needs.version.outputs.public-key }}
+      ref: ${{ needs.version.outputs.ref }}
+      mac-only: ${{ inputs.mac_only }}
     secrets: inherit
 
   # Runs even when a job of the build did not pass, to say whether it was only the Mac's
@@ -130,8 +152,6 @@ jobs:
       mac: ${{ steps.passed.outputs.mac }}
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.version.outputs.ref }}
 
       - name: Everything passed
         id: passed
@@ -139,7 +159,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          WITHOUT_MAC: ${{ inputs.without_mac }}
+          MAC_ONLY: ${{ inputs.mac_only }}
         run: |
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
             | jq -s '{jobs: [.[].jobs[]]}' > "$RUNNER_TEMP/jobs.json"
@@ -149,7 +169,7 @@ jobs:
     name: Publish
     needs: [ version, passed ]
     # Said, as otherwise a Mac job that did not pass stops it
-    if: ${{ !cancelled() && needs.passed.result == 'success' }}
+    if: ${{ !cancelled() && needs.passed.result == 'success' && !inputs.mac_only }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -230,6 +250,48 @@ jobs:
           MARK_OLDER: 'true'
           MESSAGE: Release ${{ env.VERSION }}
         run: main/.github/scripts/publish-site.sh main pages
+
+  # Adds only the Mac download, and its link on the page. The configuration is
+  # left as it is, as a newer one may have been published since
+  publish-mac:
+    name: Publish the Mac download
+    needs: [ version, passed ]
+    if: ${{ !cancelled() && needs.passed.result == 'success' && inputs.mac_only }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: gh-pages
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: officebootstrap-macos-universal
+          path: built
+
+      - name: Add it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.version.outputs.version }}
+        run: |
+          mkdir dist
+          mv built/officebootstrap OfficeAssistant
+          chmod +x OfficeAssistant
+          zip -q dist/OfficeAssistant-macos.zip OfficeAssistant
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS.txt --dir dist
+          (cd dist && sha256sum OfficeAssistant-macos.zip >> SHA256SUMS.txt && cat SHA256SUMS.txt)
+          gh release upload "$TAG" dist/OfficeAssistant-macos.zip dist/SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: gh-pages
+
+      - name: Link to it
+        run: |
+          MAC='https://github.com/officefloor/OfficeBootstrap/releases/latest/download/OfficeAssistant-macos.zip'
+          sed -i "s|<li>Mac, coming soon</li>|<li><a href=\"$MAC\">Mac</a></li>|" index.html
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git diff --quiet || git commit --quiet --all --message 'Link to the Mac download'
+          git push --quiet origin HEAD:gh-pages
 
   next:
     name: Develop the next version
