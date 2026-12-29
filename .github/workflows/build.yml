@@ -204,7 +204,7 @@ jobs:
   # ten, and gives up after 15 minutes. A release then goes out without the Mac
   # download, which Release adds with its Mac only box
   macos-arm64:
-    name: Native macos-arm64
+    name: Native ${{ matrix.name }}
     needs: key
     if: ${{ !cancelled() && (needs.key.result == 'success' || needs.key.result == 'skipped') }}
     strategy:
@@ -220,7 +220,7 @@ jobs:
   # GraalVM CE's last build for Intel Macs. Held here until Intel Macs
   # are dropped. See docs/design.md, "Intel Macs".
   macos-x64:
-    name: Native macos-x64
+    name: Native ${{ matrix.name }}
     needs: key
     if: ${{ !cancelled() && (needs.key.result == 'success' || needs.key.result == 'skipped') }}
     strategy:
