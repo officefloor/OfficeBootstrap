@@ -52,7 +52,9 @@ function load() {
 export function Recaptcha({ onToken, onFailed }: { onToken: (token: string | null) => void; onFailed: () => void }) {
   const place = useRef<HTMLDivElement>(null);
   const latest = useRef({ onToken, onFailed });
-  latest.current = { onToken, onFailed };
+  useEffect(() => {
+    latest.current = { onToken, onFailed };
+  });
   useEffect(() => {
     let isShown = true;
     // Drawn in an element of its own, as reCAPTCHA draws in each only once
