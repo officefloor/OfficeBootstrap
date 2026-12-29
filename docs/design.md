@@ -266,7 +266,7 @@ Playwright drives the setup page in a browser: choosing the AI, approving the in
 In the console it confirms nothing is installed without approval, and that a failure gives a message for the AI without personal details.
 Each native job runs it with the program it built, and the Mac universal program is run too.
 
-GitHub at times has no Mac free, and gives up on its job after 15 minutes. Release has a box to carry on without the Mac download when that happens. Linux, Windows and every end to end test must still pass. The page then says the Mac download is coming soon, as `publish-site.sh` finds the latest release has none.
+GitHub at times has no Apple silicon Mac free, and gives up on its job after 15 minutes. That happened about three times in ten in December 2026. So the job is tried up to four times, while the end to end tests run. Joining the two halves, signing and notarising are on an Intel Mac, which is nearly always free, so the signed program is run there, and its Apple silicon half before it is signed. Release has a box to carry on without the Mac download should every try fail. Linux, Windows and every end to end test must still pass. The page then says the Mac download is coming soon, as `publish-site.sh` finds the latest release has none.
 
 The build test, `e2e/run.sh`, starts OfficeAssistant and `OfficeAI_Mock` through the native program.
 It uses its own Docker network, container names, folders and ports, so it does not touch a running OfficeAssistant.

@@ -78,10 +78,6 @@ jobs:
             runner: windows-2025
             graalvm: '25'
             program: officebootstrap.exe
-          - name: macos-arm64
-            runner: macos-15
-            graalvm: '25'
-            program: officebootstrap
           # GraalVM CE's last build for Intel Macs. Held here until Intel Macs
           # are dropped. See docs/design.md, "Intel Macs".
           - name: macos-x64
@@ -89,7 +85,7 @@ jobs:
             graalvm: '25.0.1'
             program: officebootstrap
     runs-on: ${{ matrix.runner }}
-    steps:
+    steps: &native
       - uses: actions/checkout@v7
 
       # Community Edition, matching .sdkmanrc for local builds
@@ -198,6 +194,78 @@ jobs:
           name: officebootstrap-${{ matrix.name }}
           path: target/${{ matrix.program }}
           if-no-files-found: error
+
+  # GitHub at times has no Apple silicon Mac free, about three times in ten, and
+  # gives up after 15 minutes. So it is tried up to four times, while the end to
+  # end tests run. Only a job given no Mac is tried again, which ends cancelled,
+  # never one whose tests failed. The steps are the native job's
+  macos-arm64-1:
+    name: Native macos-arm64, try 1
+    needs: key
+    if: ${{ !cancelled() && (needs.key.result == 'success' || needs.key.result == 'skipped') }}
+    strategy:
+      matrix:
+        include:
+          - name: macos-arm64
+            runner: macos-15
+            graalvm: '25'
+            program: officebootstrap
+    runs-on: ${{ matrix.runner }}
+    steps: *native
+
+  macos-arm64-2:
+    name: Native macos-arm64, try 2
+    needs: [ key, macos-arm64-1 ]
+    if: ${{ !cancelled() && (needs.key.result == 'success' || needs.key.result == 'skipped') && needs.macos-arm64-1.result == 'cancelled' }}
+    strategy:
+      matrix:
+        include:
+          - name: macos-arm64
+            runner: macos-15
+            graalvm: '25'
+            program: officebootstrap
+    runs-on: ${{ matrix.runner }}
+    steps: *native
+
+  macos-arm64-3:
+    name: Native macos-arm64, try 3
+    needs: [ key, macos-arm64-2 ]
+    if: ${{ !cancelled() && (needs.key.result == 'success' || needs.key.result == 'skipped') && needs.macos-arm64-2.result == 'cancelled' }}
+    strategy:
+      matrix:
+        include:
+          - name: macos-arm64
+            runner: macos-15
+            graalvm: '25'
+            program: officebootstrap
+    runs-on: ${{ matrix.runner }}
+    steps: *native
+
+  macos-arm64-4:
+    name: Native macos-arm64, try 4
+    needs: [ key, macos-arm64-3 ]
+    if: ${{ !cancelled() && (needs.key.result == 'success' || needs.key.result == 'skipped') && needs.macos-arm64-3.result == 'cancelled' }}
+    strategy:
+      matrix:
+        include:
+          - name: macos-arm64
+            runner: macos-15
+            graalvm: '25'
+            program: officebootstrap
+    runs-on: ${{ matrix.runner }}
+    steps: *native
+
+  # The check main's protection asks for, whichever try passed
+  macos-arm64:
+    name: Native macos-arm64
+    needs: [ macos-arm64-1, macos-arm64-2, macos-arm64-3, macos-arm64-4 ]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: One try passed
+        run: |
+          echo "The tries: ${{ join(needs.*.result, ', ') }}"
+          [[ "${{ contains(needs.*.result, 'success') }}" == true ]]
 
   # The containers run Linux on every system, and GitHub's Windows and Mac
   # runners can not run Linux containers, so building through OfficeAssistant
@@ -465,8 +533,12 @@ jobs:
   # One program for both Apple silicon and Intel Macs, so there is one download
   macos-universal:
     name: Native macos-universal
-    needs: native
-    runs-on: macos-15
+    needs: [ native, macos-arm64 ]
+    # Said, as otherwise a try given no Mac stops it
+    if: ${{ !cancelled() && needs.native.result == 'success' && needs.macos-arm64.result == 'success' }}
+    # Intel, as GitHub nearly always has one free. Each half is tested on its own
+    # chip before it is joined
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v7
 

@@ -16,8 +16,8 @@
 #   5. Moves development to the next patch, such as 0.2.1-SNAPSHOT, once the
 #      native builds pass on it, as main takes nothing else
 #
-# GitHub at times has no Mac free to build on. Tick the box to carry on without
-# the Mac download, should that happen. It is still in the release when it is
+# GitHub at times has no Mac free to build on, so the build tries four times.
+# Tick the box to carry on without the Mac download, should every try fail. It is still in the release when it is
 # built. Everything else must pass, as always.
 #
 # A release candidate publishes only the program, as it is never the latest
