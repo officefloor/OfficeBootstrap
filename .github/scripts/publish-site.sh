@@ -47,6 +47,14 @@ for FILE in "$MAIN"/site/*; do
 done
 rm -f "$PAGES/configuration.json" "$PAGES/configuration.json.sig"
 
+# A release may go out without the Mac download, so the page never links to one
+# that is not there
+MAC='https://github.com/officefloor/OfficeBootstrap/releases/latest/download/OfficeAssistant-macos.zip'
+if [[ "$(curl --silent --location --head --retry 3 --output /dev/null --write-out '%{http_code}' "$MAC")" == 404 ]]; then
+	sed -i "s|<a href=\"$MAC\">Mac</a>|Mac, coming soon|" "$PAGES/index.html"
+	echo "The latest release has no Mac download, so the page says it is coming soon"
+fi
+
 # The configuration of the current generation, checked as the program checks it
 CONFIG="$PAGES/$GENERATION/configuration.json"
 mkdir -p "$PAGES/$GENERATION"

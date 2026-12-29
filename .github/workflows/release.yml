@@ -16,6 +16,10 @@
 #   5. Moves development to the next patch, such as 0.2.1-SNAPSHOT, once the
 #      native builds pass on it, as main takes nothing else
 #
+# GitHub at times has no Mac free to build on. Tick the box to carry on without
+# the Mac download, should that happen. It is still in the release when it is
+# built. Everything else must pass, as always.
+#
 # A release candidate publishes only the program, as it is never the latest
 # that people download. Make the key with New key first.
 # See docs/design.md, "The configuration's key".
@@ -24,6 +28,11 @@ name: Release
 
 on:
   workflow_dispatch:
+    inputs:
+      without_mac:
+        description: 'Carry on without the Mac download, should GitHub fail to build it'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -108,9 +117,39 @@ jobs:
       public-key: ${{ needs.version.outputs.public-key }}
     secrets: inherit
 
+  # Runs even when a job of the build did not pass, to say whether it was only the Mac's
+  passed:
+    name: Everything passed
+    needs: [ version, build ]
+    if: ${{ !cancelled() && needs.version.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      mac: ${{ steps.passed.outputs.mac }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.ref }}
+
+      - name: Everything passed
+        id: passed
+        # Fails when any part of a pipe does
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WITHOUT_MAC: ${{ inputs.without_mac }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+            | jq -s '{jobs: [.[].jobs[]]}' > "$RUNNER_TEMP/jobs.json"
+          .github/scripts/build-passed.sh "$RUNNER_TEMP/jobs.json" >> "$GITHUB_OUTPUT"
+
   publish:
     name: Publish
-    needs: [ version, build ]
+    needs: [ version, passed ]
+    # Said, as otherwise a Mac job that did not pass stops it
+    if: ${{ !cancelled() && needs.passed.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -129,6 +168,8 @@ jobs:
       # Names carry no version, so .../releases/latest/download/<name> always gives the newest.
       # People see OfficeAssistant, never OfficeBootstrap.
       - name: Package
+        env:
+          MAC: ${{ needs.passed.outputs.mac }}
         run: |
           mkdir dist package
 
@@ -141,10 +182,12 @@ jobs:
           cp built/officebootstrap-windows-x64/officebootstrap.exe dist/OfficeAssistant-windows-x64.exe
 
           # Mac: one program for both chips, zipped to keep it runnable
-          mkdir package/macos
-          cp built/officebootstrap-macos-universal/officebootstrap package/macos/OfficeAssistant
-          chmod +x package/macos/OfficeAssistant
-          (cd package/macos && zip -q ../../dist/OfficeAssistant-macos.zip OfficeAssistant)
+          if [[ "$MAC" == true ]]; then
+            mkdir package/macos
+            cp built/officebootstrap-macos-universal/officebootstrap package/macos/OfficeAssistant
+            chmod +x package/macos/OfficeAssistant
+            (cd package/macos && zip -q ../../dist/OfficeAssistant-macos.zip OfficeAssistant)
+          fi
 
           (cd dist && sha256sum * > SHA256SUMS.txt)
           ls -la dist
@@ -192,7 +235,7 @@ jobs:
     name: Develop the next version
     needs: [ version, publish ]
     # Not after a release candidate, which leads to its own release
-    if: ${{ !contains(needs.version.outputs.version, '-') }}
+    if: ${{ !cancelled() && needs.publish.result == 'success' && !contains(needs.version.outputs.version, '-') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

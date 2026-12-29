@@ -281,12 +281,12 @@ jobs:
 
       # OfficeAssistant seeds the first project from the template, then builds
       # and runs it, with OfficeCloud, OfficeAuthentication and OfficeBuild, and the front end with
-      # OfficeCloud's Vite plugin. None is published until step 13 of
-      # OfficeAssistant's lifecycle, so each is built from its repository, into
-      # a Maven repository run.sh gives OfficeAssistant, and the plugin into
-      # the local registry, as OfficeAssistant's own image build does. OfficeCloud
-      # is made on OfficeFloor's next version, not yet released, so it is first.
-      # OfficeFloor and all on it compile for Java 17, newer than the runner's own
+      # OfficeCloud's Vite plugin. Once OfficeAssistant names a released OfficeBuild,
+      # all of it is taken from Maven Central, npm and Amazon ECR Public, as
+      # people's computers take it. While it names a SNAPSHOT, each is built from
+      # its repository, into a Maven repository run.sh gives OfficeAssistant, and the
+      # plugin into the local registry. OfficeFloor and all on it compile for
+      # Java 17, newer than the runner's own
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -299,31 +299,50 @@ jobs:
           repository: officefloor/OfficeAssistant
           path: .deps/OfficeAssistant
 
+      - name: Whether OfficeBuild is released
+        id: officebuild
+        run: |
+          VERSION="$(sed -n 's|.*<officebuild-version>\(.*\)</officebuild-version>.*|\1|p' .deps/OfficeAssistant/pom.xml | head -n 1)"
+          echo "OfficeBuild $VERSION"
+          IMAGE="public.ecr.aws/u7x5u0t4/officebuild:$VERSION"
+          if [[ "$VERSION" == *-SNAPSHOT ]]; then
+            echo "snapshot=true" >> "$GITHUB_OUTPUT"
+            echo "OFFICEASSISTANT_UNPUBLISHED_REPOSITORY=$RUNNER_TEMP/unpublished-m2" >> "$GITHUB_ENV"
+          else
+            docker pull --quiet "$IMAGE"
+          fi
+          echo "OFFICEBUILD_IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
       - name: Check out OfficeFloor
+        if: steps.officebuild.outputs.snapshot == 'true'
         uses: actions/checkout@v7
         with:
           repository: officefloor/OfficeFloor
           path: .deps/OfficeFloor
 
       - name: Check out OfficeCloud
+        if: steps.officebuild.outputs.snapshot == 'true'
         uses: actions/checkout@v7
         with:
           repository: officefloor/OfficeCloud
           path: .deps/OfficeCloud
 
       - name: Check out OfficeAuthentication
+        if: steps.officebuild.outputs.snapshot == 'true'
         uses: actions/checkout@v7
         with:
           repository: officefloor/OfficeAuthentication
           path: .deps/OfficeAuthentication
 
       - name: Check out OfficeBuild
+        if: steps.officebuild.outputs.snapshot == 'true'
         uses: actions/checkout@v7
         with:
           repository: officefloor/OfficeBuild
           path: .deps/OfficeBuild
 
       - name: Check out the template
+        if: steps.officebuild.outputs.snapshot == 'true'
         uses: actions/checkout@v7
         with:
           repository: officefloor/OfficeTemplate
@@ -334,11 +353,13 @@ jobs:
       # Before the template is packed, as this puts the plugin's checksum in the
       # template's lock file, and pnpm refuses any other
       - name: Start the local registry, with the Vite plugin
+        if: steps.officebuild.outputs.snapshot == 'true'
         run: .deps/OfficeCloud/frontend/vite-plugin/install-local.sh --skip-tests
 
       # Without Kotlin's daemon, as it stays running and listens on a port from
       # 17001 to 18000, which may be one the test publishes
       - name: Build what is not yet published
+        if: steps.officebuild.outputs.snapshot == 'true'
         run: |
           REPOSITORY=${{ runner.temp }}/unpublished-m2
           mvn -B -ntp -f .deps/OfficeFloor/bom/pom.xml install -DskipTests -Dkotlin.compiler.daemon=false -Dmaven.repo.local=$REPOSITORY
@@ -349,6 +370,7 @@ jobs:
 
       # The release pipeline's build image, which the stand in for CodePipeline deploys with
       - name: Build the release pipeline's build image
+        if: steps.officebuild.outputs.snapshot == 'true'
         env:
           OFFICEBUILD_M2: ${{ runner.temp }}/unpublished-m2
         run: .deps/OfficeBuild/build-image/build.sh
@@ -363,7 +385,6 @@ jobs:
       - name: Run end to end
         env:
           OFFICEBOOTSTRAP: ${{ github.workspace }}/target/officebootstrap
-          OFFICEASSISTANT_UNPUBLISHED_REPOSITORY: ${{ runner.temp }}/unpublished-m2
           OFFICEASSISTANT_REPO: ${{ github.workspace }}/.deps/OfficeAssistant
           E2E_STATUSES: ${{ runner.temp }}/statuses-shown.jsonl
         run: ./e2e/run.sh --part ${{ matrix.part }}

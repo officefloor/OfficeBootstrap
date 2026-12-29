@@ -12,7 +12,7 @@ It asks you before installing anything.
 
 You will see it called OfficeAssistant. OfficeBootstrap is only the name of this repository.
 
-Not ready yet. Linux comes first, then Windows, then Mac.
+This is an early version. The Windows program is not signed yet, so Windows may say it does not know it. Press More info, then Run anyway.
 
 What it installs comes from its setup instructions at https://bootstrap.officefloor.net/configuration.json, published from `site/` in this repository.
 The instructions name the versions of the images to run, so everyone gets the same versions.

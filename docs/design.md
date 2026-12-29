@@ -266,6 +266,8 @@ Playwright drives the setup page in a browser: choosing the AI, approving the in
 In the console it confirms nothing is installed without approval, and that a failure gives a message for the AI without personal details.
 Each native job runs it with the program it built, and the Mac universal program is run too.
 
+GitHub at times has no Mac free, and gives up on its job after 15 minutes. Release has a box to carry on without the Mac download when that happens. Linux, Windows and every end to end test must still pass. The page then says the Mac download is coming soon, as `publish-site.sh` finds the latest release has none.
+
 The build test, `e2e/run.sh`, starts OfficeAssistant and `OfficeAI_Mock` through the native program.
 It uses its own Docker network, container names, folders and ports, so it does not touch a running OfficeAssistant.
 Playwright types prompts on OfficeAssistant's page. The mock writes a small Maven application, and OfficeBuild's MCP server builds it inside OfficeAssistant's container, without its tests while prototyping, so each change is tried at once.
