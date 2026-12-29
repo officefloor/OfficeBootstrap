@@ -376,10 +376,29 @@ jobs:
           if [[ "$VERSION" == *-SNAPSHOT ]]; then
             echo "snapshot=true" >> "$GITHUB_OUTPUT"
             echo "OFFICEASSISTANT_UNPUBLISHED_REPOSITORY=$RUNNER_TEMP/unpublished-m2" >> "$GITHUB_ENV"
-          else
-            docker pull --quiet "$IMAGE"
+          elif ! docker pull --quiet "$IMAGE"; then
+            echo "Amazon ECR Public refused it, so it is built from the code released"
+            echo "build=v$VERSION" >> "$GITHUB_OUTPUT"
           fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "OFFICEBUILD_IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
+      # Amazon ECR Public limits what an address downloads when not signed in, and
+      # GitHub's machines share theirs with others, so at times it refuses. The
+      # image is then built as OfficeBuild's release built it
+      - name: Check out the OfficeBuild released
+        if: steps.officebuild.outputs.build != ''
+        uses: actions/checkout@v7
+        with:
+          repository: officefloor/OfficeBuild
+          ref: ${{ steps.officebuild.outputs.build }}
+          path: .deps/OfficeBuildReleased
+
+      - name: Build the build image released
+        if: steps.officebuild.outputs.build != ''
+        env:
+          OFFICEBUILD_VERSION: ${{ steps.officebuild.outputs.version }}
+        run: .deps/OfficeBuildReleased/build-image/build.sh
 
       - name: Check out OfficeFloor
         if: steps.officebuild.outputs.snapshot == 'true'
