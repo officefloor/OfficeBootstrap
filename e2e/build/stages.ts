@@ -101,6 +101,12 @@ async function firstChange({ page, request }: Context) {
 	await answered(page, request, 'What would you like to call your application?');
 	await send(page, 'Call it Welcome Shop');
 	await expect(page.getByRole('button', { name: NAMED, exact: true })).toBeVisible({ timeout: 120_000 });
+	// The build starts by itself a moment after the requirements are answered, the
+	// prompt free until then, so its own answer is waited for
+	await expect.poll(async () => {
+		await noMockFailures(request);
+		return page.locator('.ai-answer').last().textContent();
+	}, { timeout: 600_000, intervals: [1_000] }).toMatch(/^I made your welcome page/);
 	await answered(page, request, new RegExp(`^I made your welcome page, with sign in, then built it\\.[\\s\\S]*Built ${NAMED}$`));
 	await tried(page, request, GOOD_MORNING);
 	expect((await projects(request)).change).toEqual({ stage: 'prototyping', id, building: false, joining: false });

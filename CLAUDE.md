@@ -49,7 +49,7 @@ Image tags are pinned, so every person gets the same versions. Moving to a new v
 | Step | Does |
 | --- | --- |
 | `tell` | Tells the person something |
-| `download` | Downloads over HTTPS, only from the component's `allowedHosts`, including after redirects, checking a SHA 256 when given. The file is `{download}` |
+| `download` | Downloads over HTTPS, only from the component's `allowedHosts`, including after redirects, checking a SHA 256 when given. A fault likely to pass, such as a dropped connection or a server briefly unavailable, is tried up to three more times. The file is `{download}` |
 | `run` | Runs a command, in a folder if given. `interactive` lets it use the window. `detached` leaves it running |
 | `wait` | Waits until a command succeeds or an address answers |
 | `mergeJson` | Merges an entry into a JSON settings file, keeping all else in it |

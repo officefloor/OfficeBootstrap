@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 
 /**
  * <p>
@@ -48,22 +49,35 @@ public final class ConfigurationSource {
 	}
 
 	/**
-	 * Creates the {@link Fetcher} over HTTPS.
+	 * Creates the {@link Fetcher} over HTTPS, trying again when what went wrong is
+	 * likely to pass.
 	 *
 	 * @return {@link Fetcher}.
 	 */
 	public static Fetcher https() {
-		HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15))
-				.followRedirects(HttpClient.Redirect.NORMAL).build();
+		return https(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15))
+				.followRedirects(HttpClient.Redirect.NORMAL).build(), Retry.WAITS);
+	}
+
+	/**
+	 * Creates the {@link Fetcher} over HTTPS.
+	 *
+	 * @param client {@link HttpClient}.
+	 * @param waits  Wait before each further try.
+	 * @return {@link Fetcher}.
+	 */
+	static Fetcher https(HttpClient client, List<Duration> waits) {
 		return (url) -> {
 			try {
-				HttpResponse<String> response = client.send(
-						HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(30)).GET().build(),
-						HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-				if (response.statusCode() != 200) {
-					throw new IOException(url + " answered " + response.statusCode());
-				}
-				return response.body();
+				return Retry.<String, IOException>run(waits, Retry::isPassingConnected, () -> {
+					HttpResponse<String> response = client.send(
+							HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(30)).GET().build(),
+							HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+					if (response.statusCode() != 200) {
+						throw new Retry.AnswerException(url, response.statusCode());
+					}
+					return response.body();
+				});
 			} catch (InterruptedException ex) {
 				Thread.currentThread().interrupt();
 				throw new IOException("Stopped reading " + url);
