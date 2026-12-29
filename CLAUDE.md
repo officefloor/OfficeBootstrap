@@ -122,7 +122,7 @@ On failure, shows a message for the person's AI.
 Proven natively on Linux with the local image, and with a stand in for xpra.
 Builds natively on Linux, Windows and Mac in GitHub Actions, and releases when Release is run by hand.
 Follows only a configuration signed by its generation's key, and a new key on release moves everyone to that release.
-`bootstrap.officefloor.net` serves a placeholder page, over HTTPS, until the Site workflow first publishes `site/`.
-Next: releasing the images, then publishing the configuration to `bootstrap.officefloor.net`. The order of the wider work is Building it, in OfficeAssistant's `docs/lifecycle.md`.
+0.2.0 was released on 29 December 2026, for Windows, Mac and Linux, with `bootstrap.officefloor.net` and its configuration published. Not yet tried by hand on a real Windows computer or Mac.
+Next: What is left, in step 21 of Building it, in OfficeAssistant's `docs/lifecycle.md`, which also holds the order of the wider work.
 
 Commit directly to `main`, only when asked.
