@@ -197,8 +197,8 @@ jobs:
 
   # GitHub at times has no Apple silicon Mac free, about three times in ten, and
   # gives up after 15 minutes. So it is tried up to four times, while the end to
-  # end tests run. Only a job given no Mac is tried again, which ends cancelled,
-  # never one whose tests failed. The steps are the native job's
+  # end tests run. Only a job given no Mac is tried again, never one whose tests
+  # failed. Its result is abandoned, though GitHub lists it as cancelled. The steps are the native job's
   macos-arm64-1:
     name: Native macos-arm64, try 1
     needs: key
@@ -216,7 +216,7 @@ jobs:
   macos-arm64-2:
     name: Native macos-arm64, try 2
     needs: [ key, macos-arm64-1 ]
-    if: ${{ !cancelled() && (needs.key.result == 'success' || needs.key.result == 'skipped') && needs.macos-arm64-1.result == 'cancelled' }}
+    if: ${{ !cancelled() && (needs.key.result == 'success' || needs.key.result == 'skipped') && contains(fromJSON('["abandoned", "cancelled"]'), needs.macos-arm64-1.result) }}
     strategy:
       matrix:
         include:
@@ -230,7 +230,7 @@ jobs:
   macos-arm64-3:
     name: Native macos-arm64, try 3
     needs: [ key, macos-arm64-2 ]
-    if: ${{ !cancelled() && (needs.key.result == 'success' || needs.key.result == 'skipped') && needs.macos-arm64-2.result == 'cancelled' }}
+    if: ${{ !cancelled() && (needs.key.result == 'success' || needs.key.result == 'skipped') && contains(fromJSON('["abandoned", "cancelled"]'), needs.macos-arm64-2.result) }}
     strategy:
       matrix:
         include:
@@ -244,7 +244,7 @@ jobs:
   macos-arm64-4:
     name: Native macos-arm64, try 4
     needs: [ key, macos-arm64-3 ]
-    if: ${{ !cancelled() && (needs.key.result == 'success' || needs.key.result == 'skipped') && needs.macos-arm64-3.result == 'cancelled' }}
+    if: ${{ !cancelled() && (needs.key.result == 'success' || needs.key.result == 'skipped') && contains(fromJSON('["abandoned", "cancelled"]'), needs.macos-arm64-3.result) }}
     strategy:
       matrix:
         include:
