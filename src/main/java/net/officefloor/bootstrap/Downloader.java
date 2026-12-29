@@ -67,14 +67,26 @@ public interface Downloader {
 	}
 
 	/**
-	 * Creates the {@link Downloader} over HTTPS.
+	 * Creates the {@link Downloader} over HTTPS, trying again when what went wrong
+	 * is likely to pass.
 	 *
 	 * @param directory Folder to download into.
 	 * @return {@link Downloader}.
 	 */
 	static Downloader https(Path directory) {
-		HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30))
-				.followRedirects(HttpClient.Redirect.NORMAL).build();
+		return https(directory, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30))
+				.followRedirects(HttpClient.Redirect.NORMAL).build(), Retry.WAITS);
+	}
+
+	/**
+	 * Creates the {@link Downloader} over HTTPS.
+	 *
+	 * @param directory Folder to download into.
+	 * @param client    {@link HttpClient}.
+	 * @param waits     Wait before each further try.
+	 * @return {@link Downloader}.
+	 */
+	static Downloader https(Path directory, HttpClient client, List<Duration> waits) {
 		return (url, allowedHosts, sha256) -> {
 			URI uri = URI.create(url);
 			if (!"https".equals(uri.getScheme())) {
@@ -86,19 +98,23 @@ public interface Downloader {
 			try {
 				Files.createDirectories(directory);
 				Path file = Files.createTempFile(directory, "download-", ".tmp");
-				HttpResponse<InputStream> response = client.send(
-						HttpRequest.newBuilder(uri).timeout(Duration.ofMinutes(10)).GET().build(),
-						HttpResponse.BodyHandlers.ofInputStream());
-				try (InputStream body = response.body()) {
-					URI finalUri = response.uri();
-					if (!"https".equals(finalUri.getScheme()) || !isAllowed(finalUri.getHost(), allowedHosts)) {
-						throw new DownloadException(url + " was sent on to " + finalUri.getHost() + ", which is not allowed");
+				Retry.<Void, DownloadException>run(waits, Retry::isPassing, () -> {
+					HttpResponse<InputStream> response = client.send(
+							HttpRequest.newBuilder(uri).timeout(Duration.ofMinutes(10)).GET().build(),
+							HttpResponse.BodyHandlers.ofInputStream());
+					try (InputStream body = response.body()) {
+						URI finalUri = response.uri();
+						if (!"https".equals(finalUri.getScheme()) || !isAllowed(finalUri.getHost(), allowedHosts)) {
+							throw new DownloadException(
+									url + " was sent on to " + finalUri.getHost() + ", which is not allowed");
+						}
+						if (response.statusCode() != 200) {
+							throw new Retry.AnswerException(url, response.statusCode());
+						}
+						Files.copy(body, file, StandardCopyOption.REPLACE_EXISTING);
 					}
-					if (response.statusCode() != 200) {
-						throw new DownloadException(url + " answered " + response.statusCode());
-					}
-					Files.copy(body, file, StandardCopyOption.REPLACE_EXISTING);
-				}
+					return null;
+				});
 				if ((sha256 != null) && !sha256.isBlank()) {
 					String actual = HexFormat.of()
 							.formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)));
@@ -108,6 +124,8 @@ public interface Downloader {
 					}
 				}
 				return file;
+			} catch (Retry.AnswerException ex) {
+				throw new DownloadException(ex.getMessage());
 			} catch (IOException ex) {
 				throw new DownloadException("Could not download " + url + ": " + ex.getMessage());
 			} catch (InterruptedException ex) {
