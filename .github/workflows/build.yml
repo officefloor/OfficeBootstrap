@@ -336,10 +336,12 @@ jobs:
       - name: Start the local registry, with the Vite plugin
         run: .deps/OfficeCloud/frontend/vite-plugin/install-local.sh --skip-tests
 
+      # Without Kotlin's daemon, as it stays running and listens on a port from
+      # 17001 to 18000, which may be one the test publishes
       - name: Build what is not yet published
         run: |
           REPOSITORY=${{ runner.temp }}/unpublished-m2
-          mvn -B -ntp -f .deps/OfficeFloor/bom/pom.xml install -DskipTests -Dmaven.repo.local=$REPOSITORY
+          mvn -B -ntp -f .deps/OfficeFloor/bom/pom.xml install -DskipTests -Dkotlin.compiler.daemon=false -Dmaven.repo.local=$REPOSITORY
           mvn -B -ntp -f .deps/OfficeCloud/bom/pom.xml install -DskipTests -Dmaven.repo.local=$REPOSITORY
           mvn -B -ntp -f .deps/OfficeAuthentication/pom.xml install -DskipTests -Dmaven.repo.local=$REPOSITORY
           mvn -B -ntp -f .deps/OfficeBuild/bom/pom.xml install -DskipTests -Dmaven.repo.local=$REPOSITORY
