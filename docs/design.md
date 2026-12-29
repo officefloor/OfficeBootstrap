@@ -286,7 +286,7 @@ Release, `.github/workflows/release.yml`, run by hand on `main`, releases the ve
 5. A draft release is created with every file attached, and tagged.
 6. Only then is it published, so nobody ever gets half a release.
 7. The site is published from the released commit, and every older generation is asked to upgrade.
-8. Development moves to the next patch, such as `0.2.1-SNAPSHOT`, once the native builds pass on it. GitHub having no Mac free fails only this step, so run that job again.
+8. Development moves to the next patch, such as `0.2.1-SNAPSHOT`, once the native builds and the end to end tests pass on it, as `main` requires both. GitHub having no Mac free fails only this step, so run that job again.
 
 A version with a hyphen, such as `0.2.0-rc1`, set as the revision first, is published as a pre-release, which GitHub's "latest" skips. It publishes only the program, not the site, as people never download it.
 
