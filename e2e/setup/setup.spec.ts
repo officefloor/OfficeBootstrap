@@ -188,6 +188,7 @@ test.describe('starting three times in one home', () => {
 
 		// What is happening while it works, with a progress bar and Set up again
 		await expect(page.getByRole('progressbar', { name: 'Setup progress' })).toBeVisible();
+		await expect(page.getByRole('progressbar', { name: 'Progress of this step' })).toBeVisible();
 		await expect(page.locator('#heading')).toBeVisible();
 		await expect(page.locator('#activity')).not.toBeEmpty();
 		await expect(page.getByRole('button', { name: 'Set up again' })).toBeVisible();

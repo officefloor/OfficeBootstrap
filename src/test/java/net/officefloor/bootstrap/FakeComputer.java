@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -89,6 +90,13 @@ public class FakeComputer implements CommandRunner {
 			}
 		}
 		return (best == null) ? Result.NOT_RUN : this.answers.get(best).get();
+	}
+
+	@Override
+	public Result run(Command command, Consumer<String> lines) {
+		Result result = this.run(command);
+		result.output().lines().forEach(lines);
+		return result;
 	}
 
 }

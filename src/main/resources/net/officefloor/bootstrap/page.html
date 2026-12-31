@@ -41,13 +41,18 @@
 			background-size: 0.9rem 0.9rem;
 			animation: stripes 1s linear infinite;
 		}
+		.track-label { font-size: 0.85rem; margin: 0 0 0.3rem; display: flex; justify-content: space-between; }
+		#step { margin-top: 1rem; }
+		#step-detail { font-size: 0.9rem; margin: 0.4rem 0 0; min-height: 1.5em; overflow-wrap: anywhere; }
 		.track.unknown .fill { width: 35%; animation: stripes 1s linear infinite, slide 1.4s ease-in-out infinite alternate; }
 		.track.paused .fill { animation-play-state: paused; transition: none; }
 		@keyframes stripes { from { background-position: 0 0; } to { background-position: 0.9rem 0; } }
 		@keyframes slide { from { transform: translateX(0); } to { transform: translateX(186%); } }
+		@keyframes pulse { from { opacity: 0.25; } to { opacity: 0.7; } }
+		/* Nothing slides, but it still fades in and out, so is never still */
 		@media (prefers-reduced-motion: reduce) {
-			.track .fill, .track.unknown .fill { animation: none; }
-			.track.unknown .fill { width: 100%; opacity: 0.35; }
+			.track .fill { animation: none; }
+			.track.unknown .fill { width: 100%; animation: pulse 1.4s ease-in-out infinite alternate; }
 		}
 		ul.progress { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
 		ul.progress li { color: var(--muted); }
@@ -99,8 +104,16 @@
 			<span id="activity" aria-live="polite">Starting the checks.</span>
 			<span id="elapsed" class="muted" aria-hidden="true"></span>
 		</div>
+		<p class="track-label muted" id="track-label">Whole setup</p>
 		<div class="track unknown" id="track" role="progressbar" aria-label="Setup progress" aria-valuemin="0" aria-valuemax="100">
 			<div class="fill" id="fill"></div>
+		</div>
+		<div id="step" hidden>
+			<p class="track-label muted">This step<span id="step-percent"></span></p>
+			<div class="track unknown" id="step-track" role="progressbar" aria-label="Progress of this step" aria-valuemin="0" aria-valuemax="100">
+				<div class="fill" id="step-fill"></div>
+			</div>
+			<p class="muted" id="step-detail"></p>
 		</div>
 	</section>
 
@@ -179,6 +192,20 @@
 		elapsed.textContent = (seconds < 10) ? '' : 'Working for ' + duration(seconds) + '.';
 	}
 
+	function renderTrack(track, fill, done, total) {
+		if (total > 0) {
+			const percent = Math.floor((Math.min(done || 0, total) / total) * 100);
+			track.classList.remove('unknown');
+			track.setAttribute('aria-valuenow', String(percent));
+			fill.style.width = percent + '%';
+			return percent + '%';
+		}
+		track.classList.add('unknown');
+		track.removeAttribute('aria-valuenow');
+		fill.style.width = '';
+		return '';
+	}
+
 	function render(state) {
 		document.getElementById('heading').textContent = state.heading;
 		document.title = state.heading + ' - Office Assistant';
@@ -200,17 +227,14 @@
 		document.getElementById('activity').textContent = activity;
 		const track = document.getElementById('track');
 		const total = state.total || 0;
-		if (total > 0) {
-			const percent = Math.round((Math.min(state.done || 0, total) / total) * 100);
-			track.classList.remove('unknown');
-			track.setAttribute('aria-valuenow', String(percent));
-			document.getElementById('fill').style.width = percent + '%';
-		} else {
-			track.classList.add('unknown');
-			track.removeAttribute('aria-valuenow');
-			document.getElementById('fill').style.width = '';
-		}
+		renderTrack(track, document.getElementById('fill'), state.done, total);
 		track.classList.toggle('paused', waiting || failed || finished || !!state.ready);
+
+		// How far through this step is, or that it is still working
+		show('step', total > 0 && !waiting && !failed && !finished && !state.ready);
+		document.getElementById('step-percent').textContent = renderTrack(document.getElementById('step-track'),
+			document.getElementById('step-fill'), state.stepDone, state.stepTotal || 0);
+		document.getElementById('step-detail').textContent = state.stepDetail || '';
 
 		// What has happened, newest last
 		const progress = document.getElementById('progress');

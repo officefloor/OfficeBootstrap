@@ -94,6 +94,7 @@ The person often waits while Docker downloads or installs. Messages and progress
 
 * A question is the only thing on the page, under OfficeAssistant's name, until it is answered, so the person sees only what they are asked.
 * Otherwise a progress bar is always on the page. It fills as the checks and installs complete, and keeps moving while one of them runs.
+* A second bar shows this step alone, as one step, such as installing Docker, can be most of the wait. A download says how much is downloaded, of how much, and about how long is left. Getting an image says how many of its parts are downloaded and unpacked. Anything else can not be measured, so the bar keeps moving, over the newest line the command writes. An installer writing nothing is said to be running, perhaps in a window behind this one. With the computer's animations turned off, the bar fades in and out instead.
 * A plain message says what is happening now, such as "Installing Docker. This can take a few minutes."
 * After ten seconds on one step, the page says how long it has been working.
 * The steps already taken are listed below, newest last.

@@ -19,6 +19,7 @@ import java.nio.file.Path;
 import java.security.KeyStore;
 import java.time.Duration;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -61,6 +62,8 @@ public class RetryTest {
 	private final Deque<Integer> answers = new ArrayDeque<>();
 
 	private final AtomicInteger requests = new AtomicInteger();
+
+	private final List<String> progress = new ArrayList<>();
 
 	private HttpsServer server;
 
@@ -124,7 +127,8 @@ public class RetryTest {
 
 	private String download(String sha256) throws Exception {
 		return Files.readString(
-				Downloader.https(this.downloads, client(), WAITS).download(this.url, List.of("localhost"), sha256));
+				Downloader.https(this.downloads, client(), WAITS).download(this.url, List.of("localhost"), sha256,
+						(bytes, total) -> this.progress.add(bytes + "/" + total)));
 	}
 
 	private String failure(String sha256) {
@@ -140,6 +144,9 @@ public class RetryTest {
 		this.answers.addAll(List.of(503, DROPPED));
 		assertEquals(FILE, this.download(""));
 		assertEquals(3, this.requests.get());
+		assertEquals("0/8", this.progress.get(0));
+		assertEquals(2, this.progress.stream().filter("0/8"::equals).count(), "Trying again starts from the beginning");
+		assertEquals("8/8", this.progress.getLast());
 	}
 
 	@Test

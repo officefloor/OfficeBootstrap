@@ -85,6 +85,19 @@ public interface Person {
 	}
 
 	/**
+	 * Tells the person how far through what is happening now is, such as how much
+	 * is downloaded, so a long wait is seen to move. It is only until the next
+	 * {@link #progress(String, int, int)}.
+	 *
+	 * @param detail Plain words, or the newest line of an installer's output.
+	 * @param done   Amount done.
+	 * @param total  Amount in all, or <code>0</code> when it can not be measured.
+	 */
+	default void stepProgress(String detail, long done, long total) {
+		// Nothing more to show by default
+	}
+
+	/**
 	 * Tells the person everything is ready, and where OfficeAssistant will open.
 	 * The page shows this for a short time, so the person sees the setup worked
 	 * and can still ask to set up again.

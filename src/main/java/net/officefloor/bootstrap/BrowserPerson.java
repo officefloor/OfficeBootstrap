@@ -98,6 +98,22 @@ public class BrowserPerson implements Person, AutoCloseable {
 	private int partsTotal = 0;
 
 	/**
+	 * How far through what is happening now is, in words, or empty.
+	 */
+	private String stepDetail = "";
+
+	/**
+	 * Amount done of what is happening now.
+	 */
+	private long stepDone = 0;
+
+	/**
+	 * Amount in all of what is happening now, or <code>0</code> when it can not be
+	 * measured.
+	 */
+	private long stepTotal = 0;
+
+	/**
 	 * Current question, or <code>null</code>.
 	 */
 	private Map<String, Object> question = null;
@@ -289,6 +305,9 @@ public class BrowserPerson implements Person, AutoCloseable {
 		state.put("activity", this.activity);
 		state.put("done", this.partsDone);
 		state.put("total", this.partsTotal);
+		state.put("stepDetail", this.stepDetail);
+		state.put("stepDone", this.stepDone);
+		state.put("stepTotal", this.stepTotal);
 		state.put("lines", List.copyOf(this.lines));
 		state.put("question", this.question);
 		state.put("ready", this.ready);
@@ -413,6 +432,14 @@ public class BrowserPerson implements Person, AutoCloseable {
 		}
 		this.partsDone = Math.max(0, done);
 		this.partsTotal = Math.max(0, total);
+		this.stepProgress("", 0, 0);
+	}
+
+	@Override
+	public synchronized void stepProgress(String detail, long done, long total) {
+		this.stepDetail = detail;
+		this.stepTotal = Math.max(0, total);
+		this.stepDone = Math.clamp(done, 0, this.stepTotal);
 	}
 
 	@Override

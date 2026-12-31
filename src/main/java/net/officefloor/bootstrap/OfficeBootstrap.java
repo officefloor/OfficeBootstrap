@@ -1016,7 +1016,7 @@ public class OfficeBootstrap {
 		if (container.pull()) {
 			this.person.tell("Getting the newest " + title + ". The first time can take several minutes.");
 			this.progress("Getting the newest " + title + ". The first time can take several minutes.");
-			CommandRunner.Result pulled = running.pull();
+			CommandRunner.Result pulled = running.pull(new PullProgress(this.person));
 			if (!pulled.isSuccess()) {
 				if (running.getImageId().isEmpty()) {
 					if (!required) {

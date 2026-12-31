@@ -38,6 +38,11 @@ public class ScriptedPerson implements Person {
 	final List<String> progressReports = new ArrayList<>();
 
 	/**
+	 * Progress of a step reported, in order.
+	 */
+	final List<String> stepReports = new ArrayList<>();
+
+	/**
 	 * Requests to set up again, in order. Each is taken by the program.
 	 */
 	int setUpAgainRequests = 0;
@@ -116,6 +121,11 @@ public class ScriptedPerson implements Person {
 	@Override
 	public void progress(String activity, int done, int total) {
 		this.progressReports.add(done + "/" + total + " " + activity);
+	}
+
+	@Override
+	public void stepProgress(String detail, long done, long total) {
+		this.stepReports.add(done + "/" + total + " " + detail);
 	}
 
 	@Override

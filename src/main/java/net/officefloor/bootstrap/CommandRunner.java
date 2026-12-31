@@ -3,6 +3,7 @@ package net.officefloor.bootstrap;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * Runs a command on the person's computer.
@@ -114,6 +115,19 @@ public interface CommandRunner {
 	 * @return {@link Result}.
 	 */
 	Result run(Command command);
+
+	/**
+	 * Runs the command and waits for it to finish, giving each line it writes as
+	 * it is written, so the person sees it working.
+	 *
+	 * @param command {@link Command}.
+	 * @param lines   Given each line, without colours and other controls. May be
+	 *                called by more than one thread.
+	 * @return {@link Result}.
+	 */
+	default Result run(Command command, Consumer<String> lines) {
+		return this.run(command);
+	}
 
 	/**
 	 * Runs a command whose output is kept.

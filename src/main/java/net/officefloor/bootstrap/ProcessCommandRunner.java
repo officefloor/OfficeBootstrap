@@ -3,8 +3,10 @@ package net.officefloor.bootstrap;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 /**
  * <p>
@@ -21,19 +23,32 @@ public class ProcessCommandRunner implements CommandRunner {
 	 */
 	private static final int MAX_OUTPUT_BYTES = 256 * 1024;
 
+	/**
+	 * Most of a line shown to the person.
+	 */
+	private static final int MAX_LINE_BYTES = 200;
+
 	/*
 	 * ================= CommandRunner ===================
 	 */
 
 	@Override
 	public Result run(Command command) {
+		return this.run(command, (line) -> {
+			// Only its result matters
+		});
+	}
+
+	@Override
+	public Result run(Command command, Consumer<String> lines) {
 		ProcessBuilder builder = new ProcessBuilder(command.arguments());
 		if (command.directory() != null) {
 			builder.directory(command.directory().toFile());
 		}
 		boolean isInteractive = command.mode() == Mode.INTERACTIVE;
 		if (isInteractive) {
-			builder.inheritIO();
+			// What it writes still goes to this window, once read to show on the page
+			builder.redirectInput(ProcessBuilder.Redirect.INHERIT);
 		} else if (command.mode() == Mode.DETACHED) {
 			builder.redirectInput(ProcessBuilder.Redirect.from(nullFile()))
 					.redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD);
@@ -52,7 +67,9 @@ public class ProcessCommandRunner implements CommandRunner {
 			return Result.NOT_RUN;
 		}
 		if (isInteractive) {
-			return this.await(process, command, null, null);
+			Thread out = Thread.ofVirtual().start(() -> read(process.getInputStream(), System.out, lines));
+			Thread err = Thread.ofVirtual().start(() -> read(process.getErrorStream(), System.err, lines));
+			return this.await(process, command, out, err);
 		}
 
 		// Nothing is typed into kept commands
@@ -65,8 +82,8 @@ public class ProcessCommandRunner implements CommandRunner {
 		// Read output while waiting, so a full pipe never stops the command
 		ByteArrayOutputStream output = new ByteArrayOutputStream();
 		ByteArrayOutputStream error = new ByteArrayOutputStream();
-		Thread outputReader = Thread.ofVirtual().start(() -> keep(process.getInputStream(), output));
-		Thread errorReader = Thread.ofVirtual().start(() -> keep(process.getErrorStream(), error));
+		Thread outputReader = Thread.ofVirtual().start(() -> keep(process.getInputStream(), output, lines));
+		Thread errorReader = Thread.ofVirtual().start(() -> keep(process.getErrorStream(), error, lines));
 		Result result = this.await(process, command, outputReader, errorReader);
 		if (result == Result.NOT_RUN) {
 			return result;
@@ -101,7 +118,58 @@ public class ProcessCommandRunner implements CommandRunner {
 		return new java.io.File(System.getProperty("os.name", "").toLowerCase().contains("win") ? "NUL" : "/dev/null");
 	}
 
-	private static void keep(InputStream input, ByteArrayOutputStream kept) {
+	/**
+	 * Gives each line written, whether ended by a new line or by going back to
+	 * the start of the line, as a progress bar does.
+	 */
+	private static class Lines {
+
+		private final Consumer<String> lines;
+
+		private final ByteArrayOutputStream line = new ByteArrayOutputStream();
+
+		private Lines(Consumer<String> lines) {
+			this.lines = lines;
+		}
+
+		private void write(byte[] buffer, int length) {
+			for (int i = 0; i < length; i++) {
+				if ((buffer[i] == '\n') || (buffer[i] == '\r')) {
+					this.end();
+				} else if (this.line.size() < MAX_LINE_BYTES) {
+					this.line.write(buffer[i]);
+				}
+			}
+		}
+
+		private void end() {
+			String text = this.line.toString(StandardCharsets.UTF_8).replaceAll("\u001B\\[[0-?]*[ -/]*[@-~]", "")
+					.replaceAll("\\p{Cntrl}", "").trim();
+			this.line.reset();
+			if (!text.isEmpty()) {
+				this.lines.accept(text);
+			}
+		}
+	}
+
+	private static void read(InputStream input, PrintStream window, Consumer<String> lines) {
+		Lines split = new Lines(lines);
+		byte[] buffer = new byte[8192];
+		try (input) {
+			int read;
+			while ((read = input.read(buffer)) >= 0) {
+				window.write(buffer, 0, read);
+				window.flush();
+				split.write(buffer, read);
+			}
+			split.end();
+		} catch (IOException ex) {
+			// Only shows it is working
+		}
+	}
+
+	private static void keep(InputStream input, ByteArrayOutputStream kept, Consumer<String> lines) {
+		Lines split = new Lines(lines);
 		byte[] buffer = new byte[8192];
 		try (input) {
 			int read;
@@ -116,7 +184,9 @@ public class ProcessCommandRunner implements CommandRunner {
 					}
 					kept.write(buffer, 0, read);
 				}
+				split.write(buffer, read);
 			}
+			split.end();
 		} catch (IOException ex) {
 			// Output only matters for answers and failures
 		}

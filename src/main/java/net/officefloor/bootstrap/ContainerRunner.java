@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Consumer;
 
 /**
  * <p>
@@ -107,10 +108,13 @@ public class ContainerRunner {
 	/**
 	 * Pulls the newest image.
 	 *
+	 * @param lines Given each line the engine writes, as it is written.
 	 * @return {@link CommandRunner.Result}.
 	 */
-	public CommandRunner.Result pull() {
-		return this.engine(PULL_TIMEOUT, List.of("pull", this.image));
+	public CommandRunner.Result pull(Consumer<String> lines) {
+		return this.commands.run(
+				new CommandRunner.Command(List.of(this.engine, "pull", this.image), null, PULL_TIMEOUT,
+						CommandRunner.Mode.CAPTURE), lines);
 	}
 
 	/**

@@ -69,7 +69,7 @@ Often non technical. So:
 
 * Every step is plain and fixed.
 * Messages are plain words, saying what happened and what to do next.
-* Every wait shows a plain message and a progress bar that keeps moving, so the person never thinks it has hung. This is a key part of the page, not decoration.
+* Every wait shows a plain message and a progress bar that keeps moving, so the person never thinks it has hung. This is a key part of the page, not decoration. A second bar shows this step alone: how much is downloaded and about how long is left, the parts of an image, or the newest line an installer writes.
 * A question is the only thing on the page, under OfficeAssistant's name, until it is answered, with no progress bar, log or other button, so the person sees only what they are asked.
 * Nothing costs money without the person approving it first.
 * The person agrees to terms themselves, and gives administrator rights in the system's own box, never to this program.
@@ -80,7 +80,7 @@ The rules of OfficeCloud apply here too: see `~/OfficeCloud/CLAUDE.md`. In parti
 
 * **Keep it small.** Every change means signing and notarising on three systems, so put anything that can live in an image there.
 * **No dependencies at run time.** The JDK alone. Tests may use JUnit.
-* **No telemetry.** Update checks send nothing that identifies the person or the computer. Command output is kept only in memory, and shown only in the message for the person's AI when a step fails.
+* **No telemetry.** Update checks send nothing that identifies the person or the computer. Command output is kept only in memory. It is shown only on the person's own page, the newest line while a step runs, so they see it moving, and in the message for the person's AI when a step fails.
 * **Secrets never appear** in logs, error messages, `toString` output, code or repositories. Signing keys live only in GitHub Actions secrets.
 * **All dependencies must be Apache 2.0 compatible.**
 * **What is installed belongs in the configuration,** `site/configuration.json`, not in code. Code adds only new kinds of step, which need a new release.

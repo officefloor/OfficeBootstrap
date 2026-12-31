@@ -85,7 +85,8 @@ public class StepRunner {
 					String url = placeholders.expand((String) values.get(Step.DOWNLOAD));
 					String sha256 = (String) values.getOrDefault("sha256", "");
 					try {
-						Path file = this.downloader.download(url, allowedHosts, sha256);
+						Path file = this.downloader.download(url, allowedHosts, sha256,
+								new DownloadProgress(this.person, System::nanoTime));
 						placeholders.put("download", file.toString());
 					} catch (Downloader.DownloadException ex) {
 						throw new StepFailure(what, ex.getMessage(), "", null, knownCauses);
@@ -97,7 +98,13 @@ public class StepRunner {
 							directory(values, placeholders), timeout(values),
 							Boolean.TRUE.equals(values.get("interactive")) ? Mode.INTERACTIVE
 									: Boolean.TRUE.equals(values.get("detached")) ? Mode.DETACHED : Mode.CAPTURE);
-					CommandRunner.Result result = this.commands.run(command);
+					if (command.mode() == Mode.INTERACTIVE) {
+						// Until it writes something, which many never do
+						this.person.stepProgress("The installer is running. It may be in a window of its own, "
+								+ "behind this one, and your computer may ask for your permission.", 0, 0);
+					}
+					CommandRunner.Result result = this.commands.run(command,
+							(line) -> this.person.stepProgress(line, 0, 0));
 					if (!result.isSuccess()) {
 						throw new StepFailure(what, "A command did not succeed", command.describe(), result,
 								knownCauses);

@@ -95,7 +95,7 @@ public class OfficeBootstrapTest {
 			}
 		}
 		OfficeBootstrap.Environment environment = new OfficeBootstrap.Environment(this.computer,
-				(url, hosts, sha256) -> {
+				(url, hosts, sha256, progress) -> {
 					assertTrue(Downloader.isAllowed(java.net.URI.create(url).getHost(), hosts),
 							url + " must be from an allowed host " + hosts);
 					return this.downloaded;
@@ -275,6 +275,23 @@ public class OfficeBootstrapTest {
 		assertEquals("http://localhost:7878", this.person.ready);
 		assertFalse(this.computer.ran("xdg-open"), "The browser is shown with xpra: " + this.computer.describe());
 		assertHeard("HEADING: Starting Office Assistant");
+	}
+
+	@Test
+	public void showsHowMuchOfAnImageIsDownloaded() {
+		this.computer.answer("docker pull", () -> Result.success("""
+				0.1.0: Pulling from officefloor/officeassistant
+				aaa: Already exists
+				bbb: Pulling fs layer
+				bbb: Verifying Checksum
+				bbb: Download complete
+				bbb: Pull complete"""));
+		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
+		String more = ". Some parts are much larger than others.";
+		assertEquals(List.of("0/0 0.1.0: Pulling from officefloor/officeassistant",
+				"2/2 Downloaded 1 of 1 parts, and unpacked 1" + more, "2/4 Downloaded 1 of 2 parts, and unpacked 1" + more,
+				"3/4 Downloaded 2 of 2 parts, and unpacked 1" + more, "4/4 Downloaded 2 of 2 parts, and unpacked 2" + more),
+				this.person.stepReports.subList(0, 5));
 	}
 
 	@Test

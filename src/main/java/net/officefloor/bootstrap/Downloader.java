@@ -2,13 +2,13 @@ package net.officefloor.bootstrap;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.HexFormat;
@@ -40,15 +40,32 @@ public interface Downloader {
 	}
 
 	/**
+	 * Told how much is downloaded.
+	 */
+	@FunctionalInterface
+	interface Progress {
+
+		/**
+		 * More is downloaded. Trying again starts from the beginning.
+		 *
+		 * @param bytes Bytes downloaded.
+		 * @param total Bytes in all, or <code>0</code> when not known.
+		 */
+		void downloaded(long bytes, long total);
+	}
+
+	/**
 	 * Downloads a file.
 	 *
 	 * @param url          Address of the file.
 	 * @param allowedHosts Hosts it may come from, including after redirects.
 	 * @param sha256       Expected SHA 256 in hex, or empty to not check.
+	 * @param progress     Told how much is downloaded.
 	 * @return Downloaded file.
 	 * @throws DownloadException If not downloaded.
 	 */
-	Path download(String url, List<String> allowedHosts, String sha256) throws DownloadException;
+	Path download(String url, List<String> allowedHosts, String sha256, Progress progress)
+			throws DownloadException;
 
 	/**
 	 * Determines whether a host is allowed: the same, or a part of it.
@@ -87,7 +104,7 @@ public interface Downloader {
 	 * @return {@link Downloader}.
 	 */
 	static Downloader https(Path directory, HttpClient client, List<Duration> waits) {
-		return (url, allowedHosts, sha256) -> {
+		return (url, allowedHosts, sha256, progress) -> {
 			URI uri = URI.create(url);
 			if (!"https".equals(uri.getScheme())) {
 				throw new DownloadException("Only downloads over HTTPS are allowed: " + url);
@@ -111,7 +128,18 @@ public interface Downloader {
 						if (response.statusCode() != 200) {
 							throw new Retry.AnswerException(url, response.statusCode());
 						}
-						Files.copy(body, file, StandardCopyOption.REPLACE_EXISTING);
+						long total = response.headers().firstValueAsLong("Content-Length").orElse(0);
+						try (OutputStream output = Files.newOutputStream(file)) {
+							byte[] buffer = new byte[64 * 1024];
+							long bytes = 0;
+							progress.downloaded(bytes, total);
+							int read;
+							while ((read = body.read(buffer)) >= 0) {
+								output.write(buffer, 0, read);
+								bytes += read;
+								progress.downloaded(bytes, total);
+							}
+						}
 					}
 					return null;
 				});
