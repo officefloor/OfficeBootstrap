@@ -75,6 +75,9 @@ public class ConfigurationTest {
 		// On Linux through XWayland, so the application's window opens again in place
 		assertTrue(configuration.display().attach("linux", "x64").contains("--env=GDK_BACKEND=x11"));
 		assertFalse(configuration.display().attach("windows", "x64").contains("--env=GDK_BACKEND=x11"));
+		// xpra's Windows download lacks a file OpenGL needs, so it warns of it otherwise
+		assertTrue(configuration.display().attach("windows", "x64").contains("--opengl=no"));
+		assertTrue(configuration.aiDisplay().attach("windows", "x64").contains("--opengl=no"));
 		assertTrue(configuration.display().ready().startsWith("tcp://"), "Wait for the xpra server");
 		assertTrue(configuration.display().readyCommand().contains("exec"),
 				"Check the xpra server inside the container, not only the port Docker publishes");
