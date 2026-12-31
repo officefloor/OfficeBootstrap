@@ -36,7 +36,7 @@
 
 	<properties>
 		<!-- The version in development. Release, run by hand, releases it as 0.2.0 -->
-		<revision>0.2.2-SNAPSHOT</revision>
+		<revision>0.2.3-SNAPSHOT</revision>
 		<!-- The key checking the configuration, given only for a release. Any other build
 		     makes its own in target/configuration-key. See BuildKey -->
 		<configuration.generation></configuration.generation>
