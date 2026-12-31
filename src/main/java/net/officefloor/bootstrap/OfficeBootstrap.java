@@ -52,6 +52,11 @@ public class OfficeBootstrap {
 	public static final int NOT_APPROVED = 2;
 
 	/**
+	 * Exit status when the computer must restart, before carrying on.
+	 */
+	public static final int RESTARTING = 4;
+
+	/**
 	 * Exit status when the arguments are wrong.
 	 */
 	public static final int WRONG_ARGUMENTS = 3;
@@ -348,6 +353,13 @@ public class OfficeBootstrap {
 					this.person.tell("Nothing more was changed. Run Office Assistant again whenever you are ready.");
 					this.progress("The setup has stopped.");
 					return NOT_APPROVED;
+				} catch (RestartNeeded ex) {
+					if (ex.isAsking()) {
+						this.restart();
+						return RESTARTING;
+					}
+					this.report(ex);
+					return FAILED;
 				} catch (StepFailure failure) {
 					this.report(failure);
 					return FAILED;
@@ -472,6 +484,36 @@ public class OfficeBootstrap {
 			}
 		}
 		return -1;
+	}
+
+	/**
+	 * Restarts the computer once the person says so, having Windows open Office
+	 * Assistant again as they sign in, to carry on.
+	 */
+	private void restart() {
+		// By its process, so nothing in its path is read as part of the command
+		CommandRunner.Result opensAgain = this.environment.commands().run(Duration.ofMinutes(1), "powershell",
+				"-NoProfile", "-NonInteractive", "-Command",
+				"$ErrorActionPreference = 'Stop'; $path = (Get-Process -Id " + ProcessHandle.current().pid()
+						+ ").Path; $key = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce'; "
+						// Only when missing, as making it again would lose what others keep in it
+						+ "if (-not (Test-Path $key)) { New-Item -Path $key | Out-Null }; "
+						+ "Set-ItemProperty -Path $key -Name 'OfficeAssistant' -Value ([char]34 + $path + [char]34)");
+		String after = opensAgain.isSuccess()
+				? "Office Assistant then opens again by itself, once you sign in, and carries on."
+				: "Then run Office Assistant again, and it carries on.";
+		this.person.heading("Your computer needs to restart");
+		boolean isNow = this.person.approve("Your computer needs to restart to finish setting up. "
+				+ "Save anything you have open first. " + after + " Restart now?");
+		boolean isRestarting = isNow
+				&& this.environment.commands().run(Duration.ofMinutes(1), "shutdown", "/r", "/t", "5").isSuccess();
+		if (isRestarting) {
+			this.person.heading("Restarting your computer");
+			this.progress("Restarting your computer. " + after);
+		} else {
+			this.progress("Restart your computer when you are ready. " + after);
+		}
+		this.person.tell(this.progressActivity);
 	}
 
 	/**
@@ -738,7 +780,8 @@ public class OfficeBootstrap {
 	/**
 	 * Installs something, with the person's approval, and checks it then answers.
 	 */
-	private Installed install(Component component, Placeholders placeholders) throws StepFailure, NotApproved {
+	private Installed install(Component component, UserSettings settings, Placeholders placeholders)
+			throws StepFailure, NotApproved {
 		String what = "Install " + component.name();
 		List<Configuration.Step> installSteps = component.installSteps(this.environment.system(),
 				this.environment.arch());
@@ -748,14 +791,24 @@ public class OfficeBootstrap {
 		}
 		String cost = component.cost().isEmpty() ? "" : " " + component.cost();
 		this.person.heading("Installing what Office Assistant needs");
-		if (!this.person.approve("Install " + component.name() + " now?" + cost)) {
+		boolean isCarryingOn = settings.takeCarryOn(component.id());
+		if (!isCarryingOn && !this.person.approve("Install " + component.name() + " now?" + cost)) {
 			throw new NotApproved(component.name() + " was not installed.");
 		}
 		this.person.tell("Installing " + component.name() + ".");
 		this.progress("Installing " + component.name() + ". This can take a few minutes.");
 		Placeholders stepPlaceholders = placeholders.copy().put("program",
 				this.expand(placeholders, component.programs().get(0)));
-		this.steps.run(what, installSteps, stepPlaceholders, component.allowedHosts(), component.knownCauses());
+		try {
+			this.steps.run(what, installSteps, stepPlaceholders, component.allowedHosts(), component.knownCauses());
+		} catch (RestartNeeded ex) {
+			// Restarting again would not help, so say what is wrong
+			if (isCarryingOn || !"windows".equals(this.environment.system())) {
+				throw ex;
+			}
+			settings.carryOnAfterRestart(component.id());
+			throw ex.asking();
+		}
 		Detected detected = this.detect(component, placeholders);
 		if (detected.program() == null) {
 			// Some installers leave it to be started, such as Docker Desktop
@@ -904,7 +957,7 @@ public class OfficeBootstrap {
 				return new Installed(chosen.component(), chosen.program());
 			}
 			Installed started = this.startInstalled(chosen.component(), placeholders);
-			return (started != null) ? started : this.install(chosen.component(), placeholders);
+			return (started != null) ? started : this.install(chosen.component(), settings, placeholders);
 		}
 
 		// The one chosen before, if still available
@@ -955,7 +1008,7 @@ public class OfficeBootstrap {
 			option = installable.get(choice);
 		}
 		settings.setTool(group.id(), option.id());
-		return this.install(option, placeholders);
+		return this.install(option, settings, placeholders);
 	}
 
 	/**

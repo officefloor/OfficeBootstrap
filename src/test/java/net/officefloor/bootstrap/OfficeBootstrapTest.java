@@ -64,6 +64,11 @@ public class OfficeBootstrapTest {
 
 	private Path downloaded;
 
+	/**
+	 * System the program is told it runs on.
+	 */
+	private String osName = "Linux";
+
 	@BeforeEach
 	public void setUp() throws IOException {
 		this.user = this.home.resolve(".officefloor/user");
@@ -99,7 +104,7 @@ public class OfficeBootstrapTest {
 					assertTrue(Downloader.isAllowed(java.net.URI.create(url).getHost(), hosts),
 							url + " must be from an allowed host " + hosts);
 					return this.downloaded;
-				}, (url) -> this.isAnswering, this.fetcher, this.key, this.person, this.home, "tester", "Linux",
+				}, (url) -> this.isAnswering, this.fetcher, this.key, this.person, this.home, "tester", this.osName,
 				"amd64",
 				new PrintStream(this.output, true, StandardCharsets.UTF_8));
 		return new OfficeBootstrap(environment).run(args);
@@ -449,6 +454,75 @@ public class OfficeBootstrapTest {
 		assertHeard("ASKED: Install Docker now? Docker is free for small businesses.");
 		assertHeard("Docker is installed.");
 		assertTrue(this.computer.ran("pkexec sh -c apt-get update && apt-get install -y docker.io"));
+	}
+
+	/**
+	 * Windows without Docker, whose check for WSL ends as told each time.
+	 */
+	private AtomicBoolean windowsWithoutDocker(Integer... wslStatuses) {
+		this.osName = "Windows 11";
+		AtomicBoolean isInstalled = new AtomicBoolean(false);
+		java.util.Iterator<Integer> statuses = List.of(wslStatuses).iterator();
+		this.computer.answer("docker version", () -> isInstalled.get() ? Result.success("") : Result.NOT_RUN);
+		this.computer.answer("docker --version", () -> isInstalled.get() ? Result.success("") : Result.NOT_RUN);
+		this.computer.answer("podman version", () -> Result.NOT_RUN);
+		this.computer.answer("powershell -NoProfile -NonInteractive -Command $ErrorActionPreference = 'Stop'; $version",
+				() -> new Result(statuses.next(), "", ""));
+		this.computer.answer("powershell -NoProfile -NonInteractive -Command $ErrorActionPreference = 'Stop'; $path",
+				() -> Result.success(""));
+		this.computer.answer("reg add", () -> Result.success(""));
+		this.computer.succeed("shutdown");
+		this.computer.answer("powershell -NoProfile -NonInteractive -Command $ErrorActionPreference = 'Stop'; $newest", () -> {
+			isInstalled.set(true);
+			return Result.success("");
+		});
+		return isInstalled;
+	}
+
+	@Test
+	public void restartsForWslThenCarriesOnWithoutAskingAgain() {
+		AtomicBoolean isInstalled = this.windowsWithoutDocker(3010, 0);
+		this.person.approvals.addAll(List.of(true, true));
+		assertEquals(OfficeBootstrap.RESTARTING, this.runPublished());
+		assertHeard("Office Assistant then opens again by itself, once you sign in, and carries on. Restart now?");
+		assertTrue(this.computer.ran("shutdown /r /t 5"));
+		assertTrue(this.computer.find("powershell -NoProfile -NonInteractive -Command $ErrorActionPreference = 'Stop'; $path")
+				.describe().contains("RunOnce'; if (-not (Test-Path $key))"), "Keeps what other programs have there");
+		assertFalse(isInstalled.get(), "Docker is installed only once what it needs is there");
+
+		// Opened again after restarting, with nothing more to approve
+		this.person.heard.clear();
+		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
+		assertHeard("Docker is installed.");
+		assertFalse(this.person.heard().contains("ASKED: Install Docker"), this.person.heard());
+	}
+
+	@Test
+	public void restartsOnlyWhenThePersonSays() {
+		this.windowsWithoutDocker(3010);
+		this.person.approvals.addAll(List.of(true, false));
+		assertEquals(OfficeBootstrap.RESTARTING, this.runPublished());
+		assertFalse(this.computer.ran("shutdown"));
+		assertHeard("Restart your computer when you are ready. Office Assistant then opens again by itself");
+	}
+
+	@Test
+	public void restartingAgainDoesNotHelp() {
+		this.windowsWithoutDocker(3010, 3010);
+		this.person.approvals.addAll(List.of(true, true));
+		assertEquals(OfficeBootstrap.RESTARTING, this.runPublished());
+		assertEquals(OfficeBootstrap.FAILED, this.runPublished());
+		assertHeard("The computer needs to restart first");
+		assertEquals(1, this.count("shutdown"));
+	}
+
+	@Test
+	public void saysWhenTheComputerCanNotRunDocker() {
+		AtomicBoolean isInstalled = this.windowsWithoutDocker(2);
+		this.person.approvals.add(true);
+		assertEquals(OfficeBootstrap.FAILED, this.runPublished());
+		assertHeard("a setting called virtualisation is turned off");
+		assertFalse(isInstalled.get(), "Said before Docker is downloaded");
 	}
 
 	@Test

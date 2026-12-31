@@ -184,6 +184,32 @@ public class UserSettings {
 	}
 
 	/**
+	 * Keeps what is being installed as the computer restarts, so the person is
+	 * not asked to approve it again.
+	 *
+	 * @param component Identifier of what is being installed.
+	 */
+	public void carryOnAfterRestart(String component) {
+		this.values.put("carryOn", component);
+		this.save();
+	}
+
+	/**
+	 * Takes whether this was being installed as the computer restarted.
+	 *
+	 * @param component Identifier of what is to be installed.
+	 * @return <code>true</code> if already approved, before restarting.
+	 */
+	public boolean takeCarryOn(String component) {
+		if (!component.equals(this.values.get("carryOn"))) {
+			return false;
+		}
+		this.values.remove("carryOn");
+		this.save();
+		return true;
+	}
+
+	/**
 	 * Determines whether the person said no to an optional tool.
 	 *
 	 * @param group Identifier of the group of tools.

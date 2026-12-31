@@ -119,6 +119,14 @@ public class StepRunner {
 						}
 					}
 					if (!result.isSuccess()) {
+						String status = String.valueOf(result.exitStatus());
+						if (status.equals(String.valueOf(values.get(Step.RESTART)))) {
+							throw new RestartNeeded(what, command.describe(), result, knownCauses);
+						}
+						if (values.get(Step.PROBLEMS) instanceof Map<?, ?> problems
+								&& problems.get(status) instanceof String problem) {
+							throw new StepFailure(what, problem, "", null, knownCauses);
+						}
 						throw new StepFailure(what, "A command did not succeed", command.describe(), result,
 								knownCauses);
 					}

@@ -137,7 +137,7 @@ Published at `https://bootstrap.officefloor.net/configuration.json`, from `site/
 | --- | --- |
 | `tell` | Tells the person something |
 | `download` | Downloads over HTTPS, only from the component's `allowedHosts`, including after redirects, checking a SHA 256 when given. A fault likely to pass, such as a dropped connection or a server briefly unavailable, is tried up to three more times. The file is `{download}` |
-| `run` | Runs a command, in a folder if given. `interactive` lets it use the window, such as an installer asking for a password. `detached` leaves it running |
+| `run` | Runs a command, in a folder if given. `interactive` lets it use the window, such as an installer asking for a password. `detached` leaves it running. `restart` is the exit status saying the computer must restart: on Windows the person is asked, then Office Assistant opens again by itself and runs the steps again. `problems` gives plain words for other exit statuses |
 | `wait` | Waits until a command succeeds or an address answers |
 | `mergeJson` | Merges an entry into a JSON settings file, keeping all else in it |
 
@@ -163,6 +163,8 @@ The page is shown for at least 3 seconds, so the button is always there long eno
 It takes effect after the current step finishes, so nothing is left half done.
 Pressing it before the page opens OfficeAssistant stops the opening, and the choices are shown again.
 If the setup takes longer than 3 seconds, OfficeAssistant opens as soon as it is ready.
+
+**Docker on Windows.** It is installed for one person, which needs no administrator. First the configuration checks virtualisation is on, before Docker is downloaded, and adds or updates WSL 2 if needed. A step ending with its `restart` status has the person asked to restart. Windows then opens Office Assistant again as they sign in, and it carries on without asking to install again. Still needing a restart after one is a failure, so it never asks forever. Docker installed before for everyone is moved to the one person, by Docker's own installer, keeping what is in it. Windows asks for permission for that, and Docker's support for Windows containers is turned off, as its installer moves no other.
 
 **Restarting only when needed.** Each container is labelled with a fingerprint of how it was started. Running again leaves it running if the image and the fingerprint match, and starts it again otherwise, such as after the configuration mounts a new folder.
 
@@ -390,5 +392,4 @@ The page links to the files above.
 | Updating itself, and the signed `latest.json` | Nothing to update until a second release |
 | The `.app` and `.dmg` for Mac, then Windows signing | Windows needs its certificate registered |
 | Windows and Mac steps in the configuration, proven on real computers | As decided: Linux first |
-| Checks for virtualisation, BitLocker and administrator rights | Windows only |
-| Restarting the computer and carrying on | Windows may need it for WSL 2 |
+| Checks for BitLocker | Windows only |

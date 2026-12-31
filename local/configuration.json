@@ -125,17 +125,38 @@
 						],
 						"windows-x64": [
 							{
-								"download": "https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe"
+								"tell": "Windows may ask for your permission, in its own window, to add what Docker needs. Press Yes."
 							},
 							{
 								"run": [
-									"{download}",
-									"install",
-									"--quiet",
-									"--user",
-									"--accept-license",
-									"--backend=wsl-2"
-								]
+									"powershell",
+									"-NoProfile",
+									"-NonInteractive",
+									"-Command",
+									"$ErrorActionPreference = 'Stop'; $version = (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Lxss\\MSI' -ErrorAction SilentlyContinue).Version; $isOn = (Get-CimInstance Win32_ComputerSystem).HypervisorPresent -or ((Get-CimInstance Win32_Processor).VirtualizationFirmwareEnabled -contains $true); if (-not $isOn) { exit 2 }; $platform = (Get-CimInstance Win32_OptionalFeature | Where-Object Name -eq 'VirtualMachinePlatform').InstallState; $isNew = $version -and ([version]$version -ge [version]'2.1.5'); if (-not $isNew -or ($platform -ne 1)) { if ($version -and -not $isNew) { $arguments = '--update' } else { $arguments = '--install --no-distribution' }; $wsl = Start-Process -FilePath 'wsl.exe' -ArgumentList $arguments -Verb RunAs -WindowStyle Hidden -Wait -PassThru; if ($wsl.ExitCode -ne 0) { exit 1 } }; if (@(Get-Service -Name HNS, vmcompute -ErrorAction SilentlyContinue).Count -lt 2) { exit 3010 }; exit 0"
+								],
+								"interactive": true,
+								"restart": 3010,
+								"problems": {
+									"2": "This computer can not run Docker yet, as a setting called virtualisation is turned off. It is turned on in the settings shown as the computer starts, which differ for each make of computer. Your AI can say how for yours."
+								}
+							},
+							{
+								"download": "https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe"
+							},
+							{
+								"tell": "If Docker was installed on this computer before, Windows asks for your permission, in its own window, to bring it up to date. Press Yes. What you have in Docker is kept."
+							},
+							{
+								"run": [
+									"powershell",
+									"-NoProfile",
+									"-NonInteractive",
+									"-Command",
+									"$ErrorActionPreference = 'Stop'; $newest = Get-ChildItem -Filter 'download-*.tmp' | Sort-Object LastWriteTime | Select-Object -Last 1; Copy-Item -LiteralPath $newest.FullName -Destination 'docker-setup.exe'; $path = (Get-Item 'docker-setup.exe').FullName; $arguments = 'install --quiet --user --accept-license --backend=wsl-2'; if (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Docker Desktop') { $move = '$ErrorActionPreference = ''Stop''; $file = ''C:\\ProgramData\\DockerDesktop\\install-settings.json''; if (Test-Path $file) { $settings = Get-Content $file -Raw | ConvertFrom-Json; $settings | Add-Member -Force noWindowsContainers $true; $settings | ConvertTo-Json -Depth 9 | Set-Content $file }; $setup = Start-Process -FilePath ''PATH'' -ArgumentList ''ARGUMENTS'' -Wait -PassThru; exit $setup.ExitCode'.Replace('PATH', $path.Replace([string][char]39, [string][char]39 * 2)).Replace('ARGUMENTS', $arguments); $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($move)); $moved = Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded -Verb RunAs -WindowStyle Hidden -Wait -PassThru; if ($moved.ExitCode -ne 0) { exit $moved.ExitCode } }; if (-not (Test-Path ($env:LOCALAPPDATA + '\\Programs\\DockerDesktop\\resources\\bin\\docker.exe'))) { $setup = Start-Process -FilePath $path -ArgumentList $arguments -NoNewWindow -Wait -PassThru; exit $setup.ExitCode }; exit 0"
+								],
+								"directory": "{home}/.officeassistant/downloads",
+								"interactive": true
 							},
 							{
 								"mergeJson": {
@@ -204,7 +225,7 @@
 					},
 					"knownCauses": [
 						"Docker Desktop needs administrator rights and may ask the person to accept its terms the first time.",
-						"On Windows, Docker Desktop needs WSL 2 and may need a restart of the computer.",
+						"On Windows, Docker Desktop needs WSL 2, which is added first. If the computer needs to restart, restart it, then run Office Assistant again.",
 						"On Linux, the person may need to be added to the docker group, then sign out and in again."
 					]
 				},

@@ -257,6 +257,17 @@ public record Configuration(int version, String minimumBootstrap, String user, S
 		public static final String RUN = "run";
 
 		/**
+		 * Exit status of a command run saying the computer must restart, then the
+		 * steps are run again.
+		 */
+		public static final String RESTART = "restart";
+
+		/**
+		 * Plain words on what is wrong, by exit status of a command run.
+		 */
+		public static final String PROBLEMS = "problems";
+
+		/**
 		 * Waits until a command succeeds or an address answers.
 		 */
 		public static final String WAIT = "wait";
@@ -419,7 +430,19 @@ public record Configuration(int version, String minimumBootstrap, String user, S
 			String type = types.get(0);
 			switch (type) {
 			case Step.TELL, Step.DOWNLOAD -> step.string(type);
-			case Step.RUN -> step.strings(type);
+			case Step.RUN -> {
+				step.strings(type);
+				step.optionalInteger(Step.RESTART, 0);
+				Node problems = step.optionalObject(Step.PROBLEMS);
+				if (problems != null) {
+					for (String status : problems.keys()) {
+						if (!status.matches("\\d+")) {
+							throw new ConfigurationException(problems.path + " must be by exit status, not " + status);
+						}
+						problems.string(status);
+					}
+				}
+			}
 			case Step.WAIT -> {
 				Node wait = step.object(type);
 				if (!wait.keys().contains("command") && !wait.keys().contains("url")) {

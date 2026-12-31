@@ -124,6 +124,28 @@ public class ConfigurationTest {
 	}
 
 	@Test
+	public void windowsCommandsHaveNoDoubleQuotes() throws Exception {
+		for (Path file : List.of(PUBLISHED, LOCAL)) {
+			for (Configuration.ToolGroup group : read(file).tools()) {
+				for (Configuration.Component component : group.options()) {
+					List<Configuration.Step> steps = component.installSteps("windows", "x64");
+					if (steps == null) {
+						continue;
+					}
+					for (Configuration.Step step : steps) {
+						// Java starts a program on Windows without escaping them, so the
+						// program is given a broken command
+						if (step.values().get("run") instanceof List<?> run) {
+							run.forEach((argument) -> assertFalse(String.valueOf(argument).contains("\""),
+									file + " has a double quote in " + argument));
+						}
+					}
+				}
+			}
+		}
+	}
+
+	@Test
 	public void tunesTheRelease() throws Exception {
 		for (Path file : List.of(PUBLISHED, LOCAL, Path.of("e2e/build/configuration.template.json"))) {
 			Configuration.Container officeAssistant = read(file).containers().stream()
