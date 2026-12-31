@@ -124,7 +124,7 @@
 						],
 						"windows-x64": [
 							{
-								"download": "https://desktop.docker.com/win/main/amd64/Docker Desktop Installer.exe"
+								"download": "https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe"
 							},
 							{
 								"run": [

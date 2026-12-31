@@ -1,5 +1,6 @@
 package net.officefloor.bootstrap;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -7,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -94,6 +96,31 @@ public class ConfigurationTest {
 		ConfigurationException failure = assertThrows(ConfigurationException.class, () -> Configuration.read(json));
 		assertTrue(failure.getMessage().contains("https"), failure.getMessage());
 		assertNull(Configuration.read(minimal(tool("{}", "{}"))).terms(), "Terms are optional");
+	}
+
+	@Test
+	public void downloadsHaveValidAddresses() throws Exception {
+		for (Path file : List.of(PUBLISHED, LOCAL)) {
+			List<String> downloads = new ArrayList<>();
+			findDownloads(Json.read(Files.readString(file)), downloads);
+			assertFalse(downloads.isEmpty(), file + " downloads what it installs");
+			for (String download : downloads) {
+				// As the program reads it, so a space must be written %20
+				URI address = assertDoesNotThrow(() -> URI.create(download), file + " downloads " + download);
+				assertEquals("https", address.getScheme(), file + " downloads " + download);
+			}
+		}
+	}
+
+	private static void findDownloads(Object json, List<String> downloads) {
+		if (json instanceof Map<?, ?> map) {
+			if (map.get("download") instanceof String download) {
+				downloads.add(download);
+			}
+			map.values().forEach((value) -> findDownloads(value, downloads));
+		} else if (json instanceof List<?> list) {
+			list.forEach((value) -> findDownloads(value, downloads));
+		}
 	}
 
 	@Test
