@@ -123,6 +123,14 @@ public class StepRunner {
 						if (status.equals(String.valueOf(values.get(Step.RESTART)))) {
 							throw new RestartNeeded(what, command.describe(), result, knownCauses);
 						}
+						if (values.get(Step.GUIDES) instanceof Map<?, ?> guides
+								&& guides.get(status) instanceof Map<?, ?> guide) {
+							// Not knowing the computer still gives the general guide
+							CommandRunner.Result computer = this.commands.run(
+									new Command((List<String>) guide.get("computer"), null, Duration.ofMinutes(1), Mode.CAPTURE));
+							throw new GuideNeeded(what, Guide.create((Map<String, Object>) guide,
+									computer.isSuccess() ? computer.output() : ""), knownCauses);
+						}
 						if (values.get(Step.PROBLEMS) instanceof Map<?, ?> problems
 								&& problems.get(status) instanceof String problem) {
 							throw new StepFailure(what, problem, "", null, knownCauses);

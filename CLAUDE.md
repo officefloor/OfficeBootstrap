@@ -50,7 +50,7 @@ Image tags are pinned, so every person gets the same versions. Moving to a new v
 | --- | --- |
 | `tell` | Tells the person something |
 | `download` | Downloads over HTTPS, only from the component's `allowedHosts`, including after redirects, checking a SHA 256 when given. A fault likely to pass, such as a dropped connection or a server briefly unavailable, is tried up to three more times. The file is `{download}` |
-| `run` | Runs a command, in a folder if given. `interactive` lets it use the window. `detached` leaves it running. `restart` is the exit status saying the computer must restart: on Windows the person is asked, then Office Assistant opens again by itself and runs the steps again. `problems` gives plain words for other exit statuses |
+| `run` | Runs a command, in a folder if given. `interactive` lets it use the window. `detached` leaves it running. `restart` is the exit status saying the computer must restart: on Windows the person is asked, then Office Assistant opens again by itself and runs the steps again. `problems` gives plain words for other exit statuses. `guides` gives, by exit status, what the person changes in the settings shown as their computer starts, with steps for each make and for each processor, and a general one. `computer` is the command saying the make, then the processor. The page has a button restarting into those settings |
 | `wait` | Waits until a command succeeds or an address answers |
 | `mergeJson` | Merges an entry into a JSON settings file, keeping all else in it |
 

@@ -57,9 +57,9 @@ On Linux a stand in `xdg-open` lets Playwright's browser show the setup page, as
 | `no-wsl` | WSL is added, then Office Assistant runs |
 | `docker-for-everyone` | A damaged Docker installed for everyone is moved to the person, keeping its image, volume and container, then Office Assistant runs |
 | `not-administrator` | A person whose account is not an administrator gets Docker for themselves, then Office Assistant runs. xpra is there already, as nobody can type an administrator's password |
-| `stops` | Virtualisation being off is said before anything is downloaded. Permission not given installs nothing, and gives the message for the AI |
+| `stops` | Virtualisation being off shows how to turn it on, before anything is downloaded. Permission not given installs nothing, and gives the message for the AI |
 
-A restart being needed, and virtualisation being off, are given to the check in the configuration in place of what Windows says, as GitHub's computers have neither. Not tried: a real restart, Windows' own permission box, and a computer on which Windows' part of WSL was never turned on.
+A restart being needed, and virtualisation being off, are given to the check in the configuration in place of what Windows says, as GitHub's computers have neither. Not tried: a real restart, restarting into the computer's own settings, Windows' own permission box, and a computer on which Windows' part of WSL was never turned on.
 
 ## Build
 

@@ -268,6 +268,12 @@ public record Configuration(int version, String minimumBootstrap, String user, S
 		public static final String PROBLEMS = "problems";
 
 		/**
+		 * What the person changes in their computer's own settings, by exit status
+		 * of a command run.
+		 */
+		public static final String GUIDES = "guides";
+
+		/**
 		 * Waits until a command succeeds or an address answers.
 		 */
 		public static final String WAIT = "wait";
@@ -442,6 +448,15 @@ public record Configuration(int version, String minimumBootstrap, String user, S
 						problems.string(status);
 					}
 				}
+				Node guides = step.optionalObject(Step.GUIDES);
+				if (guides != null) {
+					for (String status : guides.keys()) {
+						if (!status.matches("\\d+")) {
+							throw new ConfigurationException(guides.path + " must be by exit status, not " + status);
+						}
+						checkGuide(guides.object(status));
+					}
+				}
 			}
 			case Step.WAIT -> {
 				Node wait = step.object(type);
@@ -460,6 +475,28 @@ public record Configuration(int version, String minimumBootstrap, String user, S
 			steps.add(new Step(type, step.map()));
 		}
 		return steps;
+	}
+
+	/**
+	 * Checks a {@link Guide}, so it is never found wrong in front of the person.
+	 */
+	private static void checkGuide(Node guide) {
+		guide.string("title");
+		guide.strings("text");
+		guide.strings("computer");
+		List<Node> pages = new ArrayList<>(guide.objects("makes"));
+		pages.forEach((make) -> make.strings("startsWith"));
+		pages.add(guide.object("otherwise"));
+		for (Node page : pages) {
+			page.string("name");
+			page.strings("steps");
+			page.string("key");
+			if (!page.string("link").startsWith("https://")) {
+				throw new ConfigurationException(page.path + ".link must be an https address");
+			}
+			Node setting = page.object("setting");
+			setting.keys().forEach(setting::string);
+		}
 	}
 
 	/**

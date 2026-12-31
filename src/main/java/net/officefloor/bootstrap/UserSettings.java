@@ -210,6 +210,33 @@ public class UserSettings {
 	}
 
 	/**
+	 * Keeps that the person approved installing something, as they change one of
+	 * their computer's settings first. Unlike {@link #carryOnAfterRestart(String)},
+	 * the computer may still need to restart after it.
+	 *
+	 * @param component Identifier of what is being installed.
+	 */
+	public void keepApproved(String component) {
+		this.values.put("approved", component);
+		this.save();
+	}
+
+	/**
+	 * Takes whether the person approved this before changing a setting.
+	 *
+	 * @param component Identifier of what is to be installed.
+	 * @return <code>true</code> if already approved.
+	 */
+	public boolean takeApproved(String component) {
+		if (!component.equals(this.values.get("approved"))) {
+			return false;
+		}
+		this.values.remove("approved");
+		this.save();
+		return true;
+	}
+
+	/**
 	 * Determines whether the person said no to an optional tool.
 	 *
 	 * @param group Identifier of the group of tools.

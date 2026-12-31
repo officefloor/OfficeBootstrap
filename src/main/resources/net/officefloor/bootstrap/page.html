@@ -61,6 +61,11 @@
 		.question p { margin: 0 0 1rem; font-weight: 600; }
 		.question p.terms { font-weight: normal; }
 		.question a { color: var(--accent); }
+		#guide p { font-weight: normal; margin: 0 0 0.75rem; }
+		#guide h2 { font-size: 1.15rem; margin: 1rem 0 0.5rem; }
+		#guide ol { margin: 0 0 1rem; padding-left: 1.5rem; display: grid; gap: 0.5rem; }
+		#guide a { overflow-wrap: anywhere; }
+		#guide .notice { border: 3px solid var(--accent); border-radius: 8px; padding: 0.75rem; font-weight: 600; }
 		.choices { display: grid; gap: 0.5rem; }
 		.choices h2 { font-size: 1rem; margin: 0.5rem 0 0; }
 		.choices h2:first-child { margin-top: 0; }
@@ -127,6 +132,13 @@
 
 	<section class="card question" id="question" hidden aria-live="polite">
 		<p id="question-text"></p>
+		<div id="guide" hidden>
+			<p class="notice" id="guide-notice" role="alert"></p>
+			<div id="guide-text"></div>
+			<h2 id="guide-make"></h2>
+			<ol id="guide-steps"></ol>
+			<p>More help: <a id="guide-link" target="_blank" rel="noopener noreferrer"></a></p>
+		</div>
 		<p id="question-link" hidden><a id="terms-link" target="_blank" rel="noopener noreferrer">Read the full terms</a></p>
 		<div class="buttons" id="approve-buttons">
 			<button class="primary" id="yes">Yes</button>
@@ -268,8 +280,9 @@
 		if (waiting && question.id !== shownId) {
 			shownId = question.id;
 			const isAgree = question.kind === 'agree';
+			const isGuide = question.kind === 'guide';
 			const text = document.getElementById('question-text');
-			text.textContent = question.kind === 'choose' ? question.title : question.text;
+			text.textContent = question.kind === 'choose' || isGuide ? question.title : question.text;
 			text.classList.toggle('terms', isAgree);
 			const link = document.getElementById('terms-link');
 			if (isAgree && /^https:\/\//.test(question.link)) {
@@ -279,8 +292,25 @@
 				link.removeAttribute('href');
 				show('question-link', false);
 			}
-			document.getElementById('yes').textContent = isAgree ? 'I agree' : 'Yes';
-			show('approve-buttons', question.kind === 'approve' || isAgree);
+			document.getElementById('yes').textContent = isGuide ? question.action : isAgree ? 'I agree' : 'Yes';
+			document.getElementById('no').textContent = isGuide ? 'Not now' : 'No';
+			show('approve-buttons', question.kind === 'approve' || isAgree || isGuide);
+			if (isGuide) {
+				const fill = (id, tag, texts) => document.getElementById(id).replaceChildren(...texts.map((text) => {
+					const item = document.createElement(tag);
+					item.textContent = text;
+					return item;
+				}));
+				document.getElementById('guide-notice').textContent = question.notice;
+				show('guide-notice', !!question.notice);
+				fill('guide-text', 'p', question.paragraphs);
+				document.getElementById('guide-make').textContent = question.make;
+				fill('guide-steps', 'li', question.steps);
+				const help = document.getElementById('guide-link');
+				help.href = question.link;
+				help.textContent = question.link;
+			}
+			show('guide', isGuide);
 			const choices = document.getElementById('choices');
 			choices.replaceChildren();
 			if (question.kind === 'choose') {

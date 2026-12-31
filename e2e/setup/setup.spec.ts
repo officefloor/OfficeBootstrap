@@ -46,7 +46,7 @@ class Home {
 
 	readonly config = join(this.folder, 'configuration.json');
 
-	constructor(readonly ports: Ports, sha256 = LICENSE_SHA256) {
+	constructor(readonly ports: Ports, sha256 = LICENSE_SHA256, firstStep?: object) {
 
 		// The stand ins the configuration installs from
 		mkdirSync(join(this.folder, 'standins'));
@@ -81,6 +81,13 @@ class Home {
 			.replaceAll('__XPRA_PORT__', String(ports.xpra))
 			.replaceAll('__AI_XPRA_PORT__', String(ports.aiXpra))
 			.replaceAll('__SHA256__', sha256));
+		if (firstStep) {
+			const configuration = JSON.parse(readFileSync(this.config, 'utf8'));
+			for (const steps of Object.values(configuration.tools[0].options[0].install) as object[][]) {
+				steps.unshift(firstStep);
+			}
+			writeFileSync(this.config, JSON.stringify(configuration));
+		}
 		signConfiguration(this.config);
 	}
 
@@ -285,6 +292,48 @@ test.describe('starting three times in one home', () => {
 		expect(await run.ended(BROWSER_ENDS)).toBe(0);
 		expect(home.started().at(-1)).toBe('standin/first-ai:1');
 	});
+});
+
+test.describe('changing a setting of the computer first', () => {
+
+	let home: Home | undefined;
+
+	test.afterEach(() => home?.remove());
+
+	// The published guide, for each make. Restart is never pressed, as it would restart this computer
+	for (const { said, make, setting } of [
+		{ said: 'HP\nGenuineIntel', make: 'On an HP computer', setting: 'Virtualization Technology (VTx)' },
+		{ said: 'System manufacturer\nAuthenticAMD', make: 'On your computer', setting: 'SVM Mode' }
+	]) {
+		test(`${make.toLowerCase()} the person is shown how`, async ({ page }) => {
+			const published = JSON.parse(readFileSync(join(here, '..', '..', 'site', 'configuration.json'), 'utf8'));
+			const guide = published.tools.flatMap((group: any) => group.options)
+				.flatMap((option: any) => option.install?.['windows-x64'] ?? []).find((step: any) => step.guides).guides['2'];
+			home = new Home(await ports(), undefined, {
+				run: ['node', '-e', 'process.exit(2)'],
+				guides: { 2: { ...guide, computer: ['node', '-e', `console.log(${JSON.stringify(said).replaceAll('"', "'")})`] } }
+			});
+			const run = home.run();
+			await page.goto(await run.setupPage());
+			await page.getByRole('button', { name: 'I agree' }).click(STARTING);
+			await page.locator('#choices button', { hasText: 'Second AI' }).click(STARTING);
+			await page.getByRole('button', { name: 'Yes', exact: true }).click(STARTING);
+
+			await expect(page.locator('#question-text')).toHaveText(guide.title, STARTING);
+			await onlyTheQuestion(page);
+			await expect(page.locator('#guide-text')).toContainText('Take a photo of this page');
+			await expect(page.locator('#guide-make')).toHaveText(make);
+			await expect(page.locator('#guide-steps')).toContainText(setting);
+			await expect(page.locator('#guide-link')).toHaveAttribute('href', /^https:/);
+			await expect(page.locator('#guide-notice')).toBeHidden();
+			await expect(page.getByRole('button', { name: 'Restart and open the settings' })).toBeVisible();
+			await page.screenshot({ path: test.info().outputPath('guide.png'), fullPage: true });
+			await page.getByRole('button', { name: 'Not now' }).click();
+			await expect(page.locator('#activity')).toContainText('Change the setting when you are ready.');
+			expect(await run.ended(BROWSER_ENDS)).toBe(2);
+			expect(existsSync(join(home.folder, 'bin', 'engine.mjs'))).toBe(false);
+		});
+	}
 });
 
 test.describe('setting up in the console', () => {

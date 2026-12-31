@@ -53,6 +53,30 @@ public interface Person {
 	}
 
 	/**
+	 * Shows the person what to change in their computer's own settings, and asks
+	 * whether to restart into them.
+	 *
+	 * @param guide  {@link Guide}.
+	 * @param notice Why it is shown again, in plain words, or empty.
+	 * @param action What saying yes does, such as "Restart and open the settings".
+	 * @return <code>true</code> to do it.
+	 */
+	default boolean guide(Guide guide, String notice, String action) {
+		this.tell("");
+		if (!notice.isEmpty()) {
+			this.tell(notice);
+		}
+		this.tell(guide.title());
+		guide.text().forEach(this::tell);
+		this.tell(guide.make() + ":");
+		for (int i = 0; i < guide.steps().size(); i++) {
+			this.tell("  " + (i + 1) + ". " + guide.steps().get(i));
+		}
+		this.tell("More help is at " + guide.link());
+		return this.approve(action + "?");
+	}
+
+	/**
 	 * Asks the person to choose one of several options.
 	 *
 	 * @param title   Title of the choice.

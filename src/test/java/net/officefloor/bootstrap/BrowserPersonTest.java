@@ -153,6 +153,21 @@ public class BrowserPersonTest {
 	}
 
 	@Test
+	public void guide() throws Exception {
+		Guide guide = new Guide("Turn it on", List.of("Take a photo."), "On this computer", List.of("Find it.", "Save."),
+				"https://example.com/help", "F2");
+		CompletableFuture<Boolean> restart = CompletableFuture
+				.supplyAsync(() -> this.person.guide(guide, "Press Yes.", "Restart"));
+		Map<?, ?> question = this.waitForQuestion();
+		assertEquals("guide", question.get("kind"));
+		assertEquals("Press Yes.", question.get("notice"));
+		assertEquals(List.of("Find it.", "Save."), question.get("steps"));
+		assertEquals("Restart", question.get("action"));
+		assertEquals(204, this.answer("{\"id\": " + question.get("id") + ", \"answer\": true}", this.origin()));
+		assertTrue(restart.get(5, TimeUnit.SECONDS));
+	}
+
+	@Test
 	public void choose() throws Exception {
 		CompletableFuture<Integer> chosen = CompletableFuture
 				.supplyAsync(() -> this.person.choose("Choose your AI", 

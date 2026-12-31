@@ -516,13 +516,74 @@ public class OfficeBootstrapTest {
 		assertEquals(1, this.count("shutdown"));
 	}
 
+	/**
+	 * Start of the command asking the computer its make and processor.
+	 */
+	private static final String COMPUTER = "powershell -NoProfile -NonInteractive -Command (Get-CimInstance Win32_ComputerSystem)";
+
+	/**
+	 * Start of the command restarting into the computer's settings.
+	 */
+	private static final String OPEN_SETTINGS = "powershell -NoProfile -NonInteractive -Command $ErrorActionPreference = 'Stop'; try { $restart";
+
 	@Test
-	public void saysWhenTheComputerCanNotRunDocker() {
-		AtomicBoolean isInstalled = this.windowsWithoutDocker(2);
+	public void guidesToTurnOnVirtualisationThenCarriesOn() {
+		// Off, then on but WSL needs a restart of its own, then ready
+		AtomicBoolean isInstalled = this.windowsWithoutDocker(2, 3010, 0);
+		this.computer.answer(COMPUTER, () -> Result.success("HP\r\nAuthenticAMD\r\n"));
+		this.computer.succeed(OPEN_SETTINGS);
+		this.person.approvals.addAll(List.of(true, true));
+		assertEquals(OfficeBootstrap.RESTARTING, this.runPublished());
+		assertHeard("On an HP computer:");
+		assertHeard("Find Virtualization Technology, or SVM Mode.");
+		assertHeard("ASKED: Restart and open the settings?");
+		assertTrue(this.computer.find(OPEN_SETTINGS).describe().contains("'/r', '/fw'"));
+		assertFalse(isInstalled.get(), "Before Docker is downloaded");
+
+		// The restart after it is still asked for, with nothing approved again
+		this.person.heard.clear();
 		this.person.approvals.add(true);
-		assertEquals(OfficeBootstrap.FAILED, this.runPublished());
-		assertHeard("a setting called virtualisation is turned off");
-		assertFalse(isInstalled.get(), "Said before Docker is downloaded");
+		assertEquals(OfficeBootstrap.RESTARTING, this.runPublished());
+		assertHeard("Restart now?");
+		assertFalse(this.person.heard().contains("ASKED: Install Docker"), this.person.heard());
+		assertEquals(OfficeBootstrap.SUCCESS, this.runPublished());
+		assertHeard("Docker is installed.");
+	}
+
+	@Test
+	public void guidesAgainWhenTheSettingIsStillOff() {
+		this.windowsWithoutDocker(2, 2);
+		this.computer.answer(COMPUTER, () -> Result.success("LENOVO\r\nGenuineIntel"));
+		this.computer.succeed(OPEN_SETTINGS);
+		this.person.approvals.addAll(List.of(true, true));
+		assertEquals(OfficeBootstrap.RESTARTING, this.runPublished());
+		this.person.heard.clear();
+		assertEquals(OfficeBootstrap.NOT_APPROVED, this.runPublished());
+		assertHeard("On a Lenovo computer:");
+		assertHeard("Change the setting when you are ready.");
+		assertEquals(1, this.count(OPEN_SETTINGS), "Not now restarts nothing");
+	}
+
+	@Test
+	public void guidesWithoutKnowingTheComputer() {
+		this.windowsWithoutDocker(2);
+		this.person.approvals.add(true);
+		assertEquals(OfficeBootstrap.NOT_APPROVED, this.runPublished());
+		assertHeard("On your computer:");
+		assertHeard("Find Intel Virtualization Technology, Intel VT-x or VMX, or SVM Mode, SVM or AMD-V.");
+	}
+
+	@Test
+	public void asksForPermissionAgainThenOpensTheSettingsByKey() {
+		this.windowsWithoutDocker(2);
+		this.computer.answer(COMPUTER, () -> Result.success("Dell Inc.\r\nGenuineIntel"));
+		java.util.Iterator<Integer> statuses = List.of(1223, 203).iterator();
+		this.computer.answer(OPEN_SETTINGS, () -> new Result(statuses.next(), "", ""));
+		this.person.approvals.addAll(List.of(true, true, true, true));
+		assertEquals(OfficeBootstrap.RESTARTING, this.runPublished());
+		assertHeard("Windows was not given permission. Press the button again");
+		assertHeard("1. As soon as your computer turns off and starts again, press F2 again and again");
+		assertTrue(this.computer.ran("shutdown /r /t 5"));
 	}
 
 	@Test

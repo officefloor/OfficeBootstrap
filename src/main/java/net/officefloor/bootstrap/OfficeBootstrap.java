@@ -202,6 +202,11 @@ public class OfficeBootstrap {
 	}
 
 	/**
+	 * Exit status of a command Windows was not given permission to run.
+	 */
+	private static final int NO_PERMISSION = 1223;
+
+	/**
 	 * File holding the address of the setup's page while it runs, so running the
 	 * program again shows that page instead of starting twice.
 	 */
@@ -353,6 +358,8 @@ public class OfficeBootstrap {
 					this.person.tell("Nothing more was changed. Run Office Assistant again whenever you are ready.");
 					this.progress("The setup has stopped.");
 					return NOT_APPROVED;
+				} catch (GuideNeeded ex) {
+					return this.openSettings(ex.getGuide());
 				} catch (RestartNeeded ex) {
 					if (ex.isAsking()) {
 						this.restart();
@@ -487,10 +494,11 @@ public class OfficeBootstrap {
 	}
 
 	/**
-	 * Restarts the computer once the person says so, having Windows open Office
-	 * Assistant again as they sign in, to carry on.
+	 * Has Windows open Office Assistant again as the person next signs in.
+	 *
+	 * @return What happens after restarting, in plain words.
 	 */
-	private void restart() {
+	private String openAgainAfterRestart() {
 		// By its process, so nothing in its path is read as part of the command
 		CommandRunner.Result opensAgain = this.environment.commands().run(Duration.ofMinutes(1), "powershell",
 				"-NoProfile", "-NonInteractive", "-Command",
@@ -499,9 +507,16 @@ public class OfficeBootstrap {
 						// Only when missing, as making it again would lose what others keep in it
 						+ "if (-not (Test-Path $key)) { New-Item -Path $key | Out-Null }; "
 						+ "Set-ItemProperty -Path $key -Name 'OfficeAssistant' -Value ([char]34 + $path + [char]34)");
-		String after = opensAgain.isSuccess()
+		return opensAgain.isSuccess()
 				? "Office Assistant then opens again by itself, once you sign in, and carries on."
 				: "Then run Office Assistant again, and it carries on.";
+	}
+
+	/**
+	 * Restarts the computer once the person says so, to carry on after it.
+	 */
+	private void restart() {
+		String after = this.openAgainAfterRestart();
 		this.person.heading("Your computer needs to restart");
 		boolean isNow = this.person.approve("Your computer needs to restart to finish setting up. "
 				+ "Save anything you have open first. " + after + " Restart now?");
@@ -514,6 +529,61 @@ public class OfficeBootstrap {
 			this.progress("Restart your computer when you are ready. " + after);
 		}
 		this.person.tell(this.progressActivity);
+	}
+
+	/**
+	 * Shows the person what to change in their computer's own settings, then
+	 * restarts into them once they say so.
+	 *
+	 * @param guide {@link Guide}.
+	 * @return Exit status.
+	 */
+	private int openSettings(Guide guide) {
+		String after = this.openAgainAfterRestart();
+		this.person.heading("One setting to change first");
+		String notice = "";
+		Guide shown = guide;
+		boolean isByKey = false;
+		while (this.person.guide(shown, notice, isByKey ? "Restart now" : "Restart and open the settings")) {
+			CommandRunner.Result result;
+			if (isByKey) {
+				result = this.environment.commands().run(Duration.ofMinutes(1), "shutdown", "/r", "/t", "5");
+			} else {
+				// Windows opens them only for an administrator
+				this.progress("Asking Windows to open the settings");
+				this.person.lookElsewhere("Windows asks for your permission to restart into the settings. Press Yes. "
+						+ "It may be hidden behind this window, or a flashing icon at the bottom of your screen.");
+				try {
+					result = this.environment.commands().run(Duration.ofMinutes(10), "powershell", "-NoProfile",
+							"-NonInteractive", "-Command",
+							"$ErrorActionPreference = 'Stop'; try { $restart = Start-Process -FilePath 'shutdown.exe' "
+									+ "-ArgumentList '/r', '/fw', '/t', '5' -Verb RunAs -WindowStyle Hidden -Wait -PassThru } "
+									+ "catch { exit " + NO_PERMISSION + " }; exit $restart.ExitCode");
+				} finally {
+					this.person.lookElsewhere("");
+				}
+			}
+			if (result.isSuccess()) {
+				this.person.heading("Restarting your computer");
+				this.progress("Restarting your computer. " + after);
+				this.person.tell(this.progressActivity);
+				return RESTARTING;
+			}
+			if (isByKey) {
+				notice = "Your computer did not restart. Restart it yourself, from the Start menu.";
+			} else if (result.exitStatus() == NO_PERMISSION) {
+				notice = "Windows was not given permission. Press the button again, then press Yes when Windows asks.";
+			} else {
+				notice = "Windows can not open the settings on this computer, so a key opens them instead. "
+						+ "The first step now says which.";
+				shown = guide.byKey();
+				isByKey = true;
+			}
+		}
+		this.person.heading("Office Assistant is not set up yet");
+		this.progress("Change the setting when you are ready. " + after);
+		this.person.tell(this.progressActivity);
+		return NOT_APPROVED;
 	}
 
 	/**
@@ -792,7 +862,8 @@ public class OfficeBootstrap {
 		String cost = component.cost().isEmpty() ? "" : " " + component.cost();
 		this.person.heading("Installing what Office Assistant needs");
 		boolean isCarryingOn = settings.takeCarryOn(component.id());
-		if (!isCarryingOn && !this.person.approve("Install " + component.name() + " now?" + cost)) {
+		boolean isApproved = settings.takeApproved(component.id());
+		if (!isCarryingOn && !isApproved && !this.person.approve("Install " + component.name() + " now?" + cost)) {
 			throw new NotApproved(component.name() + " was not installed.");
 		}
 		this.person.tell("Installing " + component.name() + ".");
@@ -801,6 +872,9 @@ public class OfficeBootstrap {
 				this.expand(placeholders, component.programs().get(0)));
 		try {
 			this.steps.run(what, installSteps, stepPlaceholders, component.allowedHosts(), component.knownCauses());
+		} catch (GuideNeeded ex) {
+			settings.keepApproved(component.id());
+			throw ex;
 		} catch (RestartNeeded ex) {
 			// Restarting again would not help, so say what is wrong
 			if (isCarryingOn || !"windows".equals(this.environment.system())) {

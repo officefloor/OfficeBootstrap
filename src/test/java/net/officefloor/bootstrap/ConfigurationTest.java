@@ -149,6 +149,31 @@ public class ConfigurationTest {
 	}
 
 	@Test
+	@SuppressWarnings("unchecked")
+	public void guidesEachMakeToVirtualisation() throws Exception {
+		for (Path file : List.of(PUBLISHED, LOCAL)) {
+			Map<String, Object> guide = read(file).tools().stream().flatMap((group) -> group.options().stream())
+					.map((component) -> component.installSteps("windows", "x64")).filter(java.util.Objects::nonNull)
+					.flatMap(List::stream).map((step) -> (Map<String, Object>) step.values().get("guides"))
+					.filter(java.util.Objects::nonNull).map((guides) -> (Map<String, Object>) guides.get("2")).findFirst()
+					.orElseThrow();
+			// As Windows gives each make
+			Map<String, String> makes = Map.of("HP", "HP", "Hewlett-Packard", "HP", "Dell Inc.", "Dell", "LENOVO", "Lenovo",
+					"ASUSTeK COMPUTER INC.", "ASUS", "Acer", "Acer", "Micro-Star International Co., Ltd.", "your", "", "your");
+			makes.forEach((said, name) -> {
+				for (String processor : List.of("GenuineIntel", "AuthenticAMD")) {
+					Guide shown = Guide.create(guide, said + "\r\n" + processor);
+					assertTrue(shown.make().contains(name), said + " is shown " + shown.make());
+					String steps = String.join(" ", shown.steps());
+					assertFalse(steps.contains("{"), steps);
+					assertEquals(processor.contains("AMD"), steps.contains("SVM") || steps.contains("AMD"), steps);
+				}
+			});
+			assertFalse(String.join("", (List<String>) guide.get("computer")).contains("\""), "Broken on Windows");
+		}
+	}
+
+	@Test
 	public void tunesTheRelease() throws Exception {
 		for (Path file : List.of(PUBLISHED, LOCAL, Path.of("e2e/build/configuration.template.json"))) {
 			Configuration.Container officeAssistant = read(file).containers().stream()

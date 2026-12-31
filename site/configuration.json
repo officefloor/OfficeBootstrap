@@ -141,6 +141,140 @@
 								"problems": {
 									"2": "This computer can not run Docker yet, as a setting called virtualisation is turned off. It is turned on in the settings shown as the computer starts, which differ for each make of computer. Your AI can say how for yours.",
 									"1223": "Windows was not given permission to install what Office Assistant needs. Run Office Assistant again, and press Yes when Windows asks."
+								},
+								"guides": {
+									"2": {
+										"title": "Turn on one setting, called virtualisation",
+										"text": [
+											"Docker, which runs Office Assistant, needs a setting that is turned off on this computer. Only you can turn it on, in the settings your computer shows before Windows starts. It is safe to turn on, and costs nothing.",
+											"Take a photo of this page with your phone first, as you can not see it while you change the setting.",
+											"Change only this setting. Save anything you have open before you restart.",
+											"If Windows asks for a BitLocker recovery key afterwards, it is at https://aka.ms/myrecoverykey, signed in with the Microsoft account you use on this computer."
+										],
+										"computer": [
+											"powershell",
+											"-NoProfile",
+											"-NonInteractive",
+											"-Command",
+											"(Get-CimInstance Win32_ComputerSystem).Manufacturer; @(Get-CimInstance Win32_Processor)[0].Manufacturer"
+										],
+										"makes": [
+											{
+												"name": "On an HP computer",
+												"startsWith": [
+													"HP",
+													"Hewlett-Packard"
+												],
+												"setting": {
+													"Intel": "Virtualization Technology, or Virtualization Technology (VTx)",
+													"AMD": "Virtualization Technology, or SVM Mode"
+												},
+												"steps": [
+													"Move with the arrow keys, and press Enter to open or change something. The mouse may not work here.",
+													"Open the Configuration tab. If there is none, open Advanced, then System Options, or look under Security.",
+													"Find {setting}. Change it to Enabled, or tick its box.",
+													"Press F10 to save, and choose Yes if asked. Your computer then starts as usual.",
+													"Can't find it? Choose Exit without saving, and see the help below for your model."
+												],
+												"link": "https://support.hp.com/us-en/document/ish_5637142-5637191-16",
+												"key": "F10"
+											},
+											{
+												"name": "On a Dell computer",
+												"startsWith": [
+													"Dell",
+													"Alienware"
+												],
+												"setting": {
+													"Intel": "Virtualization, or Intel Virtualization Technology",
+													"AMD": "Virtualization, or SVM Mode"
+												},
+												"steps": [
+													"Move with the arrow keys, and press Enter to open or change something. The mouse may not work here.",
+													"Open Virtualization Support. If there is none, open Advanced. On a computer from 2025 or later, hold Ctrl and Alt and press S if you can not see it.",
+													"Find {setting}. Change it to Enabled, or On.",
+													"Choose Apply or Save, then Exit. Your computer then starts as usual.",
+													"Can't find it? Choose Exit without saving, and see the help below for your model."
+												],
+												"link": "https://www.dell.com/support/kbdoc/000195978/",
+												"key": "F2"
+											},
+											{
+												"name": "On a Lenovo computer",
+												"startsWith": [
+													"Lenovo"
+												],
+												"setting": {
+													"Intel": "Intel Virtualization Technology",
+													"AMD": "AMD V Technology, or AMD Secure Virtual Machine"
+												},
+												"steps": [
+													"Move with the arrow keys, and press Enter to open or change something. The mouse may not work here.",
+													"On a ThinkPad, open Security, then Virtualization. On another laptop, open Configuration. On a desktop, open Advanced, then CPU Setup.",
+													"Find {setting}. Change it to Enabled, or On.",
+													"Press F10 to save, and choose Yes if asked. Your computer then starts as usual.",
+													"Can't find it? Choose Exit without saving, and see the help below for your model."
+												],
+												"link": "https://support.lenovo.com/solutions/ht500006",
+												"key": "F1, or F2 on a laptop that is not a ThinkPad,"
+											},
+											{
+												"name": "On an ASUS computer",
+												"startsWith": [
+													"ASUS"
+												],
+												"setting": {
+													"Intel": "Intel Virtualization Technology, or Intel (VMX) Virtualization Technology",
+													"AMD": "SVM Mode"
+												},
+												"steps": [
+													"Move with the arrow keys, and press Enter to open or change something. The mouse may not work here.",
+													"Press F7 to open Advanced Mode, if it is offered.",
+													"Open Advanced, then CPU Configuration if you see it.",
+													"Find {setting}. Change it to Enabled.",
+													"Press F10 to save, and choose Yes if asked. Your computer then starts as usual.",
+													"Can't find it? Choose Exit without saving, and see the help below for your model."
+												],
+												"link": "https://www.asus.com/support/FAQ/1043181",
+												"key": "F2, or Delete on a desktop,"
+											},
+											{
+												"name": "On an Acer computer",
+												"startsWith": [
+													"Acer"
+												],
+												"setting": {
+													"Intel": "Intel VTX, or Intel Virtualization Technology",
+													"AMD": "AMD-SVM, or SVM Mode"
+												},
+												"steps": [
+													"Move with the arrow keys, and press Enter to open or change something. The mouse may not work here.",
+													"Open Advanced. If you can not see the setting there, hold Ctrl and press S, or look under Main.",
+													"Find {setting}. Change it to Enabled.",
+													"Press F10 to save, and choose Yes if asked. Your computer then starts as usual.",
+													"Can't find it? Choose Exit without saving, and see the help below for your model."
+												],
+												"link": "https://community.acer.com/kb/articles/14750",
+												"key": "F2"
+											}
+										],
+										"otherwise": {
+											"name": "On your computer",
+											"setting": {
+												"Intel": "Intel Virtualization Technology, Intel VT-x or VMX",
+												"AMD": "SVM Mode, SVM or AMD-V"
+											},
+											"steps": [
+												"Move with the arrow keys, and press Enter to open or change something. The mouse may not work here.",
+												"Look under Advanced, Configuration, Security or CPU. Some computers show these only after you choose Advanced Mode.",
+												"Find {setting}. Change it to Enabled.",
+												"Choose Save and Exit, which is often F10. Your computer then starts as usual.",
+												"Can't find it? Choose Exit without saving, and see the help below for your model."
+											],
+											"link": "https://support.microsoft.com/windows/enable-virtualization-on-windows-c5578302-6e43-4b4b-a449-8ced115f58e1",
+											"key": "F2 or Delete"
+										}
+									}
 								}
 							},
 							{

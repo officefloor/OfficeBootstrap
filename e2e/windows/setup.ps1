@@ -185,9 +185,17 @@ switch ($Scenario) {
 	}
 	'stops' {
 		Write-Configuration 'off' (Get-Seeing 'function Get-CimInstance { [pscustomobject]@{ HypervisorPresent = $false; VirtualizationFirmwareEnabled = $false } };')
-		Invoke-Program 'off' @('yes', '1', 'yes')
-		Check 'it stops' ($script:status -eq 1)
-		Check 'it says virtualisation is off' ($script:said.Contains('virtualisation is turned off'))
+		Invoke-Program 'off' @('yes', '1', 'yes', 'no')
+		# Publishing the configuration tests the newest program released, which may be
+		# from before the guide, so says only what is wrong
+		if ($script:said -match 'Office Assistant 0\.2\.[012]\s') {
+			Check 'it stops' ($script:status -eq 1)
+			Check 'it says virtualisation is off' ($script:said.Contains('virtualisation is turned off'))
+		} else {
+			Check 'it stops, as the person said not now' ($script:status -eq 2)
+			Check 'it shows how to turn virtualisation on' ($script:said.Contains('called virtualisation') -and $script:said.Contains('On your computer:'))
+			Check 'it offers to restart into the settings' ($script:said.Contains('Restart and open the settings?'))
+		}
 		Check 'nothing is downloaded first' (-not (Test-Path "$HOME\.officeassistant\downloads\download-*.tmp"))
 
 		# Moving Docker needs permission, which Windows is told to refuse this person
