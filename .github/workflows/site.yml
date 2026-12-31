@@ -8,8 +8,9 @@
 # upgrades every person on their next start, so it is a planned upgrade, monthly
 # or quarterly, never every merge. See Upgrading people in docs/design.md.
 #
-# The configuration is checked by the program's own tests, and every image it
-# pins must be released, before it is published.
+# The configuration is checked by the program's own tests, every image it pins
+# must be released, and the newest program released must set up Windows with it,
+# before it is published.
 #
 # It is published for the current generation of the configuration's key, at
 # <generation>/configuration.json, signed with that generation's private key in
@@ -60,9 +61,19 @@ jobs:
       - name: Test the program against it
         run: mvn -B test
 
+  # With the newest program released, as that is what people follow it with
+  windows-setup:
+    name: Windows setup
+    needs: check
+    uses: ./.github/workflows/windows-setup.yml
+    with:
+      released: true
+      generation: ${{ vars.CONFIGURATION_GENERATION }}
+    secrets: inherit
+
   publish:
     name: Publish
-    needs: check
+    needs: [ check, windows-setup ]
     runs-on: ubuntu-latest
     permissions:
       contents: write

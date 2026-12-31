@@ -1,0 +1,73 @@
+# Runs the whole setup on real Windows computers, with the real Docker and xpra,
+# from each scenario a person may start from. See e2e/windows/setup.ps1.
+#
+#   Called by build.yml: the program just built, so also before a release.
+#   Called by site.yml:  the newest program released, before its configuration is
+#                        published, as that is what people have.
+#
+# A real restart, Windows' own permission box, and a computer on which Windows'
+# part of WSL was never turned on can not be tried here.
+
+name: Windows setup
+
+on:
+  workflow_call:
+    inputs:
+      released:
+        description: Try the newest program released, rather than this run's
+        type: boolean
+        required: false
+      ref:
+        description: Commit to try, for a release already out
+        type: string
+        required: false
+      generation:
+        description: Generation of the configuration's key, or empty for the build's own
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  scenario:
+    name: ${{ matrix.scenario }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    strategy:
+      # Each scenario says what it found, whatever the others do
+      fail-fast: false
+      matrix:
+        scenario: [ no-docker, no-wsl, docker-for-everyone, not-administrator, stops ]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/download-artifact@v8
+        if: ${{ !inputs.released }}
+        with:
+          name: officebootstrap-windows-x64
+          path: program
+
+      - name: The newest program released
+        if: ${{ inputs.released }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p program
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern OfficeAssistant-windows-x64.exe --output program/officebootstrap.exe
+
+      - uses: ./.github/actions/configuration-key
+        with:
+          private-key: ${{ secrets[format('CONFIGURATION_PRIVATE_KEY_{0}', inputs.generation)] }}
+
+      - name: Set up from ${{ matrix.scenario }}
+        shell: pwsh
+        run: ./e2e/windows/setup.ps1 -Scenario ${{ matrix.scenario }} -Program program/officebootstrap.exe -Key target/configuration-key/private.pem
+
+      - uses: ./.github/actions/configuration-key
+        if: always()
+        with:
+          cleanup: 'true'

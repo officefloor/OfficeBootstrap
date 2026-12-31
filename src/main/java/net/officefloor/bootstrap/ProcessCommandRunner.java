@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
@@ -45,6 +46,7 @@ public class ProcessCommandRunner implements CommandRunner {
 		if (command.directory() != null) {
 			builder.directory(command.directory().toFile());
 		}
+		findBeside(command.arguments().get(0), builder.environment());
 		boolean isInteractive = command.mode() == Mode.INTERACTIVE;
 		if (isInteractive) {
 			// What it writes still goes to this window, once read to show on the page
@@ -94,6 +96,26 @@ public class ProcessCommandRunner implements CommandRunner {
 						error.toString(StandardCharsets.UTF_8).trim());
 			}
 		}
+	}
+
+	/**
+	 * Lets a program find the others beside it. One installed while this program
+	 * runs is not yet on this program's path, so Docker would not find its own
+	 * <code>docker-credential-desktop</code>.
+	 *
+	 * @param program     Program to run.
+	 * @param environment Environment it is run with.
+	 */
+	static void findBeside(String program, Map<String, String> environment) {
+		java.io.File folder = new java.io.File(program).getParentFile();
+		if (folder == null || !folder.isAbsolute()) {
+			return; // Found on the path
+		}
+		// Windows names it Path
+		String name = environment.keySet().stream().filter("PATH"::equalsIgnoreCase).findFirst().orElse("PATH");
+		String path = environment.get(name);
+		environment.put(name,
+				(path == null || path.isEmpty()) ? folder.getPath() : path + java.io.File.pathSeparator + folder.getPath());
 	}
 
 	private Result await(Process process, Command command, Thread outputReader, Thread errorReader) {

@@ -5,10 +5,11 @@ Playwright drives the whole solution, as a person would, in two parts.
 | Project | Proves | Needs | Runs in CI on |
 | --- | --- | --- | --- |
 | `setup` | The native program follows a configuration on this system, and its setup page works | Node and pnpm | Linux, Windows, Mac on Apple silicon and Intel, and the universal Mac program |
+| `windows/setup.ps1` | The whole setup on a real Windows computer, from each scenario a person may start from | A throwaway Windows computer | Windows |
 | `build` | An application is built through OfficeAssistant's page, with the mock AI and OfficeBuild | Docker, Node and pnpm | Linux |
 | `verify` | An AI image meets [OfficeAssistant's AI interface](https://github.com/officefloor/OfficeAssistant/blob/main/docs/ai-interface.md) | Docker, Node, pnpm, xpra, and a person to sign in | Never. Run by hand |
 
-GitHub's Windows and Mac runners can not run Linux containers. So the `setup` test uses stand ins for Docker and xpra, proving the parts of OfficeBootstrap that differ on each system. OfficeAssistant and the mock run as Linux containers everywhere, so the `build` test runs once, on Linux.
+GitHub's Mac runners can not run Linux containers, and its Windows ones only once Docker Desktop is installed. So the `setup` test uses stand ins for Docker and xpra, proving the parts of OfficeBootstrap that differ on each system. OfficeAssistant and the mock run as Linux containers everywhere, so the `build` test runs once, on Linux.
 
 Both use the native program, `target/officebootstrap`, or the one named by `OFFICEBOOTSTRAP`.
 
@@ -45,6 +46,20 @@ The tests:
 5. A download that is not the file expected gives the message for the AI, without the home folder in it.
 
 On Linux a stand in `xdg-open` lets Playwright's browser show the setup page, as the runner has no desktop. On Windows and Mac the system's own way of opening the browser is used, so it is tested too.
+
+## Windows setup
+
+`windows/setup.ps1` uses the real Docker, WSL and xpra, following `site/configuration.json`, as the stand ins never run Windows' own commands. It removes Docker and WSL, so runs only in CI, each scenario on a computer of its own, in `.github/workflows/windows-setup.yml`:
+
+| Scenario | Proves |
+| --- | --- |
+| `no-docker` | A restart is asked for, and Windows is told to open Office Assistant again. It then carries on without asking to install Docker again, until Office Assistant runs |
+| `no-wsl` | WSL is added, then Office Assistant runs |
+| `docker-for-everyone` | A damaged Docker installed for everyone is moved to the person, keeping its image, volume and container, then Office Assistant runs |
+| `not-administrator` | A person whose account is not an administrator gets Docker for themselves, then Office Assistant runs. xpra is there already, as nobody can type an administrator's password |
+| `stops` | Virtualisation being off is said before anything is downloaded. Permission not given installs nothing, and gives the message for the AI |
+
+A restart being needed, and virtualisation being off, are given to the check in the configuration in place of what Windows says, as GitHub's computers have neither. Not tried: a real restart, Windows' own permission box, and a computer on which Windows' part of WSL was never turned on.
 
 ## Build
 

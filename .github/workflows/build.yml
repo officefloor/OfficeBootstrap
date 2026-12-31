@@ -207,6 +207,18 @@ jobs:
           path: target/${{ matrix.program }}
           if-no-files-found: error
 
+  # The whole setup with the real Docker and xpra, from each scenario a person may
+  # start from, as the stand ins of the setup test never run Windows' own commands
+  windows-setup:
+    name: Windows setup
+    needs: native
+    if: ${{ !cancelled() && needs.native.result == 'success' }}
+    uses: ./.github/workflows/windows-setup.yml
+    with:
+      ref: ${{ inputs.ref }}
+      generation: ${{ inputs.generation }}
+    secrets: inherit
+
   # Each Mac is its own job, with the native job's steps, so it can be built by
   # itself. GitHub at times has no Apple silicon Mac free, about three times in
   # ten, and gives up after 15 minutes. A release then goes out without the Mac
