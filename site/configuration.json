@@ -23,6 +23,7 @@
 					"programs": [
 						"docker",
 						"/Applications/Docker.app/Contents/Resources/bin/docker",
+						"{home}/AppData/Local/Programs/DockerDesktop/resources/bin/docker.exe",
 						"C:/Program Files/Docker/Docker/resources/bin/docker.exe"
 					],
 					"installed": [
@@ -131,9 +132,43 @@
 								"run": [
 									"{download}",
 									"install",
-									"--accept-license"
-								],
-								"interactive": true
+									"--quiet",
+									"--user",
+									"--accept-license",
+									"--backend=wsl-2"
+								]
+							},
+							{
+								"mergeJson": {
+									"file": "{home}/AppData/Roaming/Docker/settings-store.json",
+									"path": [
+										"DisplayedOnboarding"
+									],
+									"value": true
+								}
+							},
+							{
+								"mergeJson": {
+									"file": "{home}/AppData/Roaming/Docker/settings-store.json",
+									"path": [
+										"OpenUIOnStartupDisabled"
+									],
+									"value": true
+								}
+							},
+							{
+								"run": [
+									"reg",
+									"add",
+									"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss",
+									"/v",
+									"OOBEComplete",
+									"/t",
+									"REG_DWORD",
+									"/d",
+									"1",
+									"/f"
+								]
 							}
 						]
 					},
@@ -160,9 +195,11 @@
 						"windows": [
 							{
 								"run": [
-									"C:/Program Files/Docker/Docker/Docker Desktop.exe"
-								],
-								"detached": true
+									"{program}",
+									"desktop",
+									"start",
+									"--detach"
+								]
 							}
 						]
 					},
@@ -291,21 +328,27 @@
 						],
 						"windows-x64": [
 							{
-								"download": "https://xpra.org/dists/windows/Xpra-Light-x86_64.msi"
+								"tell": "Windows will ask for your permission, in its own window, to install xpra. Press Yes."
+							},
+							{
+								"download": "https://xpra.org/dists/windows/Xpra-Light-x86_64_Setup_7.0.3-r0.exe"
 							},
 							{
 								"run": [
-									"msiexec",
-									"/i",
-									"{download}"
+									"powershell",
+									"-NoProfile",
+									"-NonInteractive",
+									"-Command",
+									"$ErrorActionPreference = 'Stop'; $newest = Get-ChildItem -Filter 'download-*.tmp' | Sort-Object LastWriteTime | Select-Object -Last 1; Copy-Item -LiteralPath $newest.FullName -Destination 'xpra-setup.exe'; $setup = Start-Process -FilePath (Get-Item 'xpra-setup.exe').FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-' -Verb RunAs -Wait -PassThru; exit $setup.ExitCode"
 								],
+								"directory": "{home}/.officeassistant/downloads",
 								"interactive": true
 							}
 						]
 					},
 					"knownCauses": [
 						"The Mac package is not signed by Apple, so the person may need to allow it in System Settings.",
-						"On Windows, the installer may need administrator rights.",
+						"On Windows, the installer needs administrator rights, so the person must press Yes when Windows asks.",
 						"On Linux, this installs with apt-get, so on Debian or Ubuntu. On another Linux, install xpra from xpra.org yourself.",
 						"On Linux, an xpra server already running uses port 14500. Stop it with: sudo systemctl disable --now xpra.socket",
 						"On Linux, xpra needs a graphical session to show the window."
