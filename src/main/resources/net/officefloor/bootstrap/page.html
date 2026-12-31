@@ -76,6 +76,9 @@
 		.choices .badge { font-size: 0.85rem; font-weight: 600; border: 1px solid currentColor; border-radius: 999px; padding: 0.1rem 0.7rem; white-space: nowrap; }
 		.choices .description { font-size: 0.85rem; margin-top: 0.15rem; }
 		.buttons { display: flex; gap: 0.75rem; flex-wrap: wrap; }
+		.elsewhere { border: 3px solid var(--accent); }
+		.elsewhere h2 { font-size: 1.4rem; margin: 0 0 0.25rem; }
+		.elsewhere p { margin: 0; }
 		.failed h2 { color: var(--problem); font-size: 1.15rem; margin: 0 0 0.5rem; }
 		pre { white-space: pre-wrap; word-break: break-word; background: var(--background); border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem; font-size: 0.85rem; max-height: 24rem; overflow: auto; }
 		.ready { color: var(--ok); font-weight: 600; }
@@ -115,6 +118,11 @@
 			</div>
 			<p class="muted" id="step-detail"></p>
 		</div>
+	</section>
+
+	<section class="card elsewhere" id="elsewhere" hidden role="alert">
+		<h2>Look for another window</h2>
+		<p id="elsewhere-text"></p>
 	</section>
 
 	<section class="card question" id="question" hidden aria-live="polite">
@@ -235,6 +243,17 @@
 		document.getElementById('step-percent').textContent = renderTrack(document.getElementById('step-track'),
 			document.getElementById('step-fill'), state.stepDone, state.stepTotal || 0);
 		document.getElementById('step-detail').textContent = state.stepDetail || '';
+
+		// Something may be waiting on the person, hidden behind this window
+		const isElsewhere = !!state.elsewhere && !waiting && !failed && !finished && !state.ready;
+		const elsewhereText = document.getElementById('elsewhere-text');
+		if (isElsewhere && elsewhereText.textContent !== state.elsewhere) {
+			elsewhereText.textContent = state.elsewhere;
+		}
+		show('elsewhere', isElsewhere);
+		if (isElsewhere) {
+			document.title = 'Look for another window - Office Assistant';
+		}
 
 		// What has happened, newest last
 		const progress = document.getElementById('progress');

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.io.TempDir;
 import net.officefloor.bootstrap.CommandRunner.Command;
 import net.officefloor.bootstrap.CommandRunner.Mode;
 import net.officefloor.bootstrap.CommandRunner.Result;
+import net.officefloor.bootstrap.Configuration.Step;
 
 /**
  * Tests a long step is seen to move: how much is downloaded, and what an
@@ -45,6 +47,24 @@ public class StepProgressTest {
 				"500000000/600000000 Downloaded 500 MB of 600 MB, less than a minute left",
 				"0/600000000 Downloaded 0 MB of 600 MB", "3000000/600000000 Downloaded 3 MB of 600 MB",
 				"0/0 Downloaded 4 MB"), person.stepReports);
+	}
+
+	/** Stays while the installer writes, and goes once it ends, even if it fails. */
+	@Test
+	public void saysToLookForTheInstallersWindow() {
+		for (int exitStatus : new int[] { 0, 1 }) {
+			ScriptedPerson person = new ScriptedPerson();
+			FakeComputer computer = new FakeComputer().answer("installer", () -> new Result(exitStatus, "Unpacking", ""));
+			StepRunner runner = new StepRunner(computer, null, null, person);
+			Step step = new Step(Step.RUN, Map.of(Step.RUN, List.of("installer"), "interactive", true));
+			try {
+				runner.run("Install", List.of(step), new Placeholders(), List.of(), List.of());
+			} catch (StepFailure ex) {
+				assertEquals(1, exitStatus);
+			}
+			assertEquals(List.of("0/0 ", "ELSEWHERE: " + StepRunner.ELSEWHERE, "0/0 Unpacking", "ELSEWHERE: "),
+					person.stepReports);
+		}
 	}
 
 	/** Runs real Java, so the same on every system. */

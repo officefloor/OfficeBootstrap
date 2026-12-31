@@ -21,6 +21,11 @@
 # Mac program from the same code and adds it to the newest release, changing
 # nothing else. Everything but the Mac must always pass.
 #
+# Without end to end releases without the tests of building through
+# OfficeAssistant, which take hours, when only this program changed and the images
+# pinned are as last released. They still run on main, for the push and for the
+# next version, so they are never lost, only not waited for.
+#
 # A release candidate publishes only the program, as it is never the latest
 # that people download. Make the key with New key first.
 # See docs/design.md, "The configuration's key".
@@ -32,6 +37,10 @@ on:
     inputs:
       mac_only:
         description: 'Mac only: add the Mac download to the newest release, which went out without it'
+        type: boolean
+        default: false
+      without_end_to_end:
+        description: 'Without end to end: do not wait for the tests of building through OfficeAssistant, as only this program changed'
         type: boolean
         default: false
 
@@ -137,6 +146,7 @@ jobs:
       public-key: ${{ needs.version.outputs.public-key }}
       ref: ${{ needs.version.outputs.ref }}
       mac-only: ${{ inputs.mac_only }}
+      without-end-to-end: ${{ inputs.without_end_to_end }}
     secrets: inherit
 
   # Runs even when a job of the build did not pass, to say whether it was only the Mac's
@@ -160,6 +170,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           MAC_ONLY: ${{ inputs.mac_only }}
+          WITHOUT_END_TO_END: ${{ inputs.without_end_to_end }}
         run: |
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
             | jq -s '{jobs: [.[].jobs[]]}' > "$RUNNER_TEMP/jobs.json"

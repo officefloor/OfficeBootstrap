@@ -26,6 +26,13 @@ public class StepRunner {
 	public static final Duration DEFAULT_TIMEOUT = Duration.ofMinutes(30);
 
 	/**
+	 * Said while an installer with windows of its own runs. The browser is in
+	 * front of them, so the person would wait on a button they can not see.
+	 */
+	public static final String ELSEWHERE = "The installer may be waiting for you in another window, hidden behind this one. "
+			+ "Make this window smaller, or look for a new icon at the bottom of your screen, and answer what it asks.";
+
+	/**
 	 * {@link CommandRunner}.
 	 */
 	private final CommandRunner commands;
@@ -98,13 +105,19 @@ public class StepRunner {
 							directory(values, placeholders), timeout(values),
 							Boolean.TRUE.equals(values.get("interactive")) ? Mode.INTERACTIVE
 									: Boolean.TRUE.equals(values.get("detached")) ? Mode.DETACHED : Mode.CAPTURE);
-					if (command.mode() == Mode.INTERACTIVE) {
-						// Until it writes something, which many never do
-						this.person.stepProgress("The installer is running. It may be in a window of its own, "
-								+ "behind this one, and your computer may ask for your permission.", 0, 0);
+					boolean isInteractive = (command.mode() == Mode.INTERACTIVE);
+					this.person.stepProgress("", 0, 0);
+					if (isInteractive) {
+						this.person.lookElsewhere(ELSEWHERE);
 					}
-					CommandRunner.Result result = this.commands.run(command,
-							(line) -> this.person.stepProgress(line, 0, 0));
+					CommandRunner.Result result;
+					try {
+						result = this.commands.run(command, (line) -> this.person.stepProgress(line, 0, 0));
+					} finally {
+						if (isInteractive) {
+							this.person.lookElsewhere("");
+						}
+					}
 					if (!result.isSuccess()) {
 						throw new StepFailure(what, "A command did not succeed", command.describe(), result,
 								knownCauses);

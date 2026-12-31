@@ -11,6 +11,7 @@
 # Everything must have passed, except the Mac jobs, as GitHub at times has no
 # Mac free. The Mac download is then left out, so a Mac program that failed its
 # tests is never published either. With MAC_ONLY=true only the Mac's matter.
+# With WITHOUT_END_TO_END=true the end to end tests were left out on purpose.
 
 set -euo pipefail
 JOBS="$1"
@@ -29,7 +30,13 @@ if [[ "${MAC_ONLY:-false}" == true ]]; then
 fi
 
 # Always needed, so named, in case a job is missing altogether
-for JOB in 'Native linux-x64' 'Native windows-x64' 'End to end'; do
+NEEDED=('Native linux-x64' 'Native windows-x64')
+if [[ "${WITHOUT_END_TO_END:-false}" == true ]]; then
+	echo "Released without the end to end tests, as asked" >&2
+else
+	NEEDED+=('End to end')
+fi
+for JOB in "${NEEDED[@]}"; do
 	if [[ "$(conclusion "$JOB")" != success ]]; then
 		echo "$JOB did not pass: $(conclusion "$JOB")" >&2
 		exit 1

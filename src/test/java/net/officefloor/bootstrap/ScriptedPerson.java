@@ -124,6 +124,11 @@ public class ScriptedPerson implements Person {
 	}
 
 	@Override
+	public void lookElsewhere(String text) {
+		this.stepReports.add("ELSEWHERE: " + text);
+	}
+
+	@Override
 	public void stepProgress(String detail, long done, long total) {
 		this.stepReports.add(done + "/" + total + " " + detail);
 	}

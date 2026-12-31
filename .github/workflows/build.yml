@@ -42,6 +42,10 @@ on:
         description: Only the Mac program, for a release that went out without it
         type: boolean
         required: false
+      without-end-to-end:
+        description: Without the tests of building through OfficeAssistant, for a release of only this program
+        type: boolean
+        required: false
 
 permissions:
   contents: read
@@ -242,7 +246,7 @@ jobs:
   # into the parts of e2e/parts.json, run at the same time. Locally it is one.
   end-to-end-parts:
     name: End to end parts
-    if: ${{ !inputs.mac-only }}
+    if: ${{ !inputs.mac-only && !inputs.without-end-to-end }}
     runs-on: ubuntu-latest
     outputs:
       parts: ${{ steps.parts.outputs.parts }}
@@ -470,7 +474,7 @@ jobs:
   end-to-end:
     name: End to end
     needs: end-to-end-part
-    if: ${{ !cancelled() && !inputs.mac-only }}
+    if: ${{ !cancelled() && !inputs.mac-only && !inputs.without-end-to-end }}
     runs-on: ubuntu-latest
     steps:
       - name: Every part passed

@@ -98,6 +98,19 @@ public interface Person {
 	}
 
 	/**
+	 * Tells the person something is waiting on them outside the page, such as an
+	 * installer's own window, which may be hidden behind the browser. It is shown
+	 * until cleared.
+	 *
+	 * @param text What to do, in plain words, or empty once nothing is waiting.
+	 */
+	default void lookElsewhere(String text) {
+		if (!text.isBlank()) {
+			this.tell(text);
+		}
+	}
+
+	/**
 	 * Tells the person everything is ready, and where OfficeAssistant will open.
 	 * The page shows this for a short time, so the person sees the setup worked
 	 * and can still ask to set up again.

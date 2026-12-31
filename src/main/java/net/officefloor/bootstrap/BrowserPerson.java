@@ -114,6 +114,11 @@ public class BrowserPerson implements Person, AutoCloseable {
 	private long stepTotal = 0;
 
 	/**
+	 * What may be waiting on the person outside the page, or empty.
+	 */
+	private String elsewhere = "";
+
+	/**
 	 * Current question, or <code>null</code>.
 	 */
 	private Map<String, Object> question = null;
@@ -308,6 +313,7 @@ public class BrowserPerson implements Person, AutoCloseable {
 		state.put("stepDetail", this.stepDetail);
 		state.put("stepDone", this.stepDone);
 		state.put("stepTotal", this.stepTotal);
+		state.put("elsewhere", this.elsewhere);
 		state.put("lines", List.copyOf(this.lines));
 		state.put("question", this.question);
 		state.put("ready", this.ready);
@@ -433,6 +439,11 @@ public class BrowserPerson implements Person, AutoCloseable {
 		this.partsDone = Math.max(0, done);
 		this.partsTotal = Math.max(0, total);
 		this.stepProgress("", 0, 0);
+	}
+
+	@Override
+	public synchronized void lookElsewhere(String text) {
+		this.elsewhere = text;
 	}
 
 	@Override

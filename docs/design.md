@@ -94,7 +94,7 @@ The person often waits while Docker downloads or installs. Messages and progress
 
 * A question is the only thing on the page, under OfficeAssistant's name, until it is answered, so the person sees only what they are asked.
 * Otherwise a progress bar is always on the page. It fills as the checks and installs complete, and keeps moving while one of them runs.
-* A second bar shows this step alone, as one step, such as installing Docker, can be most of the wait. A download says how much is downloaded, of how much, and about how long is left. Getting an image says how many of its parts are downloaded and unpacked. Anything else can not be measured, so the bar keeps moving, over the newest line the command writes. An installer writing nothing is said to be running, perhaps in a window behind this one. With the computer's animations turned off, the bar fades in and out instead.
+* A second bar shows this step alone, as one step, such as installing Docker, can be most of the wait. A download says how much is downloaded, of how much, and about how long is left. Getting an image says how many of its parts are downloaded and unpacked. Anything else can not be measured, so the bar keeps moving, over the newest line the command writes. While an installer with windows of its own runs, a box says to look for another window, as the browser hides it and the person would wait on a button they can not see. With the computer's animations turned off, the bar fades in and out instead.
 * A plain message says what is happening now, such as "Installing Docker. This can take a few minutes."
 * After ten seconds on one step, the page says how long it has been working.
 * The steps already taken are listed below, newest last.
@@ -290,6 +290,8 @@ Release, `.github/workflows/release.yml`, run by hand on `main`, releases the ve
 6. Only then is it published, so nobody ever gets half a release.
 7. The site is published from the released commit, and every older generation is asked to upgrade.
 8. Development moves to the next patch, such as `0.2.1-SNAPSHOT`, once the native builds and the end to end tests pass on it, as `main` requires both. GitHub having no Mac free fails only this step, so run that job again.
+
+When only this program changed, and the images pinned are as last released, Release can be run with Without end to end ticked. It then does not wait hours for the tests of building through OfficeAssistant. Every system's build, its tests and its setup test must still pass. The end to end tests still run on `main`, for the push and for the next version.
 
 A version with a hyphen, such as `0.2.0-rc1`, set as the revision first, is published as a pre-release, which GitHub's "latest" skips. It publishes only the program, not the site, as people never download it.
 
