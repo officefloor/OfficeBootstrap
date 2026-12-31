@@ -26,6 +26,9 @@
 # pinned are as last released. They still run on main, for the push and for the
 # next version, so they are never lost, only not waited for.
 #
+# Without Mac releases without building the Mac program, so without waiting for a
+# Mac or for Apple to check it. Add it later with Mac only.
+#
 # A release candidate publishes only the program, as it is never the latest
 # that people download. Make the key with New key first.
 # See docs/design.md, "The configuration's key".
@@ -41,6 +44,10 @@ on:
         default: false
       without_end_to_end:
         description: 'Without end to end: do not wait for the tests of building through OfficeAssistant, as only this program changed'
+        type: boolean
+        default: false
+      without_mac:
+        description: 'Without Mac: do not build the Mac download, which Mac only adds later'
         type: boolean
         default: false
 
@@ -147,6 +154,7 @@ jobs:
       ref: ${{ needs.version.outputs.ref }}
       mac-only: ${{ inputs.mac_only }}
       without-end-to-end: ${{ inputs.without_end_to_end }}
+      without-mac: ${{ inputs.without_mac && !inputs.mac_only }}
     secrets: inherit
 
   # Runs even when a job of the build did not pass, to say whether it was only the Mac's

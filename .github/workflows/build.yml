@@ -46,6 +46,10 @@ on:
         description: Without the tests of building through OfficeAssistant, for a release of only this program
         type: boolean
         required: false
+      without-mac:
+        description: Without the Mac program, for a release it is added to later
+        type: boolean
+        required: false
 
 permissions:
   contents: read
@@ -210,7 +214,7 @@ jobs:
   macos-arm64:
     name: Native ${{ matrix.name }}
     needs: key
-    if: ${{ !cancelled() && (needs.key.result == 'success' || needs.key.result == 'skipped') }}
+    if: ${{ !cancelled() && !inputs.without-mac && (needs.key.result == 'success' || needs.key.result == 'skipped') }}
     strategy:
       matrix:
         include:
@@ -226,7 +230,7 @@ jobs:
   macos-x64:
     name: Native ${{ matrix.name }}
     needs: key
-    if: ${{ !cancelled() && (needs.key.result == 'success' || needs.key.result == 'skipped') }}
+    if: ${{ !cancelled() && !inputs.without-mac && (needs.key.result == 'success' || needs.key.result == 'skipped') }}
     strategy:
       matrix:
         include:

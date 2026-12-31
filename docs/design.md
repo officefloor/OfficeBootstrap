@@ -293,6 +293,8 @@ Release, `.github/workflows/release.yml`, run by hand on `main`, releases the ve
 
 When only this program changed, and the images pinned are as last released, Release can be run with Without end to end ticked. It then does not wait hours for the tests of building through OfficeAssistant. Every system's build, its tests and its setup test must still pass. The end to end tests still run on `main`, for the push and for the next version.
 
+With Without Mac ticked, it goes out without the Mac download, waiting for neither a Mac nor Apple's check. The page then says the Mac is coming soon, until Release is run with Mac only ticked.
+
 A version with a hyphen, such as `0.2.0-rc1`, set as the revision first, is published as a pre-release, which GitHub's "latest" skips. It publishes only the program, not the site, as people never download it.
 
 The Site workflow publishes the site alone, to upgrade the configuration without a new program, which may stay the same for some time, as it always starts the OfficeAssistant the configuration pins.
