@@ -131,7 +131,8 @@
 								"run": [
 									"{download}",
 									"install",
-									"--accept-license"
+									"--accept-license",
+									"--backend=wsl-2"
 								],
 								"interactive": true
 							}
