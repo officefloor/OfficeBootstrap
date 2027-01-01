@@ -55,7 +55,7 @@ On Linux a stand in `xdg-open` lets Playwright's browser show the setup page, as
 | --- | --- |
 | `no-docker` | A restart is asked for, and Windows is told to open Office Assistant again. It then carries on without asking to install Docker again, until Office Assistant runs |
 | `no-wsl` | WSL is added, then Office Assistant runs |
-| `docker-for-everyone` | A damaged Docker installed for everyone is moved to the person, keeping its image, volume and container, then Office Assistant runs |
+| `docker-for-everyone` | Docker installed for everyone is used, and Office Assistant runs. Once damaged, it is left as it was, nothing is installed beside it, and the message for the AI is given |
 | `not-administrator` | A person whose account is not an administrator gets Docker for themselves, then Office Assistant runs. xpra is there already, as nobody can type an administrator's password |
 | `stops` | Virtualisation being off shows how to turn it on, before anything is downloaded. Permission not given installs nothing, and gives the message for the AI |
 

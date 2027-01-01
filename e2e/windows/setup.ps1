@@ -7,7 +7,7 @@
 #
 #   no-docker            Needs a restart, then carries on after it to Office Assistant running
 #   no-wsl               WSL is missing, so is added
-#   docker-for-everyone  Docker was installed for everyone, holds data, and is damaged
+#   docker-for-everyone  Docker was installed for everyone: used, then damaged and left alone
 #   not-administrator    The person's account is not an administrator
 #   stops                Virtualisation is off, then Windows' permission is not given
 
@@ -97,15 +97,6 @@ function New-Person {
 	[pscredential]::new('person', $password)
 }
 
-function Wait-Docker([string]$Docker) {
-	for ($i = 0; $i -lt 60; $i++) {
-		& $Docker version *> $null
-		if ($LASTEXITCODE -eq 0) { return }
-		Start-Sleep 5
-	}
-	throw 'Docker never answered'
-}
-
 function Test-Running([string]$Docker) {
 	Check 'the setup finished' ($script:status -eq 0)
 	Check 'it says Office Assistant is ready' ($script:said.Contains('Office Assistant is ready'))
@@ -154,22 +145,21 @@ switch ($Scenario) {
 		# As the setup leaves it, so Docker opens no window of its own
 		New-Item -ItemType Directory -Force "$env:APPDATA\Docker" | Out-Null
 		'{"DisplayedOnboarding":true,"OpenUIOnStartupDisabled":true}' | Set-Content "$env:APPDATA\Docker\settings-store.json"
-		$docker = "$everyone\docker.exe"
-		& $docker desktop start --detach
-		Wait-Docker $docker
-		& $docker pull -q hello-world
-		& $docker volume create kept
-		& $docker run --name made -v kept:/kept hello-world | Out-Null
-		& $docker desktop stop
+		Invoke-Program 'published' $whole
+		Check 'it does not ask to install Docker' (-not $script:said.Contains('Install Docker now?'))
+		Test-Running "$everyone\docker.exe"
+		Check 'Docker is not installed again for the person' (-not (Test-Path $mine))
+
+		# Damaged, so it does not start. It may hold someone's work, so is left alone
+		& "$everyone\docker.exe" desktop stop
 		Start-Sleep 5
 		Remove-Item -Recurse -Force $everyone
-
 		Invoke-Program 'published' $whole
-		Check 'Docker is no longer for everyone' (-not (Test-Path $registered))
-		Test-Running $mine
-		Check 'the image is kept' ([bool](& $mine images -q hello-world))
-		Check 'the volume is kept' ((& $mine volume ls -q) -contains 'kept')
-		Check 'the container is kept' ((& $mine ps -a --format '{{.Names}}') -contains 'made')
+		Check 'it stops' ($script:status -eq 1)
+		Check 'it says Docker is there but does not start' ($script:said.Contains('for everyone who uses it, but it does not start'))
+		Check 'it gives the message for the AI' ($script:said.Contains('Paste the message below into your AI'))
+		Check 'Docker for everyone is left as it was' (Test-Path $registered)
+		Check 'Docker is not installed beside it' (-not (Test-Path $mine))
 	}
 	'not-administrator' {
 		# xpra is for everyone, so needs an administrator, whose password this person
@@ -198,13 +188,12 @@ switch ($Scenario) {
 		}
 		Check 'nothing is downloaded first' (-not (Test-Path "$HOME\.officeassistant\downloads\download-*.tmp"))
 
-		# Moving Docker needs permission, which Windows is told to refuse this person
+		# Adding WSL needs permission, which Windows is told to refuse this person
 		# without asking, as pressing No does
 		Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name ConsentPromptBehaviorUser -Value 0
-		New-Item -Force $registered | Out-Null
-		Invoke-Program 'published' @('yes', '1', 'yes', 'yes') -Person (New-Person)
+		Write-Configuration 'refused' (Get-Seeing 'function Get-ItemProperty { };')
+		Invoke-Program 'refused' @('yes', '1', 'yes', 'yes') -Person (New-Person)
 		Check 'it stops without permission' ($script:status -eq 1)
-		# Any other problem is from Docker's installer, so permission was given
 		Check 'it says Windows was not given permission' ($script:said.Contains('Windows was not given permission'))
 		Check 'Docker is not installed' (-not (Test-Path $mine) -and -not (Test-Path 'C:\Users\person\AppData\Local\Programs\DockerDesktop'))
 	}

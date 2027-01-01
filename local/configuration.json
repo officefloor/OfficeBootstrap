@@ -133,13 +133,14 @@
 									"-NoProfile",
 									"-NonInteractive",
 									"-Command",
-									"$ErrorActionPreference = 'Stop'; $version = (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Lxss\\MSI' -ErrorAction SilentlyContinue).Version; $isOn = (Get-CimInstance Win32_ComputerSystem).HypervisorPresent -or ((Get-CimInstance Win32_Processor).VirtualizationFirmwareEnabled -contains $true); if (-not $isOn) { exit 2 }; $platform = (Get-CimInstance Win32_OptionalFeature | Where-Object Name -eq 'VirtualMachinePlatform').InstallState; $isNew = $version -and ([version]$version -ge [version]'2.1.5'); if (-not $isNew -or ($platform -ne 1)) { if ($version -and -not $isNew) { $arguments = '--update' } else { $arguments = '--install --no-distribution' }; try { $wsl = Start-Process -FilePath 'wsl.exe' -ArgumentList $arguments -Verb RunAs -WindowStyle Hidden -Wait -PassThru } catch { exit 1223 }; if ($wsl.ExitCode -ne 0) { exit 1 } }; if (@(Get-Service -Name HNS, vmcompute -ErrorAction SilentlyContinue).Count -lt 2) { exit 3010 }; exit 0"
+									"$ErrorActionPreference = 'Stop'; $version = (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Lxss\\MSI' -ErrorAction SilentlyContinue).Version; $isOn = (Get-CimInstance Win32_ComputerSystem).HypervisorPresent -or ((Get-CimInstance Win32_Processor).VirtualizationFirmwareEnabled -contains $true); if (-not $isOn) { exit 2 }; $platform = (Get-CimInstance Win32_OptionalFeature | Where-Object Name -eq 'VirtualMachinePlatform').InstallState; $isNew = $version -and ([version]$version -ge [version]'2.1.5'); if (-not $isNew -or ($platform -ne 1)) { if ($version -and -not $isNew) { $arguments = '--update' } else { $arguments = '--install --no-distribution' }; try { $wsl = Start-Process -FilePath 'wsl.exe' -ArgumentList $arguments -Verb RunAs -WindowStyle Hidden -Wait -PassThru } catch { exit 1223 }; if ($wsl.ExitCode -ne 0) { exit 1 } }; if (@(Get-Service -Name HNS, vmcompute -ErrorAction SilentlyContinue).Count -lt 2) { exit 3010 }; if (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Docker Desktop') { exit 5 }; exit 0"
 								],
 								"interactive": true,
 								"restart": 3010,
 								"problems": {
 									"2": "This computer can not run Docker yet, as a setting called virtualisation is turned off. It is turned on in the settings shown as the computer starts, which differ for each make of computer. Your AI can say how for yours.",
-									"1223": "Windows was not given permission to install what Office Assistant needs. Run Office Assistant again, and press Yes when Windows asks."
+									"1223": "Windows was not given permission to install what Office Assistant needs. Run Office Assistant again, and press Yes when Windows asks.",
+									"5": "Docker is already installed on this computer for everyone who uses it, but it does not start. Office Assistant leaves it as it is, as it may hold someone's work. Restart your computer, then run Office Assistant again. If Docker still does not start, it needs repairing, and nothing in it should be removed without checking first whether anyone needs it."
 								},
 								"guides": {
 									"2": {
@@ -288,13 +289,10 @@
 									"-NoProfile",
 									"-NonInteractive",
 									"-Command",
-									"$ErrorActionPreference = 'Stop'; $newest = Get-ChildItem -Filter 'download-*.tmp' | Sort-Object LastWriteTime | Select-Object -Last 1; Copy-Item -LiteralPath $newest.FullName -Destination 'docker-setup.exe'; $path = (Get-Item 'docker-setup.exe').FullName; $arguments = 'install --quiet --user --accept-license --backend=wsl-2'; if (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Docker Desktop') { $move = '$ErrorActionPreference = ''Stop''; $file = ''C:\\ProgramData\\DockerDesktop\\install-settings.json''; if (Test-Path $file) { $settings = Get-Content $file -Raw | ConvertFrom-Json; $settings | Add-Member -Force noWindowsContainers $true; $settings | ConvertTo-Json -Depth 9 | Set-Content $file }; $setup = Start-Process -FilePath ''PATH'' -ArgumentList ''ARGUMENTS'' -Wait -PassThru; exit $setup.ExitCode'.Replace('PATH', $path.Replace([string][char]39, [string][char]39 * 2)).Replace('ARGUMENTS', $arguments); $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($move)); try { $moved = Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded -Verb RunAs -WindowStyle Hidden -Wait -PassThru } catch { exit 1223 }; if ($moved.ExitCode -ne 0) { exit $moved.ExitCode } }; if (-not (Test-Path ($env:LOCALAPPDATA + '\\Programs\\DockerDesktop\\resources\\bin\\docker.exe'))) { $setup = Start-Process -FilePath $path -ArgumentList $arguments -NoNewWindow -Wait -PassThru; exit $setup.ExitCode }; exit 0"
+									"$ErrorActionPreference = 'Stop'; $newest = Get-ChildItem -Filter 'download-*.tmp' | Sort-Object LastWriteTime | Select-Object -Last 1; Copy-Item -LiteralPath $newest.FullName -Destination 'docker-setup.exe'; $path = (Get-Item 'docker-setup.exe').FullName; $arguments = 'install --quiet --user --accept-license --backend=wsl-2'; if (-not (Test-Path ($env:LOCALAPPDATA + '\\Programs\\DockerDesktop\\resources\\bin\\docker.exe'))) { $setup = Start-Process -FilePath $path -ArgumentList $arguments -NoNewWindow -Wait -PassThru; exit $setup.ExitCode }; exit 0"
 								],
 								"directory": "{home}/.officeassistant/downloads",
-								"interactive": true,
-								"problems": {
-									"1223": "Windows was not given permission to install what Office Assistant needs. Run Office Assistant again, and press Yes when Windows asks."
-								}
+								"interactive": true
 							},
 							{
 								"mergeJson": {

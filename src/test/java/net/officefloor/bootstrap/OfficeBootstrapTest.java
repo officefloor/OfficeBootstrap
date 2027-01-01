@@ -565,6 +565,16 @@ public class OfficeBootstrapTest {
 	}
 
 	@Test
+	public void leavesDockerForEveryoneWhenItDoesNotStart() {
+		AtomicBoolean isInstalled = this.windowsWithoutDocker(5);
+		this.person.approvals.add(true);
+		assertEquals(OfficeBootstrap.FAILED, this.runPublished());
+		assertHeard("Docker is already installed on this computer for everyone who uses it, but it does not start.");
+		assertHeard("Paste the message below into your AI");
+		assertFalse(isInstalled.get(), "Said before Docker is downloaded");
+	}
+
+	@Test
 	public void guidesWithoutKnowingTheComputer() {
 		this.windowsWithoutDocker(2);
 		this.person.approvals.add(true);
