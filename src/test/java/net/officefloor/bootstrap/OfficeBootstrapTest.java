@@ -463,11 +463,20 @@ public class OfficeBootstrapTest {
 		this.osName = "Windows 11";
 		AtomicBoolean isInstalled = new AtomicBoolean(false);
 		java.util.Iterator<Integer> statuses = List.of(wslStatuses).iterator();
+		java.util.concurrent.atomic.AtomicInteger ready = new java.util.concurrent.atomic.AtomicInteger();
 		this.computer.answer("docker version", () -> isInstalled.get() ? Result.success("") : Result.NOT_RUN);
 		this.computer.answer("docker --version", () -> isInstalled.get() ? Result.success("") : Result.NOT_RUN);
 		this.computer.answer("podman version", () -> Result.NOT_RUN);
 		this.computer.answer("powershell -NoProfile -NonInteractive -Command $ErrorActionPreference = 'Stop'; $version",
-				() -> new Result(statuses.next(), "", ""));
+				() -> {
+					// Whether it can run Docker, adding WSL, then whether what was added is ready
+					int status = statuses.next();
+					boolean isBefore = (status == 2) || (status == 1223);
+					ready.set(isBefore ? 0 : status);
+					return new Result(isBefore ? status : 0, "", "");
+				});
+		this.computer.answer("powershell -NoProfile -NonInteractive -Command $ErrorActionPreference = 'Stop'; $log",
+				() -> new Result(ready.get(), (ready.get() == 1) ? "Forbidden (403)" : "", ""));
 		this.computer.answer("powershell -NoProfile -NonInteractive -Command $ErrorActionPreference = 'Stop'; $path",
 				() -> Result.success(""));
 		this.computer.answer("reg add", () -> Result.success(""));
@@ -562,6 +571,15 @@ public class OfficeBootstrapTest {
 		assertHeard("On a Lenovo computer:");
 		assertHeard("Change the setting when you are ready.");
 		assertEquals(1, this.count(OPEN_SETTINGS), "Not now restarts nothing");
+	}
+
+	@Test
+	public void saysWhyWindowsDidNotAddWsl() {
+		AtomicBoolean isInstalled = this.windowsWithoutDocker(1);
+		this.person.approvals.add(true);
+		assertEquals(OfficeBootstrap.FAILED, this.runPublished());
+		assertHeard("Forbidden (403)");
+		assertFalse(isInstalled.get(), "Said before Docker is downloaded");
 	}
 
 	@Test

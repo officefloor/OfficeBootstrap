@@ -46,9 +46,12 @@ function Write-Configuration([string]$Name, [string]$Text) {
 
 # The configuration, with what the check before Docker sees of this computer replaced
 function Get-Seeing([string]$Seen) {
-	$check = '$ErrorActionPreference = ''Stop''; $version ='
-	if (-not $raw.Contains($check)) { throw 'The check before Docker is not in the configuration' }
-	$raw.Replace($check, "$Seen $check")
+	$text = $raw
+	foreach ($check in '$ErrorActionPreference = ''Stop''; $version =', '$ErrorActionPreference = ''Stop''; $log =') {
+		if (-not $text.Contains($check)) { throw 'The check before Docker is not in the configuration' }
+		$text = $text.Replace($check, "$Seen $check")
+	}
+	$text
 }
 
 # Runs the program with the answers typed, as the administrator or the person given
@@ -187,6 +190,12 @@ switch ($Scenario) {
 			Check 'it offers to restart into the settings' ($script:said.Contains('Restart and open the settings?'))
 		}
 		Check 'nothing is downloaded first' (-not (Test-Path "$HOME\.officeassistant\downloads\download-*.tmp"))
+
+		# Windows does not add WSL, here as it is asked for what it does not know
+		Write-Configuration 'not-added' (Get-Seeing 'function Get-ItemProperty { };').Replace('--install --no-distribution', '--not-an-option')
+		Invoke-Program 'not-added' @('yes', '1', 'yes')
+		Check 'it stops as WSL was not added' ($script:status -eq 1)
+		Check 'it gives the reason Windows gave' ($script:said -match 'wsl\.exe --not-an-option ended with' -and $script:said -match 'Output \(last [2-9]')
 
 		# Adding WSL needs permission, which Windows is told to refuse this person
 		# without asking, as pressing No does
