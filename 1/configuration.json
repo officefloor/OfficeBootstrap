@@ -18,7 +18,7 @@
 				{
 					"id": "docker",
 					"name": "Docker",
-					"cost": "Docker is free for small businesses.",
+					"cost": "Docker is free for small businesses. On Windows and Mac, by installing it you agree to Docker's terms, at https://www.docker.com/legal/docker-subscription-service-agreement/",
 					"free": true,
 					"programs": [
 						"docker",
@@ -82,6 +82,51 @@
 								]
 							},
 							{
+								"mergeJson": {
+									"file": "{home}/Library/Group Containers/group.com.docker/settings-store.json",
+									"path": [
+										"LicenseTermsVersion"
+									],
+									"value": 2
+								}
+							},
+							{
+								"mergeJson": {
+									"file": "{home}/Library/Group Containers/group.com.docker/settings-store.json",
+									"path": [
+										"DisplayedOnboarding"
+									],
+									"value": true
+								}
+							},
+							{
+								"mergeJson": {
+									"file": "{home}/Library/Group Containers/group.com.docker/settings-store.json",
+									"path": [
+										"OpenUIOnStartupDisabled"
+									],
+									"value": true
+								}
+							},
+							{
+								"mergeJson": {
+									"file": "{home}/Library/Group Containers/group.com.docker/settings-store.json",
+									"path": [
+										"DockerBinInstallPath"
+									],
+									"value": "user"
+								}
+							},
+							{
+								"mergeJson": {
+									"file": "{home}/Library/Group Containers/group.com.docker/settings-store.json",
+									"path": [
+										"EnableDefaultDockerSocket"
+									],
+									"value": false
+								}
+							},
+							{
 								"run": [
 									"open",
 									"-a",
@@ -117,6 +162,51 @@
 								]
 							},
 							{
+								"mergeJson": {
+									"file": "{home}/Library/Group Containers/group.com.docker/settings-store.json",
+									"path": [
+										"LicenseTermsVersion"
+									],
+									"value": 2
+								}
+							},
+							{
+								"mergeJson": {
+									"file": "{home}/Library/Group Containers/group.com.docker/settings-store.json",
+									"path": [
+										"DisplayedOnboarding"
+									],
+									"value": true
+								}
+							},
+							{
+								"mergeJson": {
+									"file": "{home}/Library/Group Containers/group.com.docker/settings-store.json",
+									"path": [
+										"OpenUIOnStartupDisabled"
+									],
+									"value": true
+								}
+							},
+							{
+								"mergeJson": {
+									"file": "{home}/Library/Group Containers/group.com.docker/settings-store.json",
+									"path": [
+										"DockerBinInstallPath"
+									],
+									"value": "user"
+								}
+							},
+							{
+								"mergeJson": {
+									"file": "{home}/Library/Group Containers/group.com.docker/settings-store.json",
+									"path": [
+										"EnableDefaultDockerSocket"
+									],
+									"value": false
+								}
+							},
+							{
 								"run": [
 									"open",
 									"-a",
@@ -134,14 +224,12 @@
 									"-NoProfile",
 									"-NonInteractive",
 									"-Command",
-									"$ErrorActionPreference = 'Stop'; $version = (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Lxss\\MSI' -ErrorAction SilentlyContinue).Version; $isOn = (Get-CimInstance Win32_ComputerSystem).HypervisorPresent -or ((Get-CimInstance Win32_Processor).VirtualizationFirmwareEnabled -contains $true); if (-not $isOn) { exit 2 }; $platform = (Get-CimInstance Win32_OptionalFeature | Where-Object Name -eq 'VirtualMachinePlatform').InstallState; $isNew = $version -and ([version]$version -ge [version]'2.1.5'); if (-not $isNew -or ($platform -ne 1)) { if ($version -and -not $isNew) { $arguments = '--update' } else { $arguments = '--install --no-distribution' }; try { $wsl = Start-Process -FilePath 'wsl.exe' -ArgumentList $arguments -Verb RunAs -WindowStyle Hidden -Wait -PassThru } catch { exit 1223 }; if ($wsl.ExitCode -ne 0) { exit 1 } }; if (@(Get-Service -Name HNS, vmcompute -ErrorAction SilentlyContinue).Count -lt 2) { exit 3010 }; if (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Docker Desktop') { exit 5 }; exit 0"
+									"$ErrorActionPreference = 'Stop'; $version = (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Lxss\\MSI' -ErrorAction SilentlyContinue).Version; $isOn = (Get-CimInstance Win32_ComputerSystem).HypervisorPresent -or ((Get-CimInstance Win32_Processor).VirtualizationFirmwareEnabled -contains $true); if (-not $isOn) { exit 2 }; $platform = (Get-CimInstance Win32_OptionalFeature | Where-Object Name -eq 'VirtualMachinePlatform').InstallState; $log = Join-Path $env:TEMP 'officeassistant-wsl.txt'; Remove-Item $log -ErrorAction SilentlyContinue; $isNew = $version -and ([version]$version -ge [version]'2.1.5'); if (-not $isNew -or ($platform -ne 1)) { if ($version -and -not $isNew) { $arguments = '--update' } else { $arguments = '--install --no-distribution' }; $command = '/c set WSL_UTF8=1&& wsl.exe ' + $arguments + ' > ' + [char]34 + $log + [char]34 + ' 2>&1'; try { $wsl = Start-Process -FilePath 'cmd.exe' -ArgumentList $command -Verb RunAs -WindowStyle Hidden -Wait -PassThru } catch { exit 1223 }; if ($wsl.ExitCode -ne 0) { Add-Content -LiteralPath $log -Value ('wsl.exe ' + $arguments + ' ended with ' + $wsl.ExitCode) } else { Remove-Item $log -ErrorAction SilentlyContinue } }; exit 0"
 								],
 								"interactive": true,
-								"restart": 3010,
 								"problems": {
 									"2": "This computer can not run Docker yet, as a setting called virtualisation is turned off. It is turned on in the settings shown as the computer starts, which differ for each make of computer. Your AI can say how for yours.",
-									"1223": "Windows was not given permission to install what Office Assistant needs. Run Office Assistant again, and press Yes when Windows asks.",
-									"5": "Docker is already installed on this computer for everyone who uses it, but it does not start. Office Assistant leaves it as it is, as it may hold someone's work. Restart your computer, then run Office Assistant again. If Docker still does not start, it needs repairing, and nothing in it should be removed without checking first whether anyone needs it."
+									"1223": "Windows was not given permission to install what Office Assistant needs. Run Office Assistant again, and press Yes when Windows asks."
 								},
 								"guides": {
 									"2": {
@@ -279,6 +367,19 @@
 								}
 							},
 							{
+								"run": [
+									"powershell",
+									"-NoProfile",
+									"-NonInteractive",
+									"-Command",
+									"$ErrorActionPreference = 'Stop'; $log = Join-Path $env:TEMP 'officeassistant-wsl.txt'; if (Test-Path $log) { Get-Content -LiteralPath $log -Encoding UTF8; Remove-Item $log; exit 1 }; if (@(Get-Service -Name HNS, vmcompute -ErrorAction SilentlyContinue).Count -lt 2) { exit 3010 }; if (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Docker Desktop') { exit 5 }; exit 0"
+								],
+								"restart": 3010,
+								"problems": {
+									"5": "Docker is already installed on this computer for everyone who uses it, but it does not start. Office Assistant leaves it as it is, as it may hold someone's work. Restart your computer, then run Office Assistant again. If Docker still does not start, it needs repairing, and nothing in it should be removed without checking first whether anyone needs it."
+								}
+							},
+							{
 								"download": "https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe"
 							},
 							{
@@ -393,7 +494,7 @@
 					"id": "xpra",
 					"name": "xpra",
 					"description": "Shows the browser running inside Office Assistant's container.",
-					"cost": "Free.",
+					"cost": "Free. On a Mac, press Allow if it then asks to find devices on local networks.",
 					"free": true,
 					"programs": [
 						"xpra",
@@ -453,11 +554,14 @@
 									"detach",
 									"/Volumes/Xpra"
 								]
+							},
+							{
+								"tell": "Your Mac may ask whether Xpra can find devices on local networks. Press Allow each time, as it is how Office Assistant shows its windows."
 							}
 						],
 						"mac-x64": [
 							{
-								"download": "https://xpra.org/dists/MacOS/x86_64/Xpra-Light-x86_64-7.0.1-r0.dmg"
+								"download": "https://xpra.org/dists/MacOS/x86_64/Xpra-x86_64-7.0.1-r0.dmg"
 							},
 							{
 								"run": [
@@ -481,6 +585,9 @@
 									"detach",
 									"/Volumes/Xpra"
 								]
+							},
+							{
+								"tell": "Your Mac may ask whether Xpra can find devices on local networks. Press Allow each time, as it is how Office Assistant shows its windows."
 							}
 						],
 						"windows-x64": [
@@ -507,7 +614,7 @@
 						]
 					},
 					"knownCauses": [
-						"The Mac package is not signed by Apple, so the person may need to allow it in System Settings.",
+						"On a Mac, the person presses Allow when asked whether Xpra can find devices on local networks.",
 						"On Windows, the installer needs administrator rights, so the person must press Yes when Windows asks.",
 						"On Linux, this installs with apt-get, so on Debian or Ubuntu. On another Linux, install xpra from xpra.org yourself.",
 						"On Linux, an xpra server already running uses port 14500. Stop it with: sudo systemctl disable --now xpra.socket",
@@ -556,6 +663,8 @@
 				"OFFICEASSISTANT_RELEASE_FOLLOW_UP=high",
 				"--env",
 				"OFFICEASSISTANT_REVIEW_FIX_LINES=200",
+				"--env",
+				"XPRA_SOCKET_TIMEOUT=300",
 				"{engineRunArguments...}"
 			],
 			"ready": "http://localhost:7878/api/status",
@@ -589,9 +698,12 @@
 				"{home}/.officefloor/ai/claude/home:/home/assistant",
 				"--volume",
 				"{dev}:/work",
+				"--env",
+				"XPRA_SOCKET_TIMEOUT=300",
 				"{engineRunArguments...}"
 			],
-			"timeoutSeconds": 60
+			"timeoutSeconds": 60,
+			"chat": "https://claude.ai/new"
 		},
 		{
 			"id": "gemini",
@@ -621,9 +733,12 @@
 				"{home}/.officefloor/ai/gemini/home:/home/assistant",
 				"--volume",
 				"{dev}:/work",
+				"--env",
+				"XPRA_SOCKET_TIMEOUT=300",
 				"{engineRunArguments...}"
 			],
-			"timeoutSeconds": 60
+			"timeoutSeconds": 60,
+			"chat": "https://gemini.google.com/app"
 		},
 		{
 			"id": "openai",
@@ -653,9 +768,12 @@
 				"{home}/.officefloor/ai/openai/home:/home/assistant",
 				"--volume",
 				"{dev}:/work",
+				"--env",
+				"XPRA_SOCKET_TIMEOUT=300",
 				"{engineRunArguments...}"
 			],
-			"timeoutSeconds": 60
+			"timeoutSeconds": 60,
+			"chat": "https://chatgpt.com/"
 		}
 	],
 	"display": {
