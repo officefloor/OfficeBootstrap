@@ -367,8 +367,16 @@ test.describe('when a step fails', () => {
 		expect(copied).toContain('The stand in engine is there, but does not start.');
 		expect(copied).not.toContain(home.folder);
 		await expect(page.locator('#copied')).toContainText('The message is copied.');
-		await page.close();
-		expect(await run.ended(BROWSER_ENDS)).toBe(1);
+
+		// Elsewhere the program also opens this computer's own browser, which keeps
+		// the page, so the program rightly stays for it
+		if (process.platform === 'linux') {
+			await page.close();
+			expect(await run.ended(BROWSER_ENDS)).toBe(1);
+		} else {
+			run.child.kill();
+			await run.exit;
+		}
 	});
 });
 
