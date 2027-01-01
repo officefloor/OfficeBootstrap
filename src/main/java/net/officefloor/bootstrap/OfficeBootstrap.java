@@ -848,10 +848,16 @@ public class OfficeBootstrap {
 			arguments.add(this.expand(placeholders, program));
 			arguments.addAll(this.expand(placeholders, detectArguments));
 			Command detect = new Command(arguments, null, DETECT_TIMEOUT, Mode.CAPTURE);
-			command = detect.describe();
-			result = this.environment.commands().run(detect);
-			if (result.isSuccess()) {
-				return new Detected(arguments.get(0), command, result);
+			CommandRunner.Result tried = this.environment.commands().run(detect);
+			if (tried.isSuccess()) {
+				return new Detected(arguments.get(0), detect.describe(), tried);
+			}
+
+			// Says what the one that is there answered, not one for another system
+			if (command.isEmpty() || (result.exitStatus() == CommandRunner.NOT_RUN)
+					&& (tried.exitStatus() != CommandRunner.NOT_RUN)) {
+				command = detect.describe();
+				result = tried;
 			}
 		}
 		return new Detected(null, command, result);

@@ -699,7 +699,8 @@ public class OfficeBootstrapTest {
 		assertEquals(OfficeBootstrap.SUCCESS, this.run("--setup", "--config", ConfigurationTest.PUBLISHED.toString()));
 		assertHeard("HEADING: Setting up Office Assistant again");
 		assertHeard("CHOOSE: A container engine, which runs Office Assistant and its AI");
-		assertHeard("INSTALLED: Docker. Docker is free for small businesses.\n");
+		assertHeard("INSTALLED: Docker. Docker is free for small businesses. On Windows and Mac, by installing it "
+				+ "you agree to Docker's terms, at https://www.docker.com/legal/docker-subscription-service-agreement/\n");
 		assertHeard("OPTION: Podman. Always free.\n");
 		assertFalse(this.person.heard().contains("ASKED: Install"), "Nothing installed, as Docker is already there");
 		assertTrue(this.computer.ran("docker run"), this.computer.describe());

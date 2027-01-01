@@ -190,6 +190,7 @@ test.describe('starting three times in one home', () => {
 
 		// Installing needs the person's approval
 		await expect(page.locator('#question-text')).toContainText('Install Stand in engine now?');
+		await expect(page.locator('#question-text a')).toHaveAttribute('href', 'https://example.com/terms');
 		await onlyTheQuestion(page);
 		await page.getByRole('button', { name: 'Yes' }).click();
 

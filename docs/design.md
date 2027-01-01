@@ -50,12 +50,13 @@ A native program starts at once, needs no Java installed, and is one file.
 | --- | --- | --- |
 | Linux, x64 | `ubuntu-22.04` | `OfficeAssistant-linux-x64.tar.gz`, holding `officeassistant` |
 | Windows, x64 | `windows-2025` | `OfficeAssistant-windows-x64.exe` |
-| Mac, Apple silicon and Intel | `macos-15` and `macos-15-intel`, joined by `lipo`. Intel is held on GraalVM 25.0.1, see "Intel Macs" | `OfficeAssistant-macos.zip`, holding `OfficeAssistant` |
+| Mac, Apple silicon and Intel | `macos-15` and `macos-15-intel`, joined by `lipo`. Intel is held on GraalVM 25.0.1, see "Intel Macs" | `OfficeAssistant-macos.dmg`, holding `Office Assistant.app` |
 
 * `native-image` cannot build for another system, so each is built on its own GitHub Actions runner.
 * Linux is built on the oldest Ubuntu runner, as the program needs that version of glibc or newer. It also needs `libz`, which every desktop Linux has.
 * The two Mac builds are joined into one program for both chips, so there is one download.
-* Linux is shipped in a `.tar.gz` and Mac in a `.zip`, as both keep the program runnable. A bare download is not.
+* Linux is shipped in a `.tar.gz`, as that keeps the program runnable. A bare download is not.
+* Mac is shipped as an app in a disk image, `.dmg`, beside Applications to drag it to, as Mac people expect. The scripts in `mac` make it. It has no icon in the Dock, as its page is in the browser, so an icon would bounce as though it never opened.
 * `jpackage` is the fallback from the same code, should a native build ever fail on a system.
 
 ### GraalVM
@@ -163,6 +164,10 @@ The page is shown for at least 3 seconds, so the button is always there long eno
 It takes effect after the current step finishes, so nothing is left half done.
 Pressing it before the page opens OfficeAssistant stops the opening, and the choices are shown again.
 If the setup takes longer than 3 seconds, OfficeAssistant opens as soon as it is ready.
+
+**Docker on Mac.** Its app is copied to Applications, which needs no password. Its settings are then written before it first starts, so none of its own windows open: its terms, which the person agreed to when asked to install it, its welcome, and its dashboard. With settings already there, Docker takes itself as an older version and asks for a password, to put its commands and socket where every account finds them. So the settings also say to keep to the person's own folders, as Docker does by itself when new. Office Assistant finds Docker by its full path, so needs neither. On Intel, xpra's full download is used, as its Light one has no `xpra` command.
+
+**The window on Mac.** Before its first word, the Mac's xpra looks up the computer's own name on the network, which took 37 seconds on GitHub's Macs, while xpra's server hangs up after 20. So no window opened, though setup said all was ready. Both containers are given `XPRA_SOCKET_TIMEOUT`, so their servers wait 300 seconds. It changes only how long a new client may take. The Mac also asks whether Xpra can find devices on local networks, which none of its options tried stop, so the person is told beforehand to press Allow.
 
 **Docker on Windows.** It is installed for one person, which needs no administrator. First the configuration checks virtualisation is on, before Docker is downloaded, and adds or updates WSL 2 if needed. Should Windows not add it, its own reason is in the message for the AI. A step ending with its `restart` status has the person asked to restart. Windows then opens Office Assistant again as they sign in, and it carries on without asking to install again. Still needing a restart after one is a failure, so it never asks forever. Virtualisation being off shows the guide for the computer's make: HP, Dell, Lenovo, ASUS, Acer, or a general one. Its button has Windows restart straight into the computer's settings, for which Windows asks permission. Where Windows can not, the guide says the key to press instead. Still off afterwards, the guide is shown again. The words are in the configuration, in `guides`, so another make needs no release. Programs up to 0.2.2 say only what is wrong, from `problems`. Docker installed before for everyone is used when it works. When it does not start it is left alone, as it may hold someone's work, and the person is given the message for their AI. Only the usual path is automated, and anything unusual is handed to their AI.
 
@@ -322,7 +327,7 @@ Both are written in `.github/workflows/build.yml`. Mac signing is on. Windows si
 * Notarised only for a release, as only a release is downloaded, and Apple can take hours. Running `build.yml` by hand notarises too, so notarising is proven without a release. The submission's id is shown at once. After an hour the job stops, saying Apple is still checking, and is run again once Apple accepts it. A release is published only once Apple accepts its program.
 * The certificate is `Developer ID Application: Daniel Sagenschneider (Z8NACV4788)`, valid until 16 January 2028. Renew it before then, and replace `MACOS_CERTIFICATE_P12` and `MACOS_CERTIFICATE_PASSWORD`.
 * A native program needs no special permissions under the hardened runtime, as it makes no code while running.
-* A bare program cannot have Apple's answer stapled to it, so the Mac asks Apple online the first time it opens. The next step is wrapping it in an `.app` inside a `.dmg`, which can be stapled, and which opens without Terminal.
+* The app is notarised and Apple's answer stapled to it, then the same for the disk image holding it, so each opens without the Mac asking Apple online. Both are signed.
 
 Secrets: `MACOS_CERTIFICATE_P12`, `MACOS_CERTIFICATE_PASSWORD`, `MACOS_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD`.
 
@@ -390,6 +395,6 @@ The page links to the files above.
 | --- | --- |
 | Publishing the configuration to `bootstrap.officefloor.net` | Needs OfficeAssistant's, ChatGPT's, Claude's and Gemini's images released, then New key and the first Release, which publishes it. The domain, its HTTPS and GitHub Pages already serve a placeholder page from the `gh-pages` branch, which Release publishes over |
 | Updating itself, and the signed `latest.json` | Nothing to update until a second release |
-| The `.app` and `.dmg` for Mac, then Windows signing | Windows needs its certificate registered |
+| Windows signing | Windows needs its certificate registered |
 | Windows and Mac steps in the configuration, proven on real computers | As decided: Linux first |
 | Checks for BitLocker | Windows only |

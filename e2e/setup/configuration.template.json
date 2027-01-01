@@ -17,7 +17,7 @@
 					"id": "standin",
 					"name": "Stand in engine",
 					"description": "Stands in for Docker in the setup test.",
-					"cost": "Free.",
+					"cost": "Free. By installing it you agree to its terms, at https://example.com/terms",
 					"free": true,
 					"programs": [
 						"{home}/bin/engine",

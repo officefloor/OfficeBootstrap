@@ -9,8 +9,8 @@
 # or quarterly, never every merge. See Upgrading people in docs/design.md.
 #
 # The configuration is checked by the program's own tests, every image it pins
-# must be released, and the newest program released must set up Windows with it,
-# before it is published.
+# must be released, and the newest program released must set up Windows and a Mac
+# with it, before it is published.
 #
 # It is published for the current generation of the configuration's key, at
 # <generation>/configuration.json, signed with that generation's private key in
@@ -71,9 +71,18 @@ jobs:
       generation: ${{ vars.CONFIGURATION_GENERATION }}
     secrets: inherit
 
+  mac-setup:
+    name: Mac setup
+    needs: check
+    uses: ./.github/workflows/mac-setup.yml
+    with:
+      released: true
+      generation: ${{ vars.CONFIGURATION_GENERATION }}
+    secrets: inherit
+
   publish:
     name: Publish
-    needs: [ check, windows-setup ]
+    needs: [ check, windows-setup, mac-setup ]
     runs-on: ubuntu-latest
     permissions:
       contents: write

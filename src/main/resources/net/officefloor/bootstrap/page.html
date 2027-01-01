@@ -287,7 +287,19 @@
 			const isAgree = question.kind === 'agree';
 			const isGuide = question.kind === 'guide';
 			const text = document.getElementById('question-text');
-			text.textContent = question.kind === 'choose' || isGuide ? question.title : question.text;
+			// An address in it is a link, such as the terms of what is installed
+			text.replaceChildren(...(question.kind === 'choose' || isGuide ? question.title : question.text)
+				.split(/(https:\/\/\S+)/).map((part) => {
+					if (!/^https:\/\//.test(part)) {
+						return document.createTextNode(part);
+					}
+					const address = document.createElement('a');
+					address.href = part;
+					address.target = '_blank';
+					address.rel = 'noopener';
+					address.textContent = part;
+					return address;
+				}));
 			text.classList.toggle('terms', isAgree);
 			const link = document.getElementById('terms-link');
 			if (isAgree && /^https:\/\//.test(question.link)) {

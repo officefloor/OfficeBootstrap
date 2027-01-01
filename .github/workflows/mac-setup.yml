@@ -1,0 +1,79 @@
+# Runs the whole setup on a real Mac, with the real Docker and xpra, opening the
+# app from Applications as a person does. See e2e/mac/setup.py.
+#
+#   Called by build.yml: the app just built, so also before a release.
+#   Called by site.yml:  the newest released, before its configuration is
+#                        published, as that is what people have.
+#
+# Intel only, as GitHub's Apple silicon Macs can not run Docker's Linux.
+
+name: Mac setup
+
+on:
+  workflow_call:
+    inputs:
+      released:
+        description: Try the newest app released, rather than this run's
+        type: boolean
+        required: false
+      ref:
+        description: Commit to try, for a release already out
+        type: string
+        required: false
+      generation:
+        description: Generation of the configuration's key, or empty for the build's own
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    name: no-docker
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/download-artifact@v8
+        if: ${{ !inputs.released }}
+        with:
+          name: officebootstrap-macos-universal
+          path: program
+
+      - name: The newest app released
+        if: ${{ inputs.released }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p program
+          if ! gh release download --repo "$GITHUB_REPOSITORY" --pattern OfficeAssistant-macos.dmg --dir program; then
+            # 0.2.3 had the program alone, in a zip. Remove once a later one is out
+            gh release download --repo "$GITHUB_REPOSITORY" --pattern OfficeAssistant-macos.zip --dir program
+            unzip -q program/OfficeAssistant-macos.zip -d program
+            mac/app.sh program/OfficeAssistant 0.2.3 program
+            mac/dmg.sh program program/OfficeAssistant-macos.dmg
+          fi
+
+      - uses: ./.github/actions/configuration-key
+        with:
+          private-key: ${{ secrets[format('CONFIGURATION_PRIVATE_KEY_{0}', inputs.generation)] }}
+
+      - name: Set up a Mac without Docker
+        run: python3 e2e/mac/setup.py program/OfficeAssistant-macos.dmg target/configuration-key/private.pem pictures
+
+      - uses: ./.github/actions/configuration-key
+        if: always()
+        with:
+          cleanup: 'true'
+
+      # What a person sees at each step, holding no secret
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mac-setup-pictures
+          path: pictures
+          if-no-files-found: ignore

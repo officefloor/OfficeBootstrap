@@ -6,10 +6,11 @@ Playwright drives the whole solution, as a person would, in two parts.
 | --- | --- | --- | --- |
 | `setup` | The native program follows a configuration on this system, and its setup page works | Node and pnpm | Linux, Windows, Mac on Apple silicon and Intel, and the universal Mac program |
 | `windows/setup.ps1` | The whole setup on a real Windows computer, from each scenario a person may start from | A throwaway Windows computer | Windows |
+| `mac/setup.py` | The whole setup on a real Mac without Docker, from the app in Applications | A throwaway Mac | Mac on Intel |
 | `build` | An application is built through OfficeAssistant's page, with the mock AI and OfficeBuild | Docker, Node and pnpm | Linux |
 | `verify` | An AI image meets [OfficeAssistant's AI interface](https://github.com/officefloor/OfficeAssistant/blob/main/docs/ai-interface.md) | Docker, Node, pnpm, xpra, and a person to sign in | Never. Run by hand |
 
-GitHub's Mac runners can not run Linux containers, and its Windows ones only once Docker Desktop is installed. So the `setup` test uses stand ins for Docker and xpra, proving the parts of OfficeBootstrap that differ on each system. OfficeAssistant and the mock run as Linux containers everywhere, so the `build` test runs once, on Linux.
+GitHub's Apple silicon runners can not run Linux containers, and its Windows ones only once Docker Desktop is installed. So the `setup` test uses stand ins for Docker and xpra, proving the parts of OfficeBootstrap that differ on each system. OfficeAssistant and the mock run as Linux containers everywhere, so the `build` test runs once, on Linux.
 
 Both use the native program, `target/officebootstrap`, or the one named by `OFFICEBOOTSTRAP`.
 
@@ -46,6 +47,10 @@ The tests:
 5. A download that is not the file expected gives the message for the AI, without the home folder in it.
 
 On Linux a stand in `xdg-open` lets Playwright's browser show the setup page, as the runner has no desktop. On Windows and Mac the system's own way of opening the browser is used, so it is tested too.
+
+## Mac setup
+
+`mac/setup.py` opens the app from Applications on a real Intel Mac without Docker, and answers its page, with the real Docker and xpra, following `site/configuration.json`. It checks both containers run, OfficeAssistant answers, xpra shows its window, and that nothing of Docker's own asks the person anything. Its pictures of the screen are kept with the run. It installs into Applications, so runs only in CI. Not tried: Apple silicon, as GitHub's can not run Docker's Linux.
 
 ## Windows setup
 

@@ -38,7 +38,7 @@ From the [latest release](https://github.com/officefloor/OfficeBootstrap/release
 | --- | --- |
 | Linux | `OfficeAssistant-linux-x64.tar.gz` |
 | Windows | `OfficeAssistant-windows-x64.exe` |
-| Mac, Apple silicon or Intel | `OfficeAssistant-macos.zip` |
+| Mac, Apple silicon or Intel | `OfficeAssistant-macos.dmg` |
 
 The Windows program is not signed yet, so Windows will warn about it.
 

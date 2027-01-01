@@ -506,4 +506,19 @@ public class ConfigurationTest {
 				.isFollowableBy("0.2.0"));
 	}
 
+	/**
+	 * The Mac's xpra can take longer to speak than xpra's server waits by itself.
+	 */
+	@Test
+	public void waitsForTheMacsXpra() throws Exception {
+		for (Path file : List.of(PUBLISHED, LOCAL)) {
+			for (Configuration.Container container : read(file).containers()) {
+				if (!container.name().equals("officeassistant-registry")) {
+					assertTrue(container.runArguments().contains("XPRA_SOCKET_TIMEOUT=300"),
+							container.id() + " in " + file);
+				}
+			}
+		}
+	}
+
 }

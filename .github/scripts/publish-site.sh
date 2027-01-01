@@ -49,10 +49,20 @@ rm -f "$PAGES/configuration.json" "$PAGES/configuration.json.sig"
 
 # A release may go out without the Mac download, so the page never links to one
 # that is not there
-MAC='https://github.com/officefloor/OfficeBootstrap/releases/latest/download/OfficeAssistant-macos.zip'
-if [[ "$(curl --silent --location --head --retry 3 --output /dev/null --write-out '%{http_code}' "$MAC")" == 404 ]]; then
-	sed -i "s|<a href=\"$MAC\">Mac</a>|Mac, coming soon|" "$PAGES/index.html"
-	echo "The latest release has no Mac download, so the page says it is coming soon"
+MAC='https://github.com/officefloor/OfficeBootstrap/releases/latest/download/OfficeAssistant-macos.dmg'
+answer() {
+	curl --silent --location --head --retry 3 --output /dev/null --write-out '%{http_code}' "$1"
+}
+if [[ "$(answer "$MAC")" == 404 ]]; then
+	# 0.2.3 and before had the program in a zip. Remove once a later one is out
+	ZIP="${MAC%.dmg}.zip"
+	if [[ "$(answer "$ZIP")" == 200 ]]; then
+		sed -i "s|$MAC|$ZIP|" "$PAGES/index.html"
+		echo "The latest release has the Mac download as a zip, so the page links to that"
+	else
+		sed -i "s|<a href=\"$MAC\">Mac</a>|Mac, coming soon|" "$PAGES/index.html"
+		echo "The latest release has no Mac download, so the page says it is coming soon"
+	fi
 fi
 
 # The configuration of the current generation, checked as the program checks it

@@ -570,6 +570,14 @@ jobs:
           lipo -info officebootstrap
           ./officebootstrap --version
 
+      # People get it as an app in a disk image. See docs/design.md, "Mac"
+      - name: Make the app
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          REVISION="$(sed -n 's|.*<revision>\(.*\)</revision>.*|\1|p' pom.xml | head -n 1)"
+          mac/app.sh officebootstrap "${VERSION:-$REVISION}" .
+
       # Signed with the Developer ID and the hardened runtime, before the setup
       # test, so the signed program is the one tested. Pull requests are not
       # given the secrets, so their program is not signed. See docs/design.md, "Signing".
@@ -592,9 +600,9 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
           security list-keychains -d user -s "$KEYCHAIN"
           codesign --force --options runtime --timestamp \
-            --sign "$MACOS_SIGNING_IDENTITY" officebootstrap
-          codesign --verify --strict --verbose=2 officebootstrap
-          ./officebootstrap --version
+            --sign "$MACOS_SIGNING_IDENTITY" 'Office Assistant.app'
+          codesign --verify --deep --strict --verbose=2 'Office Assistant.app'
+          'Office Assistant.app/Contents/MacOS/OfficeAssistant' --version
 
       # The program people download, following the stand in configuration
       # pnpm rather than npm, as it runs no package's install scripts unless allowed
@@ -611,7 +619,7 @@ jobs:
       - name: Setup end to end
         working-directory: e2e
         env:
-          OFFICEBOOTSTRAP: ${{ github.workspace }}/officebootstrap
+          OFFICEBOOTSTRAP: ${{ github.workspace }}/Office Assistant.app/Contents/MacOS/OfficeAssistant
         run: |
           pnpm install --frozen-lockfile
           pnpm exec playwright install chromium
@@ -621,10 +629,9 @@ jobs:
       # only a release is downloaded, which release.yml runs by hand, or to prove
       # notarising works before a release. Every push still signs it and tests
       # the signed program.
-      # A bare program cannot have Apple's answer stapled to it, so the Mac
-      # asks Apple online when it is first opened. Wrapping it in an .app,
-      # which can be stapled, is the next step.
-      - name: Notarise for Mac
+      # The app is checked before it goes in the disk image, so Apple's answer is
+      # attached to the app too, which is what stays on the person's Mac.
+      - name: Notarise the app
         # Not the next version a release starts this on, before it goes onto main
         if: github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/heads/release/')
         timeout-minutes: 70
@@ -633,31 +640,34 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
-          AUTH=(--apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD")
-          ditto -c -k officebootstrap "$RUNNER_TEMP/notarise.zip"
+          mac/notarise.sh 'Office Assistant.app'
 
-          # Its id is shown at once, so a submission still being checked can be followed
-          xcrun notarytool submit "$RUNNER_TEMP/notarise.zip" "${AUTH[@]}" \
-            --output-format json > "$RUNNER_TEMP/submit.json"
-          ID="$(plutil -extract id raw "$RUNNER_TEMP/submit.json")"
-          echo "Sent to Apple as submission $ID"
+      - name: Make the disk image
+        env:
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+        run: |
+          mac/dmg.sh . OfficeAssistant-macos.dmg
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            codesign --force --timestamp --sign "$MACOS_SIGNING_IDENTITY" OfficeAssistant-macos.dmg
+            codesign --verify --strict --verbose=2 OfficeAssistant-macos.dmg
+          fi
 
-          # Waits at most an hour, then asks Apple where it is, as notarytool
-          # can succeed even when Apple refuses the program
-          xcrun notarytool wait "$ID" "${AUTH[@]}" --timeout 1h || true
-          xcrun notarytool info "$ID" "${AUTH[@]}" --output-format json > "$RUNNER_TEMP/info.json"
-          STATUS="$(plutil -extract status raw "$RUNNER_TEMP/info.json")"
-          case "$STATUS" in
-            Accepted)
-              echo "Apple accepted the program" ;;
-            "In Progress")
-              echo "Apple is still checking submission $ID after an hour. Run this job again once it is accepted."
-              exit 1 ;;
-            *)
-              xcrun notarytool log "$ID" "${AUTH[@]}" || true
-              echo "Apple did not accept the program: $STATUS"
-              exit 1 ;;
-          esac
+      - name: Notarise the disk image
+        # Not the next version a release starts this on, before it goes onto main
+        if: github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/heads/release/')
+        timeout-minutes: 70
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          mac/notarise.sh OfficeAssistant-macos.dmg
+          # As the Mac decides when a person opens it
+          spctl --assess --type open --context context:primary-signature --verbose=2 OfficeAssistant-macos.dmg
+          spctl --assess --type execute --verbose=2 'Office Assistant.app'
+
+      - name: Open it from Applications
+        run: mac/try.sh OfficeAssistant-macos.dmg
 
       - uses: ./.github/actions/configuration-key
         if: always()
@@ -667,5 +677,16 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: officebootstrap-macos-universal
-          path: officebootstrap
+          path: OfficeAssistant-macos.dmg
           if-no-files-found: error
+
+  # The whole setup with the real Docker and xpra, as a person opens the app
+  mac-setup:
+    name: Mac setup
+    needs: macos-universal
+    if: ${{ !cancelled() && needs.macos-universal.result == 'success' }}
+    uses: ./.github/workflows/mac-setup.yml
+    with:
+      ref: ${{ inputs.ref }}
+      generation: ${{ inputs.generation }}
+    secrets: inherit

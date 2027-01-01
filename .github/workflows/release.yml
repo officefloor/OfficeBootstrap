@@ -85,7 +85,7 @@ jobs:
         run: |
           if [[ "$MAC_ONLY" == true ]]; then
             TAG="$(gh release view --json tagName --jq .tagName)"
-            if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx OfficeAssistant-macos.zip; then
+            if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qE '^OfficeAssistant-macos\.(dmg|zip)$'; then
               echo "$TAG already has its Mac download"
               exit 1
             fi
@@ -220,12 +220,9 @@ jobs:
           # Windows: the program itself
           cp built/officebootstrap-windows-x64/officebootstrap.exe dist/OfficeAssistant-windows-x64.exe
 
-          # Mac: one program for both chips, zipped to keep it runnable
+          # Mac: the app for both chips, in a disk image
           if [[ "$MAC" == true ]]; then
-            mkdir package/macos
-            cp built/officebootstrap-macos-universal/officebootstrap package/macos/OfficeAssistant
-            chmod +x package/macos/OfficeAssistant
-            (cd package/macos && zip -q ../../dist/OfficeAssistant-macos.zip OfficeAssistant)
+            cp built/officebootstrap-macos-universal/OfficeAssistant-macos.dmg dist/
           fi
 
           (cd dist && sha256sum * > SHA256SUMS.txt)
@@ -292,12 +289,10 @@ jobs:
           TAG: v${{ needs.version.outputs.version }}
         run: |
           mkdir dist
-          mv built/officebootstrap OfficeAssistant
-          chmod +x OfficeAssistant
-          zip -q dist/OfficeAssistant-macos.zip OfficeAssistant
+          mv built/OfficeAssistant-macos.dmg dist/
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS.txt --dir dist
-          (cd dist && sha256sum OfficeAssistant-macos.zip >> SHA256SUMS.txt && cat SHA256SUMS.txt)
-          gh release upload "$TAG" dist/OfficeAssistant-macos.zip dist/SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
+          (cd dist && sha256sum OfficeAssistant-macos.dmg >> SHA256SUMS.txt && cat SHA256SUMS.txt)
+          gh release upload "$TAG" dist/OfficeAssistant-macos.dmg dist/SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
 
       - uses: actions/checkout@v7
         with:
@@ -305,7 +300,7 @@ jobs:
 
       - name: Link to it
         run: |
-          MAC='https://github.com/officefloor/OfficeBootstrap/releases/latest/download/OfficeAssistant-macos.zip'
+          MAC='https://github.com/officefloor/OfficeBootstrap/releases/latest/download/OfficeAssistant-macos.dmg'
           sed -i "s|<li>Mac, coming soon</li>|<li><a href=\"$MAC\">Mac</a></li>|" index.html
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

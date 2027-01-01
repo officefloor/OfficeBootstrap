@@ -18,7 +18,7 @@
 				{
 					"id": "docker",
 					"name": "Docker",
-					"cost": "Docker is free for small businesses.",
+					"cost": "Docker is free for small businesses. On Windows and Mac, by installing it you agree to Docker's terms, at https://www.docker.com/legal/docker-subscription-service-agreement/",
 					"free": true,
 					"programs": [
 						"docker",
@@ -82,6 +82,51 @@
 								]
 							},
 							{
+								"mergeJson": {
+									"file": "{home}/Library/Group Containers/group.com.docker/settings-store.json",
+									"path": [
+										"LicenseTermsVersion"
+									],
+									"value": 2
+								}
+							},
+							{
+								"mergeJson": {
+									"file": "{home}/Library/Group Containers/group.com.docker/settings-store.json",
+									"path": [
+										"DisplayedOnboarding"
+									],
+									"value": true
+								}
+							},
+							{
+								"mergeJson": {
+									"file": "{home}/Library/Group Containers/group.com.docker/settings-store.json",
+									"path": [
+										"OpenUIOnStartupDisabled"
+									],
+									"value": true
+								}
+							},
+							{
+								"mergeJson": {
+									"file": "{home}/Library/Group Containers/group.com.docker/settings-store.json",
+									"path": [
+										"DockerBinInstallPath"
+									],
+									"value": "user"
+								}
+							},
+							{
+								"mergeJson": {
+									"file": "{home}/Library/Group Containers/group.com.docker/settings-store.json",
+									"path": [
+										"EnableDefaultDockerSocket"
+									],
+									"value": false
+								}
+							},
+							{
 								"run": [
 									"open",
 									"-a",
@@ -115,6 +160,51 @@
 									"detach",
 									"/Volumes/Docker"
 								]
+							},
+							{
+								"mergeJson": {
+									"file": "{home}/Library/Group Containers/group.com.docker/settings-store.json",
+									"path": [
+										"LicenseTermsVersion"
+									],
+									"value": 2
+								}
+							},
+							{
+								"mergeJson": {
+									"file": "{home}/Library/Group Containers/group.com.docker/settings-store.json",
+									"path": [
+										"DisplayedOnboarding"
+									],
+									"value": true
+								}
+							},
+							{
+								"mergeJson": {
+									"file": "{home}/Library/Group Containers/group.com.docker/settings-store.json",
+									"path": [
+										"OpenUIOnStartupDisabled"
+									],
+									"value": true
+								}
+							},
+							{
+								"mergeJson": {
+									"file": "{home}/Library/Group Containers/group.com.docker/settings-store.json",
+									"path": [
+										"DockerBinInstallPath"
+									],
+									"value": "user"
+								}
+							},
+							{
+								"mergeJson": {
+									"file": "{home}/Library/Group Containers/group.com.docker/settings-store.json",
+									"path": [
+										"EnableDefaultDockerSocket"
+									],
+									"value": false
+								}
 							},
 							{
 								"run": [
@@ -404,7 +494,7 @@
 					"id": "xpra",
 					"name": "xpra",
 					"description": "Shows the browser running inside Office Assistant's container.",
-					"cost": "Free.",
+					"cost": "Free. On a Mac, press Allow if it then asks to find devices on local networks.",
 					"free": true,
 					"programs": [
 						"xpra",
@@ -464,11 +554,14 @@
 									"detach",
 									"/Volumes/Xpra"
 								]
+							},
+							{
+								"tell": "Your Mac may ask whether Xpra can find devices on local networks. Press Allow each time, as it is how Office Assistant shows its windows."
 							}
 						],
 						"mac-x64": [
 							{
-								"download": "https://xpra.org/dists/MacOS/x86_64/Xpra-Light-x86_64-7.0.1-r0.dmg"
+								"download": "https://xpra.org/dists/MacOS/x86_64/Xpra-x86_64-7.0.1-r0.dmg"
 							},
 							{
 								"run": [
@@ -492,6 +585,9 @@
 									"detach",
 									"/Volumes/Xpra"
 								]
+							},
+							{
+								"tell": "Your Mac may ask whether Xpra can find devices on local networks. Press Allow each time, as it is how Office Assistant shows its windows."
 							}
 						],
 						"windows-x64": [
@@ -518,7 +614,7 @@
 						]
 					},
 					"knownCauses": [
-						"The Mac package is not signed by Apple, so the person may need to allow it in System Settings.",
+						"On a Mac, the person presses Allow when asked whether Xpra can find devices on local networks.",
 						"On Windows, the installer needs administrator rights, so the person must press Yes when Windows asks.",
 						"On Linux, this installs with apt-get, so on Debian or Ubuntu. On another Linux, install xpra from xpra.org yourself.",
 						"On Linux, an xpra server already running uses port 14500. Stop it with: sudo systemctl disable --now xpra.socket",
@@ -567,6 +663,8 @@
 				"OFFICEASSISTANT_RELEASE_FOLLOW_UP=high",
 				"--env",
 				"OFFICEASSISTANT_REVIEW_FIX_LINES=200",
+				"--env",
+				"XPRA_SOCKET_TIMEOUT=300",
 				"{engineRunArguments...}"
 			],
 			"ready": "http://localhost:7878/api/status",
@@ -600,6 +698,8 @@
 				"{home}/.officefloor/ai/claude/home:/home/assistant",
 				"--volume",
 				"{dev}:/work",
+				"--env",
+				"XPRA_SOCKET_TIMEOUT=300",
 				"{engineRunArguments...}"
 			],
 			"timeoutSeconds": 60,
@@ -633,6 +733,8 @@
 				"{home}/.officefloor/ai/gemini/home:/home/assistant",
 				"--volume",
 				"{dev}:/work",
+				"--env",
+				"XPRA_SOCKET_TIMEOUT=300",
 				"{engineRunArguments...}"
 			],
 			"timeoutSeconds": 60,
@@ -666,6 +768,8 @@
 				"{home}/.officefloor/ai/openai/home:/home/assistant",
 				"--volume",
 				"{dev}:/work",
+				"--env",
+				"XPRA_SOCKET_TIMEOUT=300",
 				"{engineRunArguments...}"
 			],
 			"timeoutSeconds": 60,

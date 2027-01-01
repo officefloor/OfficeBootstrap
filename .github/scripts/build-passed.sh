@@ -20,9 +20,14 @@ conclusion() {
 	jq -r --arg name "Build / $1" '[.jobs[] | select(.name == $name)] | last | .conclusion // "missing"' "$JOBS"
 }
 
+# Built, and setting up a real Mac
+macPassed() {
+	[[ "$(conclusion 'Native macos-universal')" == success && "$(conclusion 'Mac setup / no-docker')" == success ]]
+}
+
 if [[ "${MAC_ONLY:-false}" == true ]]; then
-	if [[ "$(conclusion 'Native macos-universal')" != success ]]; then
-		echo "The Mac program is not built. Press Re-run failed jobs, or run this again at a quieter time" >&2
+	if ! macPassed; then
+		echo "The Mac program is not built, or did not set up a Mac. Press Re-run failed jobs, or run this again at a quieter time" >&2
 		exit 1
 	fi
 	echo "mac=true"
@@ -42,16 +47,16 @@ for JOB in "${NEEDED[@]}"; do
 		exit 1
 	fi
 done
-OTHERS="$(jq -r '.jobs[] | select(.name | startswith("Build / ")) | select(.name | startswith("Build / Native macos-") | not)
+OTHERS="$(jq -r '.jobs[] | select(.name | startswith("Build / ")) | select(.name | test("^Build / (Native macos-|Mac setup)") | not)
 	| select(.conclusion != "success" and .conclusion != "skipped") | "\(.name): \(.conclusion)"' "$JOBS")"
 if [[ -n "$OTHERS" ]]; then
 	echo "Did not pass: $OTHERS" >&2
 	exit 1
 fi
 
-if [[ "$(conclusion 'Native macos-universal')" == success ]]; then
+if macPassed; then
 	echo "mac=true"
 else
-	echo "The Mac program is not built, so this release goes out without it. Run Release with Mac only ticked to add it" >&2
+	echo "The Mac program is not built, or did not set up a Mac, so this release goes out without it. Run Release with Mac only ticked to add it" >&2
 	echo "mac=false"
 fi
