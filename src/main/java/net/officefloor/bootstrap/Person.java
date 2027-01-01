@@ -153,19 +153,32 @@ public interface Person {
 	}
 
 	/**
+	 * What went wrong, and how the person gets help.
+	 *
+	 * @param problem Plain words on what was being done.
+	 * @param detail  Plain words on what went wrong.
+	 * @param message Message for the person to paste into their AI.
+	 * @param ai      Name of the AI the person chose, or empty if not yet chosen.
+	 * @param chat    Address of that AI's own chat, or empty.
+	 */
+	record Failure(String problem, String detail, String message, String ai, String chat) {
+	}
+
+	/**
 	 * Shows the message for the person's AI, as a step failed.
 	 *
-	 * @param problem Plain words on what went wrong.
-	 * @param message Message for the person to paste into their AI.
+	 * @param failure {@link Failure}.
 	 */
-	default void failed(String problem, String message) {
+	default void failed(Failure failure) {
 		this.tell("");
-		this.tell(problem);
+		this.tell(failure.problem());
+		this.tell(failure.detail());
 		this.tell("Paste the message below into your AI, and it can help you fix it.");
-		this.tell("If your AI is not working yet, use any AI chat, or get help.");
+		this.tell(failure.chat().isEmpty() ? "If your AI is not working yet, use any AI chat, or get help."
+				: "You can chat with " + failure.ai() + " at " + failure.chat());
 		this.tell("");
 		this.tell("========== Copy from here ==========");
-		this.tell(message.stripTrailing());
+		this.tell(failure.message().stripTrailing());
 		this.tell("========== Copy to here ==========");
 	}
 

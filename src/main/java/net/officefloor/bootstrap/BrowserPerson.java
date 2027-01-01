@@ -484,16 +484,19 @@ public class BrowserPerson implements Person, AutoCloseable {
 	}
 
 	@Override
-	public synchronized void failed(String problem, String message) {
+	public synchronized void failed(Failure failure) {
 		this.heading = "Office Assistant needs your help";
-		this.activity = problem;
+		this.activity = failure.problem();
 		this.canSetUpAgain = false;
 		this.ready = null;
 		this.openRequested = false;
-		Map<String, Object> failure = new LinkedHashMap<>();
-		failure.put("problem", problem);
-		failure.put("message", message.stripTrailing());
-		this.failed = failure;
+		Map<String, Object> shown = new LinkedHashMap<>();
+		shown.put("problem", failure.problem());
+		shown.put("detail", failure.detail());
+		shown.put("message", failure.message().stripTrailing());
+		shown.put("ai", failure.ai());
+		shown.put("chat", failure.chat());
+		this.failed = shown;
 	}
 
 	@Override

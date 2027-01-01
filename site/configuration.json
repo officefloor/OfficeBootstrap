@@ -591,7 +591,8 @@
 				"{dev}:/work",
 				"{engineRunArguments...}"
 			],
-			"timeoutSeconds": 60
+			"timeoutSeconds": 60,
+			"chat": "https://claude.ai/new"
 		},
 		{
 			"id": "gemini",
@@ -623,7 +624,8 @@
 				"{dev}:/work",
 				"{engineRunArguments...}"
 			],
-			"timeoutSeconds": 60
+			"timeoutSeconds": 60,
+			"chat": "https://gemini.google.com/app"
 		},
 		{
 			"id": "openai",
@@ -655,7 +657,8 @@
 				"{dev}:/work",
 				"{engineRunArguments...}"
 			],
-			"timeoutSeconds": 60
+			"timeoutSeconds": 60,
+			"chat": "https://chatgpt.com/"
 		}
 	],
 	"display": {

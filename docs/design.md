@@ -104,7 +104,7 @@ The person often waits while Docker downloads or installs. Messages and progress
 The xpra window opens for 5 seconds, confirming the display works.
 The setup page then moves to OfficeAssistant in the person's own browser.
 
-When a step fails, the page shows the message for the person's AI with a Copy button, and stays available while the page is open.
+When a step fails, the page says what went wrong and shows the message for the person's AI. Get help from the AI they chose copies the message, then opens that AI's own chat, from its `chat` in the configuration, for them to paste it into. The message is never put in the address, so nothing is sent until they send it. Copy the message is beside it, and is the only button before an AI is chosen. All of it stays until the page is closed.
 
 * **Passwords go to the system's own box,** such as `pkexec` on Linux, never to the page.
 * **Running the program again while its page is open** shows that page again, instead of starting twice. Its address is kept in `~/.officeassistant/running` while it runs.

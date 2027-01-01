@@ -269,6 +269,7 @@
 		{
 			"id": "second",
 			"title": "Second AI",
+			"chat": "https://chat.example.com/new",
 			"description": "The second stand in AI.",
 			"free": true,
 			"cost": "Costs nothing.",

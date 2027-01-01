@@ -330,10 +330,46 @@ test.describe('changing a setting of the computer first', () => {
 			await page.screenshot({ path: test.info().outputPath('guide.png'), fullPage: true });
 			await page.getByRole('button', { name: 'Not now' }).click();
 			await expect(page.locator('#activity')).toContainText('Change the setting when you are ready.');
+			await page.close();
 			expect(await run.ended(BROWSER_ENDS)).toBe(2);
 			expect(existsSync(join(home.folder, 'bin', 'engine.mjs'))).toBe(false);
 		});
 	}
+});
+
+test.describe('when a step fails', () => {
+
+	let home: Home | undefined;
+
+	test.afterEach(() => home?.remove());
+
+	test('the AI chosen helps, in its own chat, with the message copied', async ({ page, context }) => {
+		await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+		await context.route('https://chat.example.com/**', (route) => route.fulfill({ contentType: 'text/html', body: '<h1>Chat</h1>' }));
+		home = new Home(await ports(), undefined, {
+			run: ['node', '-e', 'process.exit(5)'], problems: { 5: 'The stand in engine is there, but does not start.' }
+		});
+		const run = home.run();
+		await page.goto(await run.setupPage());
+		await page.getByRole('button', { name: 'I agree' }).click(STARTING);
+		await page.locator('#choices button', { hasText: 'Second AI' }).click(STARTING);
+		await page.getByRole('button', { name: 'Yes', exact: true }).click(STARTING);
+
+		await expect(page.locator('#failed-detail')).toHaveText('The stand in engine is there, but does not start.', STARTING);
+		await page.screenshot({ path: test.info().outputPath('failed.png'), fullPage: true });
+		const opening = context.waitForEvent('page');
+		await page.getByRole('button', { name: 'Get help from Second AI' }).click();
+		const chat = await opening;
+		// Nothing of the message is in the address, as only the person sends it
+		await expect(chat).toHaveURL('https://chat.example.com/new');
+		await page.bringToFront();
+		const copied = await page.evaluate(() => navigator.clipboard.readText());
+		expect(copied).toContain('The stand in engine is there, but does not start.');
+		expect(copied).not.toContain(home.folder);
+		await expect(page.locator('#copied')).toContainText('The message is copied.');
+		await page.close();
+		expect(await run.ended(BROWSER_ENDS)).toBe(1);
+	});
 });
 
 test.describe('setting up in the console', () => {

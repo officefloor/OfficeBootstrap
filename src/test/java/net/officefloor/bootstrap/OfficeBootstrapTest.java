@@ -571,6 +571,7 @@ public class OfficeBootstrapTest {
 		assertEquals(OfficeBootstrap.FAILED, this.runPublished());
 		assertHeard("Docker is already installed on this computer for everyone who uses it, but it does not start.");
 		assertHeard("Paste the message below into your AI");
+		assertHeard("You can chat with ");
 		assertFalse(isInstalled.get(), "Said before Docker is downloaded");
 	}
 

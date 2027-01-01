@@ -149,6 +149,14 @@ public class ConfigurationTest {
 	}
 
 	@Test
+	public void everyAiHasItsOwnChatForHelp() throws Exception {
+		for (Path file : List.of(PUBLISHED, LOCAL)) {
+			read(file).containers().stream().filter((container) -> "ai".equals(container.choice()))
+					.forEach((container) -> assertTrue(container.chat().startsWith("https://"), file + " " + container.id()));
+		}
+	}
+
+	@Test
 	@SuppressWarnings("unchecked")
 	public void guidesEachMakeToVirtualisation() throws Exception {
 		for (Path file : List.of(PUBLISHED, LOCAL)) {

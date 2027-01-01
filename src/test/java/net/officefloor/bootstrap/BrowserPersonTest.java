@@ -205,9 +205,11 @@ public class BrowserPersonTest {
 		assertEquals(Boolean.FALSE, ready.get("open"), "The page waits before opening");
 		this.person.open();
 		assertEquals(Boolean.TRUE, this.state().get("open"), "Opened once the ready time ends");
-		this.person.failed("Something went wrong.", "Message for the AI\n");
+		this.person.failed(new Person.Failure("Something went wrong.", "It stopped.", "Message for the AI\n", "Gemini",
+				"https://example.com/chat"));
 		Map<String, Object> failed = this.state();
-		assertEquals(Map.of("problem", "Something went wrong.", "message", "Message for the AI"),
+		assertEquals(Map.of("problem", "Something went wrong.", "detail", "It stopped.", "message", "Message for the AI",
+				"ai", "Gemini", "chat", "https://example.com/chat"),
 				failed.get("failed"));
 		assertEquals("Something went wrong.", failed.get("activity"));
 		assertNull(failed.get("ready"), "No opening after a failure");

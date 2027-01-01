@@ -159,10 +159,12 @@ public record Configuration(int version, String minimumBootstrap, String user, S
 	 *                       listed first when the person chooses.
 	 * @param cost           Plain words on what it costs, shown when the person
 	 *                       chooses.
+	 * @param chat           Address of the AI's own chat, where the person may ask
+	 *                       for help should the setup fail, or empty.
 	 */
 	public record Container(String id, String title, String name, String image, boolean pull, boolean required,
 			boolean enabled, List<String> runArguments, String ready, int timeoutSeconds, String choice,
-			String description, boolean free, String cost) {
+			String description, boolean free, String cost, String chat) {
 	}
 
 	/**
@@ -315,12 +317,16 @@ public record Configuration(int version, String minimumBootstrap, String user, S
 		}
 		List<Container> containers = new ArrayList<>();
 		for (Node container : node.objects("containers")) {
+			String chat = container.optionalString("chat");
+			if (!chat.isEmpty() && !chat.startsWith("https://")) {
+				throw new ConfigurationException(container.path + ".chat must be an https address");
+			}
 			containers.add(new Container(container.string("id"), container.string("title"), container.string("name"),
 					container.string("image"), container.bool("pull"), container.optionalBoolean("required", true),
 					container.optionalBoolean("enabled", true), container.strings("runArguments"),
 					container.optionalString("ready"), container.optionalInteger("timeoutSeconds", 120),
 					container.optionalString("choice"), container.optionalString("description"),
-					container.optionalBoolean("free"), container.optionalString("cost")));
+					container.optionalBoolean("free"), container.optionalString("cost"), chat));
 		}
 		checkContainers(containers);
 		if (containers.stream().noneMatch(Container::enabled)) {

@@ -202,6 +202,12 @@ public class OfficeBootstrap {
 	}
 
 	/**
+	 * AI the person chose, whose own chat helps should the setup fail, or
+	 * <code>null</code> until chosen.
+	 */
+	private Configuration.Container ai = null;
+
+	/**
 	 * Exit status of a command Windows was not given permission to run.
 	 */
 	private static final int NO_PERMISSION = 1223;
@@ -385,7 +391,12 @@ public class OfficeBootstrap {
 	private void report(StepFailure failure) {
 		String message = FailureReport.create(failure, FailureReport.describeComputer(),
 				this.environment.home().toString(), this.environment.userName(), this.userFullName);
-		this.person.failed("Something went wrong while trying to " + lowerFirst(failure.getStep()) + ".", message);
+		String detail = FailureReport.redact(failure.getMessage(), this.environment.home().toString(),
+				this.environment.userName(), this.userFullName);
+		this.person.failed(new Person.Failure(
+				"Something went wrong while trying to " + lowerFirst(failure.getStep()) + ".",
+				detail.endsWith(".") ? detail : detail + ".", message,
+				(this.ai == null) ? "" : this.ai.title(), (this.ai == null) ? "" : this.ai.chat()));
 	}
 
 	private static String lowerFirst(String text) {
@@ -707,6 +718,9 @@ public class OfficeBootstrap {
 		// The person chooses which AI to use, now so a change of mind starts
 		// only the chosen one
 		Map<String, String> chosenContainers = this.chooseContainers(configuration, settings, placeholders);
+		this.ai = configuration.containers().stream()
+				.filter((container) -> !container.chat().isEmpty() && chosenContainers.containsValue(container.id()))
+				.findFirst().orElse(null);
 		List<Configuration.Container> containers = selectedContainers(configuration, chosenContainers);
 
 		// Count what is to be done, so the page shows how far along it is. The
